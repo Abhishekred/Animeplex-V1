@@ -348,6 +348,7 @@ class YukiService : Service(), RecognitionListener {
                 when(result.optString("action")) {
                     "play" -> if(title.isNotBlank()) startMovie(title) else ask(Prompt.TITLE,"कौन सी फ़िल्म देखनी है?")
                     "ask_title" -> ask(Prompt.TITLE,"कौन सी फ़िल्म देखनी है?")
+                    "repeat" -> ask(Prompt.TITLE,"नाम साफ़ समझ नहीं आया। फ़िल्म का नाम फिर से बोलो।")
                     "catalog","recommend" -> catalog(result.optString("action"),title)
                     "hindi" -> checkHindi(true,0)
                     else -> ask(Prompt.COMMAND,result.optString("reply","मैं AnimePlex में क्या देखने में मदद करूँ?"))
@@ -401,7 +402,7 @@ class YukiService : Service(), RecognitionListener {
         }
         val direct=Regex("^(?:play|प्ले)\\s+(.+)$",RegexOption.IGNORE_CASE).find(phrase)?.groupValues?.get(1)
             ?: Regex("^(.+?)\\s+(?:movie|film|मूवी|फिल्म|फ़िल्म)?\\s*(?:chalao|chalado|play karo|चलाओ|चला दो|प्ले करो)$",RegexOption.IGNORE_CASE).find(phrase)?.groupValues?.get(1)
-        if(direct!=null && direct.matches(Regex("[a-zA-Z0-9 .:'’!&()\\-]+"))) {
+        if(typed && direct!=null && direct.matches(Regex("[a-zA-Z0-9 .:'’!&()\\-]+"))) {
             val title=direct.replace(Regex("(?i)\\s+(movie|film)$"),"").trim()
             if(title.isNotBlank() && title !in setOf("movie","film","some","a")) { startMovie(title);return }
         }

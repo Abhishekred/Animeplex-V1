@@ -27,6 +27,8 @@ internal object YukiSpeechCapture {
             var voiced = 0
             var quiet = 0
             var heard = false
+            var firstVoiceFrame = -1
+            var lastVoiceFrame = -1
             var noise = 120.0
             while (active() && frames < 500) {
                 val n = recorder.read(block,0,block.size)
@@ -38,15 +40,22 @@ internal object YukiSpeechCapture {
                 pcm.write(bytes.array())
                 val rms=sqrt(sum/n)
                 if (!heard && rms < 350) noise=noise*.95+rms*.05
-                if (rms > maxOf(260.0,noise*2.8)) {
+                if (rms > maxOf(210.0,noise*2.5)) {
+                    if(firstVoiceFrame<0) firstVoiceFrame=frames
+                    lastVoiceFrame=frames
                     voiced++; quiet=0
-                    if(voiced>=7) heard=true
+                    if(voiced>=10) heard=true
                 } else quiet++
-                if (heard && quiet>=45) break
+                if (!heard && quiet>12) { voiced=0; firstVoiceFrame=-1; lastVoiceFrame=-1 }
+                if (heard && quiet>=60) break
                 if (!heard && frames>=300) break
             }
             if (!active() || !heard) return null
-            val raw=pcm.toByteArray()
+            val all=pcm.toByteArray()
+            val start=((firstVoiceFrame-16).coerceAtLeast(0)*640).coerceAtMost(all.size)
+            val end=((lastVoiceFrame+14)*640).coerceAtMost(all.size)
+            if(end-start<6400) return null
+            val raw=all.copyOfRange(start,end)
             val header=ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
             header.put("RIFF".toByteArray(Charsets.US_ASCII)); header.putInt(raw.size+36)
             header.put("WAVEfmt ".toByteArray(Charsets.US_ASCII)); header.putInt(16)
