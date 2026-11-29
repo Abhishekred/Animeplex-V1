@@ -11,13 +11,10 @@ import android.net.Uri
 import android.os.*
 import android.provider.Settings
 import android.speech.*
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.view.*
 import android.webkit.*
 import android.widget.TextView
 import io.flutter.plugin.common.MethodChannel
-import java.util.Locale
 import kotlin.math.roundToInt
 
 class YukiService : Service(), RecognitionListener {
@@ -47,7 +44,6 @@ class YukiService : Service(), RecognitionListener {
     private val network = java.util.concurrent.Executors.newFixedThreadPool(2)
     private var audio: android.media.MediaPlayer? = null
     private var audioFile: java.io.File? = null
-    private var retryVoiceAt = 0L
     private var chatting = false
     @Volatile private var captureGeneration = 0
     @Volatile private var capturing = false
@@ -60,8 +56,6 @@ class YukiService : Service(), RecognitionListener {
     private fun stopAudio() { audio?.release(); audio=null; audioFile?.delete(); audioFile=null }
 
     private var recognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var voiceReady = false
     private var speaking = false
     @Volatile private var alive = true
     private var pendingMovie: String? = null
@@ -93,21 +87,7 @@ class YukiService : Service(), RecognitionListener {
         if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
             recognizer = runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(this).also { it.setRecognitionListener(this) } }.getOrNull()
         }
-        tts = TextToSpeech(this) { status ->
-            if (!alive) return@TextToSpeech
-            voiceReady = status == TextToSpeech.SUCCESS
-            if (voiceReady) {
-                val hindi = Locale.forLanguageTag("hi-IN")
-                voiceReady = (tts?.setLanguage(hindi) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
-                tts?.setSpeechRate(0.94f)
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) {}
-                    override fun onDone(id: String?) { ui.post { finishSpeech(id) } }
-                    override fun onError(id: String?) { ui.post { finishSpeech(id) } }
-                })
-            }
-            schedule(300)
-        }
+        schedule(300)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
@@ -234,7 +214,8 @@ class YukiService : Service(), RecognitionListener {
                             val error=words.exceptionOrNull()
                             val message=when(error) {
                                 is CloudFailure -> when(error.status) {
-                                    400,413 -> "आवाज़ का प्रारूप सही नहीं था। फिर से बोलिए। (${error.status})"
+                                    400 -> "आवाज़ का प्रारूप सही नहीं था। फिर से बोलिए। (400)"
+                                    413 -> "आवाज़ की रिकॉर्डिंग बड़ी हो गई। छोटा वाक्य बोलिए। (413)"
                                     401,403 -> "साइन इन की जाँच कीजिए। (${error.status})"
                                     429 -> "अभी बहुत अनुरोध हैं। थोड़ी देर बाद बोलिए। (429)"
                                     else -> "आवाज़ पहचानने की सेवा अभी उपलब्ध नहीं है। (${error.status})"
@@ -275,34 +256,39 @@ class YukiService : Service(), RecognitionListener {
         }
         overlay?.reaction(reaction)
         overlay?.phase("thinking")
-        stopAudio(); tts?.stop()
+        stopAudio()
         val access = token
-        if (access == null || SystemClock.elapsedRealtime() < retryVoiceAt) { localVoice(id,message); return }
+        if (access.isNullOrBlank()) {
+            voiceUnavailable(id,"ElevenLabs की आवाज़ के लिए साइन इन कीजिए।")
+            return
+        }
         network.execute {
-            val bytes = runCatching { cloud("/speech", org.json.JSONObject().put("text",message.take(800)), access) }.getOrNull()
+            val result = runCatching { cloud("/speech", org.json.JSONObject().put("text",message.take(800)), access) }
             ui.post {
                 if (!alive || id != utterance.toString()) return@post
-                if (bytes == null) {
-                    retryVoiceAt = SystemClock.elapsedRealtime()+60000
-                    localVoice(id,message)
+                val bytes=result.getOrNull()
+                if (bytes == null || bytes.isEmpty()) {
+                    val error=result.exceptionOrNull()
+                    val note=when ((error as? CloudFailure)?.status) {
+                        401,403 -> "ElevenLabs की आवाज़ के लिए साइन इन फिर से जाँचिए।"
+                        429 -> "ElevenLabs की आवाज़ अभी व्यस्त है। थोड़ी देर बाद कोशिश कीजिए।"
+                        else -> "ElevenLabs की आवाज़ अभी उपलब्ध नहीं है। जवाब चैट में है।"
+                    }
+                    voiceUnavailable(id,note)
                 } else try {
                     val file = java.io.File.createTempFile("yuki-", ".mp3", cacheDir); audioFile=file; file.writeBytes(bytes)
                     val player = android.media.MediaPlayer(); audio=player; player.setDataSource(file.absolutePath)
                     player.setOnCompletionListener { stopAudio(); finishSpeech(id) }
-                    player.setOnErrorListener { _,_,_ -> stopAudio(); localVoice(id,message); true }
+                    player.setOnErrorListener { _,_,_ -> stopAudio(); voiceUnavailable(id,"ElevenLabs की आवाज़ चल नहीं पाई।"); true }
                     player.setOnPreparedListener { if (alive && id == utterance.toString()) { overlay?.phase("speaking"); it.start() } }; player.prepareAsync()
-                } catch (_:Exception) { stopAudio(); localVoice(id,message) }
+                } catch (_:Exception) { stopAudio(); voiceUnavailable(id,"ElevenLabs की आवाज़ चल नहीं पाई।") }
             }
         }
     }
-    private fun localVoice(id:String,message:String){
-        if (!voiceReady || tts?.speak(message,TextToSpeech.QUEUE_FLUSH,null,id) != TextToSpeech.SUCCESS) {
-            overlay?.add(false,"आवाज़ अभी उपलब्ध नहीं है। अपना इंटरनेट और साइन इन जाँचिए।")
-            finishSpeech(id)
-        } else {
-            overlay?.phase("speaking")
-            ui.postDelayed({ if(speaking && id==utterance.toString()) finishSpeech(id) },45000)
-        }
+    private fun voiceUnavailable(id:String,message:String) {
+        if (!alive || id != utterance.toString()) return
+        overlay?.add(false,message)
+        finishSpeech(id)
     }
     private class CloudFailure(val status:Int): java.io.IOException("HTTP "+status)
     private fun cloud(path:String, body:org.json.JSONObject, access:String?):ByteArray {
@@ -312,7 +298,10 @@ class YukiService : Service(), RecognitionListener {
             conn.instanceFollowRedirects=false
             if(!access.isNullOrEmpty()) conn.setRequestProperty("Authorization","Bearer "+access)
             conn.setRequestProperty("Content-Type","application/json")
-            val bytes=body.toString().toByteArray(Charsets.UTF_8)
+            // Base64 contains no JSON quote or backslash. Avoid Android's
+            // optional slash escaping so audio uploads stay compact.
+            val json=if(path=="/transcribe") "{\"audio\":\""+body.getString("audio")+"\"}" else body.toString()
+            val bytes=json.toByteArray(Charsets.UTF_8)
             conn.setFixedLengthStreamingMode(bytes.size)
             conn.outputStream.use { it.write(bytes) }
             val code=conn.responseCode
@@ -449,7 +438,7 @@ class YukiService : Service(), RecognitionListener {
     override fun onEvent(eventType: Int, params: Bundle?) {}
     override fun onDestroy() {
         alive = false; cancelCapture(); instance = null; ui.removeCallbacksAndMessages(null)
-        microphone.shutdownNow(); network.shutdownNow(); stopAudio(); recognizer?.destroy(); tts?.stop(); tts?.shutdown()
+        microphone.shutdownNow(); network.shutdownNow(); stopAudio(); recognizer?.destroy()
         overlay?.close(); overlay=null
         super.onDestroy()
     }

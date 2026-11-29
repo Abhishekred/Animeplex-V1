@@ -22,22 +22,30 @@ export default {
       caller = id;
     } else if (path === '/speech') return fail(401, 'Sign in to use the ElevenLabs voice');
     if (!(await env.USER_LIMIT.limit({key: caller})).success) return fail(429, 'Please try again shortly');
-    const limit = path === '/transcribe' ? 450000 : 16000;
-    if (Number(request.headers.get('content-length')) > limit) return fail(413, 'Message too long');
+    // Android JSONObject can escape every "/" in base64 as "\\/"; the wire
+    // length can be nearly twice the actual base64 length. Keep the decoded
+    // audio limit separately and accept both old and new clients.
+    const limit = path === '/transcribe' ? 900000 : 16000;
+    if (Number(request.headers.get('content-length')) > limit) { report('request_size',413); return fail(413,'REQUEST_TOO_LARGE'); }
     const raw = await request.text();
-    if (raw.length > limit) return fail(413, 'Message too long');
+    if (raw.length > limit) { report('request_size',413); return fail(413,'REQUEST_TOO_LARGE'); }
     let data;
     try { data = JSON.parse(raw); } catch { return fail(400, 'Invalid message'); }
     if (path === '/transcribe') {
       const audio = data?.audio;
-      if (typeof audio !== 'string' || audio.length < 64 || audio.length > 440000 || audio.length % 4 !== 0 || !audio.startsWith('UklGR')) { report('audio_validation',400); return fail(400,'INVALID_AUDIO'); }
+      if (typeof audio !== 'string' || audio.length < 64 || audio.length % 4 !== 0 || !audio.startsWith('UklGR')) { report('audio_validation',400); return fail(400,'INVALID_AUDIO'); }
+      if (audio.length > 440000) { report('audio_size',413); return fail(413,'AUDIO_TOO_LARGE'); }
+      // Decode once to validate the WAV payload, without trusting the header.
+      let decoded;
+      try { decoded = atob(audio); } catch (_) { return fail(400,'INVALID_AUDIO'); }
+      if (decoded.length > 320044 || decoded.slice(8,12) !== 'WAVE') return fail(400,'INVALID_AUDIO');
       let result;
       try {
         result = await env.AI.run('@cf/openai/whisper-large-v3-turbo',{audio,task:'transcribe',language:'hi',vad_filter:true});
       } catch (_) {
         report('whisper_turbo',502);
         try {
-          const bytes=Uint8Array.from(atob(audio),c=>c.charCodeAt(0));
+          const bytes=Uint8Array.from(decoded,c=>c.charCodeAt(0));
           result=await env.AI.run('@cf/openai/whisper',{audio:Array.from(bytes)});
         } catch (_) {
           report('whisper_fallback',502);
@@ -53,7 +61,7 @@ export default {
         method:'POST', headers:{'xi-api-key':env.ELEVENLABS_API_KEY,'content-type':'application/json'},
         body:JSON.stringify({model_id:'eleven_multilingual_v2',text:data.text,language_code:'hi',voice_settings:{stability:0.45,similarity_boost:0.75,style:0.15,use_speaker_boost:true,speed:0.97}}),
       });
-      if (!audio.ok) return fail(502, 'Voice is unavailable');
+      if (!audio.ok) { report('elevenlabs',audio.status); return fail(audio.status===429?429:502,'ELEVENLABS_UNAVAILABLE'); }
       return new Response(audio.body,{headers:{'Content-Type':'audio/mpeg','Cache-Control':'no-store'}});
     }
     const messages = data?.messages;
