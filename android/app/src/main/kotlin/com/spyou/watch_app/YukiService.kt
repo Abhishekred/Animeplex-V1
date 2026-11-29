@@ -59,6 +59,9 @@ class YukiService : Service(), RecognitionListener {
     private var speaking = false
     @Volatile private var alive = true
     private var pendingMovie: String? = null
+    private var movieBusy = false
+    private var catalogBusy = false
+    private var lastMovie: String? = null
     private enum class Prompt { WAKE, COMMAND, TITLE, CONFIRM }
     private var prompt = Prompt.WAKE
     private var expires = 0L
@@ -131,17 +134,18 @@ class YukiService : Service(), RecognitionListener {
 
     private fun schedule(delay: Long) {
         ui.removeCallbacks(listen)
-        if (alive && !speaking && !capturing && !chatting && (prompt != Prompt.WAKE || recognizer != null)) ui.postDelayed(listen, delay)
+        if (alive && !speaking && !capturing && !chatting && !movieBusy && !catalogBusy && (prompt != Prompt.WAKE || recognizer != null)) ui.postDelayed(listen, delay)
     }
     private fun recognitionLanguage(): String {
         val english = if (prompt == Prompt.TITLE) !triedAlternateLanguage else englishOnly
         return if (english) "en-IN" else "hi-IN"
     }
     private fun beginConversation() {
-        if (!alive || speaking || chatting || capturing) return
-        conversationTurns = 5
+        if (!alive || speaking || chatting || capturing || movieBusy || catalogBusy) return
+        conversationTurns = 8
         prompt = Prompt.COMMAND
-        expires = SystemClock.elapsedRealtime() + 30000
+        overlay?.phase("listening")
+        expires = SystemClock.elapsedRealtime() + 60000
         ui.removeCallbacks(listen)
         localWakeActive = false
         recognizer?.cancel()
@@ -150,7 +154,7 @@ class YukiService : Service(), RecognitionListener {
         ui.postDelayed({ if (alive && !speaking && !chatting) captureSpeech() }, 200)
     }
     private fun listenNow() {
-        if (!alive || speaking || chatting || capturing) return
+        if (!alive || speaking || chatting || capturing || movieBusy || catalogBusy) return
         if (prompt != Prompt.WAKE && conversationTurns > 0 && SystemClock.elapsedRealtime() <= expires) {
             captureSpeech()
             return
@@ -167,7 +171,7 @@ class YukiService : Service(), RecognitionListener {
         } catch (_: Exception) { localWakeActive = false; recognizer?.destroy(); recognizer = null }
     }
     private fun captureSpeech() {
-        if (!alive || speaking || chatting || capturing) return
+        if (!alive || speaking || chatting || capturing || movieBusy || catalogBusy) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             overlay?.add(false, "बात करने के लिए माइक्रोफ़ोन की अनुमति चाहिए।")
             return
@@ -227,7 +231,7 @@ class YukiService : Service(), RecognitionListener {
                             }
                             overlay?.add(false,message)
                             prompt=Prompt.WAKE; conversationTurns=0; overlay?.phase("idle"); schedule(500)
-                        } else handleWords(transcript,false)
+                        } else { expires=SystemClock.elapsedRealtime()+60000; handleWords(transcript,false) }
                     }
                 }
             }
@@ -271,7 +275,13 @@ class YukiService : Service(), RecognitionListener {
                     val error=result.exceptionOrNull()
                     val note=when ((error as? CloudFailure)?.status) {
                         401,403 -> "ElevenLabs की आवाज़ के लिए साइन इन फिर से जाँचिए।"
-                        429 -> "ElevenLabs की आवाज़ अभी व्यस्त है। थोड़ी देर बाद कोशिश कीजिए।"
+                        402 -> "आवाज़ का क्रेडिट खत्म हो गया है।"
+                        429 -> "आवाज़ की सेवा अभी व्यस्त है। थोड़ी देर बाद कोशिश कीजिए।"
+                        502 -> when ((error as? CloudFailure)?.reason) {
+                            "VOICE_AUTH" -> "आवाज़ की सेवा की अनुमति जाँचने की ज़रूरत है।"
+                            "VOICE_SELECTION" -> "चुनी हुई आवाज़ अभी उपलब्ध नहीं है।"
+                            else -> "आवाज़ की सेवा अभी उपलब्ध नहीं है। जवाब चैट में है।"
+                        }
                         else -> "ElevenLabs की आवाज़ अभी उपलब्ध नहीं है। जवाब चैट में है।"
                     }
                     voiceUnavailable(id,note)
@@ -290,7 +300,7 @@ class YukiService : Service(), RecognitionListener {
         overlay?.add(false,message)
         finishSpeech(id)
     }
-    private class CloudFailure(val status:Int): java.io.IOException("HTTP "+status)
+    private class CloudFailure(val status:Int,val reason:String=""): java.io.IOException("HTTP "+status)
     private fun cloud(path:String, body:org.json.JSONObject, access:String?):ByteArray {
         val conn=java.net.URL("https://animeplex-yuki.ttest.workers.dev"+path).openConnection() as java.net.HttpURLConnection
         try {
@@ -305,7 +315,10 @@ class YukiService : Service(), RecognitionListener {
             conn.setFixedLengthStreamingMode(bytes.size)
             conn.outputStream.use { it.write(bytes) }
             val code=conn.responseCode
-            if(code !in 200..299) throw CloudFailure(code)
+            if(code !in 200..299) {
+                val reason=runCatching { conn.errorStream?.bufferedReader()?.use { org.json.JSONObject(it.readText()).optString("error") }.orEmpty() }.getOrDefault("")
+                throw CloudFailure(code,reason)
+            }
             return conn.inputStream.use { it.readBytes() }
         } finally { conn.disconnect() }
     }
@@ -325,13 +338,24 @@ class YukiService : Service(), RecognitionListener {
         }
         chatting=true
         network.execute {
-            val reply=runCatching {
-                org.json.JSONObject(String(cloud("/chat",org.json.JSONObject().put("messages",messages),access),Charsets.UTF_8)).getString("reply")
-            }.getOrElse { if(it.message=="HTTP 401") "AnimePlex फिर से खोलकर साइन इन जाँचिए।" else "अभी जवाब नहीं दे पा रही हूँ। फिर से कोशिश कीजिए।" }
-            ui.post { chatting=false; if(alive) ask(Prompt.COMMAND,reply) }
+            val result=runCatching {
+                org.json.JSONObject(String(cloud("/chat",org.json.JSONObject().put("messages",messages),access),Charsets.UTF_8))
+            }.getOrElse { org.json.JSONObject().put("action","other").put("reply","अभी जवाब नहीं दे पा रही हूँ। फिर से कोशिश कीजिए।") }
+            ui.post {
+                chatting=false
+                if(!alive) return@post
+                val title=result.optString("title").trim().take(120)
+                when(result.optString("action")) {
+                    "play" -> if(title.isNotBlank()) startMovie(title) else ask(Prompt.TITLE,"कौन सी फ़िल्म देखनी है?")
+                    "ask_title" -> ask(Prompt.TITLE,"कौन सी फ़िल्म देखनी है?")
+                    "catalog","recommend" -> catalog(result.optString("action"),title)
+                    "hindi" -> checkHindi(true,0)
+                    else -> ask(Prompt.COMMAND,result.optString("reply","मैं AnimePlex में क्या देखने में मदद करूँ?"))
+                }
+            }
         }
     }
-    private fun typed(words:String){ if(!chatting && !speaking) { cancelCapture(); handleWords(words,true) } }
+    private fun typed(words:String){ if(!chatting && !speaking && !movieBusy && !catalogBusy) { cancelCapture(); handleWords(words,true) } }
 
     override fun onResults(results: Bundle?) {
         if (speaking || !alive || !localWakeActive) return
@@ -340,54 +364,91 @@ class YukiService : Service(), RecognitionListener {
         handleWords(words,false)
     }
     private fun handleWords(words:String, typed:Boolean) {
+        if(movieBusy || catalogBusy) return
         triedAlternateLanguage = false
-        val phrase = words.lowercase().trim(' ','.','!','?')
+        var phrase = words.lowercase().trim(' ','.','!','?')
         if (SystemClock.elapsedRealtime() > expires) prompt = Prompt.WAKE
         val aliases = mutableListOf(name.lowercase())
         if (name.equals("Yuki", true)) aliases.addAll(listOf("यूकी", "युकी", "यु क़ी", "यूकि"))
-        val called = aliases.any { phrase.contains(it) }
-        if(called && !typed) conversationTurns=5
-        when {
-            phrase.isEmpty() -> { overlay?.phase("idle"); schedule(350) }
-            prompt == Prompt.CONFIRM -> {
-                if (phrase in setOf("yes","haan","ha","हाँ","हां","यस","जी हाँ")) { stopSelf(); return }
-                ask(Prompt.WAKE, "ठीक है")
-            }
-            prompt == Prompt.TITLE -> {
-                prompt = Prompt.WAKE
-                overlay?.collapse()
-                pendingMovie = words
-                val launch = packageManager.getLaunchIntentForPackage(packageName)
-                if (launch != null) try {
-                    startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-                } catch (_: RuntimeException) {
-                    ask(Prompt.WAKE, "मूवी खोलने के लिए AnimePlex नोटिफिकेशन पर टैप करें")
-                }
-                if (MainActivity.current?.get()?.hasWindowFocus() == true) deliverMovie()
-                schedule(450)
-            }
-            !typed && !called && prompt == Prompt.WAKE -> { overlay?.phase("idle"); schedule(250) }
-            listOf("sleep","stop","सो जाओ","स्लीप","स्टॉप","बंद").any { it in phrase } ->
-                ask(Prompt.CONFIRM, "क्या मैं सो जाऊँ?")
-            listOf("hindi","हिंदी","हिन्दी","language","भाषा","लैंग्वेज",
-                "not playing","play nahi","चल नहीं","नहीं चल","प्ले नहीं","playback issue").any { it in phrase } -> {
-                prompt = Prompt.WAKE; checkHindi(true, 0); schedule(400)
-            }
-            listOf("movie","film","मूवी","फिल्म","फ़िल्म").any { it in phrase } &&
-                listOf("dekh","play","watch","देख","चला","चलाओ","प्ले").any { it in phrase } ->
-                ask(Prompt.TITLE, "कौन सी मूवी देखनी है? नाम बताइए")
-            called && aliases.any { it == phrase } -> ask(Prompt.COMMAND, "हाँ, मैं सुन रही हूँ। बोलिए।")
-            else -> chat(words,typed)
+        val called = aliases.any { phrase.startsWith(it) }
+        if(called) {
+            conversationTurns=8
+            aliases.firstOrNull { phrase.startsWith(it) }?.let { phrase=phrase.removePrefix(it).trim(' ', ',', '।') }
         }
+        if (!typed && !called && prompt==Prompt.WAKE) { overlay?.phase("idle");schedule(300);return }
+        if(!typed) overlay?.add(true,words)
+        if (phrase.isEmpty()) { ask(Prompt.COMMAND,"हाँ, मैं सुन रही हूँ। बोलो।"); return }
+        if (prompt==Prompt.CONFIRM) {
+            if (phrase in setOf("yes","haan","ha","हाँ","हां","यस","जी हाँ")) { stopSelf();return }
+            ask(Prompt.COMMAND,"ठीक है।");return
+        }
+        if(phrase in setOf("sleep","stop","सो जाओ","स्लीप","स्टॉप","बंद हो जाओ")) {
+            ask(Prompt.CONFIRM,"क्या मैं सो जाऊँ?");return
+        }
+        if (listOf("हिंदी ऑडियो","हिन्दी ऑडियो","hindi audio","hindi language","ऑडियो हिंदी","भाषा बदल","प्ले नहीं","चल नहीं","नहीं चल").any { it in phrase }) {
+            checkHindi(true,0);return
+        }
+        if (phrase.length>120) { ask(Prompt.COMMAND,"थोड़ा छोटा वाक्य बोलो।");return }
+        if (prompt==Prompt.TITLE) {
+            if (phrase in setOf("वही","same","वही वाली","वही फ़िल्म") && lastMovie!=null) startMovie(lastMovie!!) else {
+                // Let the brain correct/transliterate a spoken title in context.
+                chat(words,true)
+            }
+            return
+        }
+        if (phrase in setOf("movie chalao","play movie","मूवी चलाओ","फिल्म चलाओ","फ़िल्म चलाओ","कोई मूवी चलाओ","movie play karo","प्ले मूवी")) {
+            ask(Prompt.TITLE,"कौन सी फ़िल्म देखनी है?");return
+        }
+        val direct=Regex("^(?:play|प्ले)\\s+(.+)$",RegexOption.IGNORE_CASE).find(phrase)?.groupValues?.get(1)
+            ?: Regex("^(.+?)\\s+(?:movie|film|मूवी|फिल्म|फ़िल्म)?\\s*(?:chalao|chalado|play karo|चलाओ|चला दो|प्ले करो)$",RegexOption.IGNORE_CASE).find(phrase)?.groupValues?.get(1)
+        if(direct!=null && direct.matches(Regex("[a-zA-Z0-9 .:'’!&()\\-]+"))) {
+            val title=direct.replace(Regex("(?i)\\s+(movie|film)$"),"").trim()
+            if(title.isNotBlank() && title !in setOf("movie","film","some","a")) { startMovie(title);return }
+        }
+        chat(words,true)
+    }
+    private fun startMovie(title:String) {
+        if(!alive || movieBusy || catalogBusy || title.isBlank()) return
+        movieBusy=true
+        lastMovie=title
+        prompt=Prompt.WAKE
+        ui.removeCallbacks(listen);cancelCapture()
+        overlay?.collapse()
+        overlay?.add(false,"रुको, मैं तुम्हारे लिए फ़िल्म ढूँढ रही हूँ।")
+        overlay?.phase("searching")
+        pendingMovie=title
+        val launch=packageManager.getLaunchIntentForPackage(packageName)
+        if (launch!=null) runCatching { startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) }
+        if(MainActivity.current?.get()?.hasWindowFocus()==true) deliverMovie()
+        ui.postDelayed({
+            if(alive && movieBusy && pendingMovie!=null) { pendingMovie=null; movieBusy=false;ask(Prompt.COMMAND,"AnimePlex खोलो, ताकि मैं फ़िल्म ढूँढ सकूँ।") }
+        },10000)
     }
     fun deliverMovie() {
-        val title = pendingMovie ?: return
-        val target = bridge ?: return
-        pendingMovie = null
-        target.invokeMethod("movie", title, object : MethodChannel.Result {
-            override fun success(value: Any?) { if (alive && value is String && value.isNotEmpty()) ask(Prompt.WAKE, value) }
-            override fun error(code: String, message: String?, details: Any?) { if (alive) ask(Prompt.WAKE, "मूवी नहीं खुल पाई") }
-            override fun notImplemented() { pendingMovie = title }
+        val title=pendingMovie ?: return
+        val target=bridge ?: return
+        pendingMovie=null
+        target.invokeMethod("movie",title,object:MethodChannel.Result {
+            override fun success(value:Any?) {
+                if(!alive) return
+                movieBusy=false
+                if(value is String && value.isEmpty()) {
+                    overlay?.reaction("happy");overlay?.phase("idle")
+                    overlay?.add(false,"फ़िल्म का प्लेयर खुल गया।");prompt=Prompt.WAKE;schedule(350)
+                } else ask(Prompt.COMMAND,(value as? String)?.takeIf{it.isNotBlank()} ?: "फ़िल्म नहीं खुल पाई।")
+            }
+            override fun error(code:String,message:String?,details:Any?) { movieBusy=false;if(alive)ask(Prompt.COMMAND,"फ़िल्म नहीं खुल पाई।") }
+            override fun notImplemented() { movieBusy=false;if(alive)ask(Prompt.COMMAND,"AnimePlex फिर से खोलो।") }
+        })
+    }
+    private fun catalog(action:String,title:String) {
+        if(movieBusy || catalogBusy) return
+        val target=bridge ?: run { ask(Prompt.COMMAND,"AnimePlex खोलो, फिर मैं ढूँढूँगी।");return }
+        catalogBusy=true;overlay?.phase("searching")
+        target.invokeMethod("catalog",mapOf("action" to action,"title" to title),object:MethodChannel.Result {
+            override fun success(value:Any?) { catalogBusy=false;if(alive) ask(Prompt.COMMAND,(value as? String)?.takeIf{it.isNotBlank()} ?: "अभी कोई नतीजा नहीं मिला।") }
+            override fun error(code:String,message:String?,details:Any?) { catalogBusy=false;if(alive)ask(Prompt.COMMAND,"अभी जानकारी नहीं मिल पाई।") }
+            override fun notImplemented() { catalogBusy=false;if(alive)ask(Prompt.COMMAND,"AnimePlex फिर से खोलो।") }
         })
     }
     private fun checkHindi(switch: Boolean, attempt: Int, previousNative: Boolean? = null) {

@@ -8,6 +8,12 @@ void main() {
     expect(yukiTitleMatches('दंगल', 'Dangal', 'दंगल'), isTrue);
   });
 
+  test('conservative spelling correction', () {
+    expect(yukiTitleNear('Dhurandar','Dhurandhar',null),isTrue);
+    expect(yukiTitleNear('Dhurandhar','Dhurandhar 2',null),isFalse);
+    expect(yukiTitleNear('Dune','Dunes',null),isFalse);
+  });
+
   test('never opens a sequel or arbitrary first result for a short title', () {
     expect(yukiTitleMatches('Dune', 'Dune: Part Two', null), isFalse);
     expect(yukiTitleMatches('', 'Dune', ''), isFalse);

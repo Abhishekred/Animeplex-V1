@@ -42,6 +42,10 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
     channel.setMethodCallHandler((call) async {
       if (!mounted || sl<ViewerProfileStore>().activeProfile.isKids) return null;
       if (call.method == 'movie') return _movie(call.arguments as String);
+      if (call.method == 'catalog') {
+        final args = Map<Object?, Object?>.from(call.arguments as Map);
+        return _catalog(args['action'] as String? ?? '', args['title'] as String? ?? '');
+      }
       if (call.method == 'hindi') {
         return await YukiAudio.select?.call(call.arguments == true) ?? 'wait';
       }
@@ -63,6 +67,31 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) _resume();
   }
 
+  String _safeTitle(String title) => title.replaceAll(RegExp(r'https?://\S+|www\.\S+',caseSensitive:false),'').replaceAll(RegExp(r'[\r\n]'),' ').trim();
+  Future<String> _catalog(String action,String query) async {
+    final owner=profile;
+    final repo=sl<SourceRepository>();
+    final titles=<String>{};
+    final prefs=sl.isRegistered<SourceOrderPrefs>() ? sl<SourceOrderPrefs>() : null;
+    final sources=activeSources(applySourceOrder(repo.loadedSources,prefs?.get(ZKind.movie) ?? const []),excluded:prefs?.excluded(ZKind.movie) ?? const {});
+    for(final source in sources.take(5)) {
+      if(!mounted || owner!=profile || sl<ViewerProfileStore>().activeProfile.isKids) return '';
+      try {
+        final items=await (query.isNotEmpty ? repo.search(query,sourceId:source.id) : repo.popular(sourceId:source.id)).timeout(const Duration(seconds:8));
+        for(final item in items) {
+          if(action=='catalog' && !yukiTitleMatches(query,item.title,item.englishTitle)) continue;
+          final title=_safeTitle(item.title);
+          if(title.isNotEmpty && title.length<=100) titles.add(title);
+          if(titles.length>=5) break;
+        }
+      } catch (_) { continue; }
+      if(titles.length>=5 || (action=='catalog' && titles.isNotEmpty)) break;
+    }
+    if(!mounted || owner!=profile || sl<ViewerProfileStore>().activeProfile.isKids) return '';
+    if(titles.isEmpty) return 'मुझे AnimePlex में अभी इसका नतीजा नहीं मिला।';
+    return action=='catalog' ? 'AnimePlex की खोज में यह मिला: ${titles.first}।' : 'AnimePlex में ये देख सकते हो: ${titles.join(', ')}।';
+  }
+
   Future<String> _movie(String title) async {
     if (searching) return 'मैं अभी ढूँढ रही हूँ, एक पल।';
     final query = title.trim().toLowerCase();
@@ -81,8 +110,11 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
         try {
           final results = await repo.search(title, sourceId: source.id)
               .timeout(const Duration(seconds: 12));
-          for (final item in results.where((item) =>
-              yukiTitleMatches(query, item.title, item.englishTitle))) {
+          final exact=results.where((item)=>yukiTitleMatches(query,item.title,item.englishTitle)).toList();
+          final near=results.where((item)=>yukiTitleNear(query,item.title,item.englishTitle)).toList();
+          // Never select arbitrary or ambiguous results.
+          final matches=exact.isNotEmpty ? exact : near.length==1 ? near : exact;
+          for (final item in matches) {
             final film = await repo.detail(item.url, sourceId: source.id)
                 .timeout(const Duration(seconds: 18));
             if (!film.isFilm || film.episodes.isEmpty) continue;

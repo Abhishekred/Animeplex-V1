@@ -51,10 +51,10 @@ internal class YukiOverlay(
     private var phaseName = "idle"
     private val indicator = label("",12f).apply { background=bg("#B032293B",12); setPadding(dp(8),dp(4),dp(8),dp(4)); visibility=View.GONE }
     fun phase(value: String) {
-        if (closed || value !in listOf("idle","listening","thinking","speaking")) return
+        if (closed || value !in listOf("idle","listening","thinking","speaking","searching")) return
         phaseName=value
         js("window.yukiPhase?.('$value')")
-        indicator.text=when(value){"listening"->"सुन रही हूँ";"thinking"->"सोच रही हूँ";"speaking"->"बोल रही हूँ";else->""}
+        indicator.text=when(value){"listening"->"सुन रही हूँ";"thinking"->"सोच रही हूँ";"speaking"->"बोल रही हूँ";"searching"->"फ़िल्म ढूँढ रही हूँ…";else->""}
         indicator.visibility=if(value=="idle") View.GONE else View.VISIBLE
         if(value=="idle") later(12000) else pause()
     }
@@ -79,7 +79,7 @@ internal class YukiOverlay(
         val taps = GestureDetector(ctx,object: GestureDetector.SimpleOnGestureListener(){
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (!expanded && !closed) { js("window.wave?.()"); onTap() }; return true
+                if (!expanded && !closed) { onTap() }; return true
             }
             override fun onDoubleTap(e: MotionEvent): Boolean { if (!closed) bubble(); return true }
         })
@@ -119,10 +119,11 @@ internal class YukiOverlay(
         if (closed || expanded || !roam || !root.isShown || phaseName!="idle") { later(12000); return }
         val fromX=x; val fromY=y
         val toX=clampX(x + (if (x<w/2) 1 else -1)*dp(Random.nextInt(70,145)))
-        val toY=clampY(y+dp(Random.nextInt(-60,61)))
+        val toY=fromY
         js("window.walk?.(true," + (if(toX>=x) 1 else -1) + ")")
         anim=ValueAnimator.ofFloat(0f,1f).apply {
-            duration=2600
+            duration=(abs(toX-fromX).toDouble()/ctx.resources.displayMetrics.density*24).toLong().coerceIn(1600L,4500L)
+            interpolator=android.view.animation.AccelerateDecelerateInterpolator()
             addUpdateListener {
                 val t=it.animatedValue as Float
                 move(fromX+((toX-fromX)*t).toInt(),fromY+((toY-fromY)*t).toInt())
