@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../assistant/yuki_audio.dart';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -685,6 +686,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    YukiAudio.select = _yukiHindi;
     // Refresh the "enhancement shaders downloaded?" flag so the in-player picker
     // gates correctly (they're fetched on demand from Settings). Fire-and-forget.
     unawaited(ShaderPresets.refreshDownloaded());
@@ -1595,6 +1597,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
         !isNativeBlockedTorrent(active);
   }
 
+  Future<String> _yukiHindi(bool allowSwitch) async {
+    if (!mounted || !_ready || _switchingEngine) return 'wait';
+    final tracks = _c.player.state.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no');
+    if (tracks.isEmpty) return 'wait';
+    for (final track in tracks) {
+      final language = (track.language ?? '').toLowerCase().split('-').first;
+      if (const {'hi','hin','hindi'}.contains(language) ||
+          (track.title ?? '').toLowerCase().contains('hindi')) {
+        await _c.player.setAudioTrack(track);
+        return 'found';
+      }
+    }
+    if (!allowSwitch || !_canSwitchToNative) return 'missing';
+    unawaited(_switchToNativePlayer());
+    return 'switch';
+  }
+
   Future<void> _switchToNativePlayer() async {
     final source = _c.state.active;
     if (!mounted || _switchingEngine || source == null || !_canSwitchToNative) {
@@ -2050,6 +2069,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    if (YukiAudio.select == _yukiHindi) YukiAudio.select = null;
     _fullscreenRotationPull.dispose();
     _minimizeRequests.dispose();
     _orientationTurns?.cancel();

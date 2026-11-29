@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import '../assistant/yuki_button.dart';
 import 'dart:async';
 import '../../core/theme/theme_controller.dart';
 import 'dart:math' as math;
@@ -477,6 +479,10 @@ class _RootShellState extends State<RootShell>
           setState(() {});
         },
         child: Scaffold(
+          floatingActionButton: !kIsWeb && defaultTargetPlatform == TargetPlatform.android &&
+                  !_deferTabsForPicker && !sl<ViewerProfileStore>().activeProfile.isKids
+              ? YukiButton(key: ValueKey((sl<ViewerProfileStore>().ownerKey, sl<ViewerProfileStore>().dataProfileId)))
+              : null,
           backgroundColor: AppColors.bg,
           // Content runs under the floating dock (screens keep their own bottom
           // padding so the last row scrolls clear of it).

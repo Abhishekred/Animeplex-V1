@@ -1,0 +1,53 @@
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {VRMLoaderPlugin, VRMUtils} from '@pixiv/three-vrm';
+
+const status = document.querySelector('#status');
+const renderer = new THREE.WebGLRenderer({alpha: true, antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xffffff, 0xb8adc7, 2));
+const key = new THREE.DirectionalLight(0xffffff, 2);
+key.position.set(1, 2, 3);
+scene.add(key);
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, .01, 100);
+const loader = new GLTFLoader();
+loader.register(parser => new VRMLoaderPlugin(parser));
+try {
+  const gltf = await loader.loadAsync('/avatar.vrm');
+  const avatar = gltf.userData.vrm;
+  if (!avatar) throw new Error('VRM required');
+  VRMUtils.rotateVRM0(avatar);
+  scene.add(avatar.scene);
+  const box = new THREE.Box3().setFromObject(avatar.scene);
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const distance = Math.max(size.y, size.x / camera.aspect) * 2.05;
+  camera.position.set(center.x, center.y, center.z + distance);
+  camera.lookAt(center);
+  const bone = name => avatar.humanoid.getNormalizedBoneNode(name);
+  const pose = (name, axis, v) => { const node = bone(name); if (node) node.rotation[axis] = v; };
+  let gesture = -10;
+  window.wave = () => { gesture = performance.now() / 1000; };
+  let previous = performance.now();
+  status.remove();
+  renderer.setAnimationLoop(now => {
+    const t = now / 1000;
+    const progress = Math.min(1, Math.max(0, (t - gesture) / 1.7));
+    const wave = Math.sin(Math.PI * progress);
+    pose('leftUpperArm', 'z', -1.12);
+    pose('rightUpperArm', 'z', 1.12 - 2.1 * wave);
+    pose('rightLowerArm', 'z', -.72 * wave + .32 * wave * Math.sin(18 * t));
+    pose('hips', 'y', .08 * Math.sin(t) + .18 * wave);
+    pose('spine', 'x', .025 * Math.sin(t * 1.6) + .10 * wave);
+    pose('head', 'z', .04 * Math.sin(t * .8) + .16 * wave);
+    pose('rightUpperLeg', 'x', .09 * wave);
+    pose('rightLowerLeg', 'x', -.16 * wave);
+    avatar.expressionManager?.setValue('happy', wave);
+    avatar.update(Math.min((now - previous) / 1000, .1));
+    previous = now;
+    renderer.render(scene, camera);
+  });
+} catch { status.textContent = 'Could not open VRM. Choose the file again.'; }

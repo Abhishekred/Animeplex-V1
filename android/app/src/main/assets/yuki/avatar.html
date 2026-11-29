@@ -1,0 +1,7 @@
+<!doctype html>
+<html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>*{box-sizing:border-box}html,body,canvas{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}#status{position:absolute;bottom:0;color:white;background:#282334;font:12px sans-serif;text-align:center}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/","@pixiv/three-vrm":"https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.4.2/lib/three-vrm.module.min.js"}}</script></head>
+<body><span id="status">Loading avatar…</span><script type="module">
+try { await import('./bundle.js'); } catch { try { await import('./avatar.js'); } catch { document.querySelector('#status').textContent='Avatar renderer unavailable'; } }
+</script></body></html>

@@ -439,7 +439,7 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
     /** Required by [FlutterEngineConfigurator]. Everything we register in
      *  [configureFlutterEngine] is torn down in onDestroy already, and the engine
      *  dies with this activity, so there is nothing extra to undo here. */
-    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {}
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) { YukiService.bridge = null }
 
     private var playerOrientationObserver: PhoneOrientationObserver? = null
     private var discordPresence: DiscordPresenceBridge? = null
@@ -450,6 +450,47 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
         // own, so without this line NO plugin (shared_preferences, path_provider,
         // media_kit …) would be attached and the app would come up dead.
         GeneratedPluginRegister.registerGeneratedPlugins(flutterEngine)
+        val assistant = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "animeplex/yuki")
+        YukiService.bridge = assistant
+        assistant.setMethodCallHandler { call, result ->
+            try {
+                val prefs = getSharedPreferences("yuki", MODE_PRIVATE)
+                when (call.method) {
+                    "name" -> result.success(prefs.getString("name/" + call.arguments, "Yuki"))
+                    "resume" -> {
+                        val profile = call.arguments as String
+                        if (prefs.getString("profile", "") != profile) {
+                            stopService(Intent(this, YukiService::class.java))
+                            prefs.edit().putString("profile", profile).apply()
+                        }
+                        YukiService.resume(this)
+                        YukiService.instance?.deliverMovie()
+                        result.success(null)
+                    }
+                    "model" -> {
+                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                        }, 29474)
+                        result.success(null)
+                    }
+                    "enable", "disable" -> {
+                        val profile = call.argument<String>("profile")!!
+                        val enable = call.method == "enable"
+                        prefs.edit().putString("profile", profile)
+                            .putString("name/" + profile, call.argument<String>("name"))
+                            .putBoolean("enabled/" + profile, enable).apply()
+                        if (!enable) stopService(Intent(this, YukiService::class.java))
+                        else if (!android.provider.Settings.canDrawOverlays(this))
+                            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + packageName)))
+                        else YukiService.resume(this)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (e: Exception) { result.error("assistant", e.message, null) }
+        }
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "zangetsu/player_orientation")
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
@@ -1970,6 +2011,18 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
         // Flutter plugins (SAF folder picker, image picks) get their results
         // through the fragment; our own request codes are handled below.
         flutterFragment.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 29474 && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val prefs = getSharedPreferences("yuki", MODE_PRIVATE)
+                prefs.edit().putString("model/" + prefs.getString("profile", ""), uri.toString()).apply()
+                YukiService.instance?.reloadModel()
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(this, "Unable to read VRM file", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         if (requestCode == TV_PLAYER_REQUEST) {
             val pos = if (data != null) longExtra(data, TvPlayerActivity.RESULT_POSITION) else -1L
             val dur = if (data != null) longExtra(data, TvPlayerActivity.RESULT_DURATION) else -1L

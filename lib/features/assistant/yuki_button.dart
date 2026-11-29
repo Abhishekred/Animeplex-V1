@@ -1,0 +1,138 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
+import '../../core/di/injector.dart';
+import '../../core/models/film.dart';
+import '../../core/playback/resume_store.dart';
+import '../../core/profiles/viewer_profile.dart';
+import '../../core/repository/source_repository.dart';
+import '../../core/ui/global_messenger.dart';
+import '../player/episode_player_route.dart';
+import '../player/player_screen.dart';
+import 'yuki_audio.dart';
+
+class YukiButton extends StatefulWidget {
+  const YukiButton({super.key});
+  @override
+  State<YukiButton> createState() => _YukiButtonState();
+}
+
+class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
+  static const channel = MethodChannel('animeplex/yuki');
+  bool searching = false;
+  String get profile {
+    final store = sl<ViewerProfileStore>();
+    return '${store.ownerKey}/${store.dataProfileId}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    channel.setMethodCallHandler((call) async {
+      if (!mounted || sl<ViewerProfileStore>().activeProfile.isKids) return null;
+      if (call.method == 'movie') return _movie(call.arguments as String);
+      if (call.method == 'hindi') {
+        return await YukiAudio.select?.call(call.arguments == true) ?? 'wait';
+      }
+      return null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _resume(); });
+  }
+
+  Future<void> _resume() async {
+    try { await channel.invokeMethod<void>('resume', profile); }
+    on PlatformException catch (e) { if (mounted) showGlobalSnack(e.message ?? 'Assistant unavailable'); }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _resume();
+  }
+
+  Future<String> _movie(String title) async {
+    if (searching) return 'Search already in progress';
+    final query = title.trim().toLowerCase();
+    if (query.isEmpty) return 'Movie ka naam batao';
+    searching = true;
+    final owner = profile;
+    try {
+      final repo = sl<SourceRepository>();
+      for (final source in repo.loadedSources) {
+        if (!mounted || owner != profile) break;
+        try {
+          final results = await repo.search(title, sourceId: source.id)
+              .timeout(const Duration(seconds: 12));
+          for (final item in results.where((item) =>
+              item.title.trim().toLowerCase() == query ||
+              item.englishTitle?.trim().toLowerCase() == query)) {
+            final film = await repo.detail(item.url, sourceId: source.id)
+                .timeout(const Duration(seconds: 18));
+            if (!film.isFilm || film.episodes.isEmpty) continue;
+            final firstEpisode = film.episodes.first;
+            final sources = await repo.sources(firstEpisode.url, sourceId: source.id, fast: true)
+                .timeout(const Duration(seconds: 25));
+            if (sources.isEmpty) continue;
+            if (!mounted || owner != profile || sl<ViewerProfileStore>().activeProfile.isKids) return '';
+            final nav = rootNavigatorKey.currentState;
+            if (nav == null) return 'AnimePlex kholiye';
+            unawaited(nav.push(EpisodePlayerRoute(builder: (_) => PlayerScreen(
+              sourceId: source.id, resume: sl<ResumeStore>(),
+              episodes: film.episodes, showTitle: film.title, showUrl: film.url,
+              cover: film.cover, coverHeaders: film.coverHeaders, isMovie: true,
+              resolveSources: (url) async => url == firstEpisode.url ? sources : await repo.sources(url, sourceId: source.id),
+              pollSources: (url) => repo.polledSources(url, sourceId: source.id),
+            ))));
+            return '';
+          }
+        } catch (_) { continue; }
+      }
+      return 'Connected providers mein ye movie nahi mili';
+    } finally { searching = false; }
+  }
+
+  Future<void> _settings() async {
+    final scope = profile;
+    final name = await channel.invokeMethod<String>('name', scope) ?? 'Yuki';
+    if (!mounted) return;
+    var edited = name;
+    final action = await showDialog<String>(context: context, builder: (ctx) =>
+      AlertDialog(title: const Text('AnimePlex assistant'), content: Column(
+        mainAxisSize: MainAxisSize.min, children: [
+          TextFormField(initialValue: name, maxLength: 30, decoration: const InputDecoration(labelText: 'Assistant name'),
+            onChanged: (v) => edited = v.trim()),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'model'), child: const Text('Choose VRM avatar')),
+          const Text('Enable allows the assistant to listen on this device and appear over the home screen.'),
+        ]), actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'disable'), child: const Text('Disable')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, 'enable'), child: const Text('Save & enable')),
+        ]));
+    if (!mounted || action == null || scope != profile) return;
+    try {
+      if (action == 'enable' && !(await Permission.microphone.request()).isGranted) {
+        showGlobalSnack('Microphone permission is required for voice commands.');
+        return;
+      }
+      if (!mounted || scope != profile) return;
+      final message = await channel.invokeMethod<String>(action, {
+        'name': edited.isEmpty ? 'Yuki' : edited, 'profile': scope,
+      });
+      if (message != null && mounted) showGlobalSnack(message);
+    } on PlatformException catch (e) { showGlobalSnack(e.message ?? 'Assistant unavailable'); }
+  }
+
+  @override
+  void dispose() {
+    channel.setMethodCallHandler(null);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FloatingActionButton.small(
+    heroTag: null, tooltip: 'AnimePlex assistant', onPressed: _settings,
+    child: const Icon(Icons.record_voice_over),
+  );
+}

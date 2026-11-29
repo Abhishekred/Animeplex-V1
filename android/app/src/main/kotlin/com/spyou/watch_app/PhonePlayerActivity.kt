@@ -2542,6 +2542,24 @@ class PhonePlayerActivity : Activity() {
         return "Preferred language: $name"
     }
 
+    fun yukiHindi(switchIfMissing: Boolean): String {
+        val tracks = player?.currentTracks ?: return "wait"
+        val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (audio.isEmpty()) return "wait"
+        for (group in audio) for (index in 0 until group.length) {
+            val format = group.getTrackFormat(index)
+            val lang = format.language.orEmpty().lowercase().substringBefore('-')
+            if (group.isTrackSupported(index) && (lang in setOf("hi","hin","hindi") ||
+                format.label.orEmpty().contains("Hindi", true))) {
+                selectAudioTrack(TrackSelectionOverride(group.mediaTrackGroup, index))
+                return "found"
+            }
+        }
+        if (!switchIfMissing) return "missing"
+        requestManualSwitch()
+        return "switch"
+    }
+
     private fun showTracksMenu() {
         val p = player ?: return
         handler.removeCallbacks(hideRunnable)

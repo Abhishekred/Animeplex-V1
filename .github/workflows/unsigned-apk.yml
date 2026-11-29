@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - updated
+      - Ai
   workflow_dispatch:
 
 permissions:
@@ -44,6 +45,14 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
+
+      - name: Bundle the offline VRM renderer
+        working-directory: android/app/src/main/assets/yuki
+        run: |
+          temp_dir="$(mktemp -d)"
+          cp avatar.js "$temp_dir/avatar.js"
+          npm install --prefix "$temp_dir" --no-audit --no-fund three@0.180.0 @pixiv/three-vrm@3.4.2 esbuild@0.25.10
+          "$temp_dir/node_modules/.bin/esbuild" "$temp_dir/avatar.js" --bundle --format=esm --minify --outfile=bundle.js
 
       - name: Fetch Flutter dependencies
         run: flutter pub get

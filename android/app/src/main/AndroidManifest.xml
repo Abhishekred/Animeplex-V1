@@ -34,6 +34,8 @@
          <activity-alias> icons further down only ever affect the home screen.
          So it names the current mark and stays there — someone who picks Katana
          or Classic changes their home screen, not this. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <application
         android:label="@string/app_name"
         android:extractNativeLibs="true"
@@ -43,6 +45,7 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:enableOnBackInvokedCallback="false"
         android:supportsRtl="true">
+        <service android:name=".YukiService" android:exported="false" android:foregroundServiceType="microphone"/>
         <!-- flutter_background_service declares this service but without a
              foregroundServiceType, which Android 14+ requires for dataSync.
              Same attrs as the plugin + the type (merged, no conflict). -->
