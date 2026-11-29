@@ -17,7 +17,7 @@ import android.widget.TextView
 import io.flutter.plugin.common.MethodChannel
 import kotlin.math.roundToInt
 
-class YukiService : Service(), RecognitionListener {
+class YukiService : Service() {
     companion object {
         var sessionToken: String? = null
         var bridge: MethodChannel? = null
@@ -47,9 +47,7 @@ class YukiService : Service(), RecognitionListener {
     private var chatting = false
     @Volatile private var captureGeneration = 0
     @Volatile private var capturing = false
-    private val microphone = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var conversationTurns = 0
-    private var localWakeActive = false
     private var token: String? = sessionToken
 
     fun updateToken(value: String?) { token = value }
@@ -67,8 +65,7 @@ class YukiService : Service(), RecognitionListener {
     private var expires = 0L
     private val listen = Runnable { listenNow() }
     private var utterance = 0
-    private var englishOnly = false
-    private var triedAlternateLanguage = false
+    private var idleWakeAvailable = false
 
     override fun onBind(intent: Intent?) = null
 
@@ -87,9 +84,7 @@ class YukiService : Service(), RecognitionListener {
             .setSmallIcon(android.R.drawable.ic_btn_speak_now).setOngoing(true).build())
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return }
         reloadModel()
-        if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-            recognizer = runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(this).also { it.setRecognitionListener(this) } }.getOrNull()
-        }
+        idleWakeAvailable = onDeviceAvailable()
         schedule(300)
     }
 
@@ -132,116 +127,131 @@ class YukiService : Service(), RecognitionListener {
 
     }
 
+    private fun onDeviceAvailable(): Boolean =
+        Build.VERSION.SDK_INT >= 31 && runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)
+
     private fun schedule(delay: Long) {
         ui.removeCallbacks(listen)
-        if (alive && !speaking && !capturing && !chatting && !movieBusy && !catalogBusy && (prompt != Prompt.WAKE || recognizer != null)) ui.postDelayed(listen, delay)
-    }
-    private fun recognitionLanguage(): String {
-        val english = if (prompt == Prompt.TITLE) !triedAlternateLanguage else englishOnly
-        return if (english) "en-IN" else "hi-IN"
+        if (alive && !speaking && !capturing && !chatting && !movieBusy && !catalogBusy &&
+            (prompt != Prompt.WAKE || idleWakeAvailable)) ui.postDelayed(listen, delay)
     }
     private fun beginConversation() {
-        if (!alive || speaking || chatting || capturing || movieBusy || catalogBusy) return
-        conversationTurns = 8
-        prompt = Prompt.COMMAND
-        overlay?.phase("listening")
-        expires = SystemClock.elapsedRealtime() + 60000
+        if (!alive || speaking || chatting || movieBusy || catalogBusy) return
         ui.removeCallbacks(listen)
-        localWakeActive = false
-        recognizer?.cancel()
-        // Explicit interaction starts a bounded cloud voice session; idle wake
-        // recognition, if available, stays on the device and never uploads audio.
-        ui.postDelayed({ if (alive && !speaking && !chatting) captureSpeech() }, 200)
+        cancelCapture()
+        conversationTurns=8
+        prompt=Prompt.COMMAND
+        expires=SystemClock.elapsedRealtime()+60000
+        overlay?.phase("listening")
+        ui.postDelayed({ if(alive && !speaking && !chatting && !capturing) listenNow() },200)
     }
     private fun listenNow() {
         if (!alive || speaking || chatting || capturing || movieBusy || catalogBusy) return
-        if (prompt != Prompt.WAKE && conversationTurns > 0 && SystemClock.elapsedRealtime() <= expires) {
-            captureSpeech()
-            return
+        if(prompt!=Prompt.WAKE && conversationTurns>0 && SystemClock.elapsedRealtime()<=expires) {
+            conversationTurns--
+            startPhoneRecognition(false,0)
+        } else {
+            prompt=Prompt.WAKE
+            if(idleWakeAvailable) startPhoneRecognition(true,0)
         }
-        prompt = Prompt.WAKE
-        val local = recognizer ?: return
-        localWakeActive = true
-        try {
-            local.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLanguage())
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            })
-        } catch (_: Exception) { localWakeActive = false; recognizer?.destroy(); recognizer = null }
     }
-    private fun captureSpeech() {
-        if (!alive || speaking || chatting || capturing || movieBusy || catalogBusy) return
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            overlay?.add(false, "बात करने के लिए माइक्रोफ़ोन की अनुमति चाहिए।")
+    private fun startPhoneRecognition(wake:Boolean,attempt:Int) {
+        if(!alive || speaking || chatting || capturing || movieBusy || catalogBusy) return
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
+            if(!wake) overlay?.add(false,"बात करने के लिए माइक्रोफ़ोन की अनुमति चाहिए।")
             return
         }
-        if (conversationTurns <= 0) { prompt=Prompt.WAKE; schedule(500); return }
-        conversationTurns--
-        capturing = true
-        localWakeActive = false
-        recognizer?.cancel()
-        val generation = ++captureGeneration
-        overlay?.phase("listening")
-        val access = token
-        microphone.execute {
-            val result = runCatching {
-                YukiSpeechCapture.record { alive && capturing && generation == captureGeneration }
-            }
-            ui.post {
-                if (!alive || generation != captureGeneration) return@post
-                capturing = false
-                val wav = result.getOrNull()
-                if (wav == null) {
-                    if (result.isFailure) overlay?.add(false,"माइक्रोफ़ोन चालू नहीं हो पाया। फिर से कोशिश कीजिए।")
-                    prompt = Prompt.WAKE
-                    conversationTurns = 0
-                    overlay?.phase("idle")
-                    schedule(500)
-                    return@post
-                }
-                chatting = true
-                overlay?.phase("thinking")
-                network.execute {
-                    val words = runCatching {
-                        val payload = org.json.JSONObject().put("audio", android.util.Base64.encodeToString(wav,android.util.Base64.NO_WRAP))
-                        val response = try { cloud("/transcribe",payload,access) } catch (e: CloudFailure) {
-                            if(e.status==401 && !access.isNullOrEmpty()) cloud("/transcribe",payload,null) else throw e
-                        }
-                        org.json.JSONObject(String(response,Charsets.UTF_8)).getString("text")
-                    }
-                    ui.post {
-                        if (!alive || generation != captureGeneration) return@post
-                        chatting = false
-                        val transcript = words.getOrNull().orEmpty().trim()
-                        if (transcript.isEmpty()) {
-                            val error=words.exceptionOrNull()
-                            val message=when(error) {
-                                is CloudFailure -> when(error.status) {
-                                    400 -> "आवाज़ का प्रारूप सही नहीं था। फिर से बोलिए। (400)"
-                                    413 -> "आवाज़ की रिकॉर्डिंग बड़ी हो गई। छोटा वाक्य बोलिए। (413)"
-                                    401,403 -> "साइन इन की जाँच कीजिए। (${error.status})"
-                                    429 -> "अभी बहुत अनुरोध हैं। थोड़ी देर बाद बोलिए। (429)"
-                                    else -> "आवाज़ पहचानने की सेवा अभी उपलब्ध नहीं है। (${error.status})"
-                                }
-                                is java.net.SocketTimeoutException -> "आवाज़ पहचानने में ज़्यादा समय लगा। फिर से कोशिश कीजिए।"
-                                is java.net.UnknownHostException -> "आवाज़ की सेवा से संपर्क नहीं हो पाया। (DNS)"
-                                null -> "आपकी आवाज़ साफ़ सुनाई नहीं दी। फिर से बोलिए।"
-                                else -> "आवाज़ भेजने में दिक्कत हुई। (${error.javaClass.simpleName})"
-                            }
-                            overlay?.add(false,message)
-                            prompt=Prompt.WAKE; conversationTurns=0; overlay?.phase("idle"); schedule(500)
-                        } else { expires=SystemClock.elapsedRealtime()+60000; handleWords(transcript,false) }
-                    }
-                }
-            }
+        val local=onDeviceAvailable() && attempt<2
+        if(wake && !local) { idleWakeAvailable=false; return }
+        val first=if(prompt==Prompt.TITLE) "en-IN" else "hi-IN"
+        val second=if(first=="hi-IN") "en-IN" else "hi-IN"
+        val language=if(attempt%2==0) first else second
+        val generation=++captureGeneration
+        capturing=true
+        if(!wake) overlay?.phase("listening")
+        val service=runCatching {
+            if(local && Build.VERSION.SDK_INT>=31) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            else SpeechRecognizer.createSpeechRecognizer(this)
+        }.getOrNull()
+        if(service==null) {
+            phoneRecognitionError(generation,wake,attempt,SpeechRecognizer.ERROR_CLIENT)
+            return
         }
+        recognizer=service
+        service.setRecognitionListener(object:RecognitionListener {
+            override fun onReadyForSpeech(params:Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB:Float) {}
+            override fun onBufferReceived(buffer:ByteArray?) {}
+            override fun onEndOfSpeech() { if(generation==captureGeneration && !wake) overlay?.phase("thinking") }
+            override fun onPartialResults(partialResults:Bundle?) {}
+            override fun onEvent(eventType:Int,params:Bundle?) {}
+            override fun onError(error:Int) { phoneRecognitionError(generation,wake,attempt,error) }
+            override fun onResults(results:Bundle?) {
+                if(!alive || generation!=captureGeneration || !capturing) return
+                val candidates=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                val scores=results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                val raw=candidates.firstOrNull()?.trim().orEmpty()
+                if(raw.isBlank() || (scores!=null && scores.isNotEmpty() && scores[0]>=0f && scores[0]<.35f)) {
+                    phoneRecognitionError(generation,wake,attempt,SpeechRecognizer.ERROR_NO_MATCH);return
+                }
+                cancelCapture()
+                if(!wake) expires=SystemClock.elapsedRealtime()+60000
+                // Preserve native Hindi spelling for the AI, but render user speech
+                // in Roman script. The Worker normalizes title output as before.
+                handleWords(raw,false)
+            }
+        })
+        try {
+            service.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE,language)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,5)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,false)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,local)
+                if(Build.VERSION.SDK_INT>=34 && !wake) {
+                    putExtra("android.speech.extra.ENABLE_LANGUAGE_DETECTION",true)
+                    putStringArrayListExtra("android.speech.extra.LANGUAGE_DETECTION_ALLOWED_LANGUAGES",arrayListOf("hi-IN","en-IN"))
+                }
+            })
+            ui.postDelayed({
+                if(alive && generation==captureGeneration && capturing)
+                    phoneRecognitionError(generation,wake,attempt,SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+            },15000)
+        } catch(_:Exception) { phoneRecognitionError(generation,wake,attempt,SpeechRecognizer.ERROR_CLIENT) }
+    }
+    private fun phoneRecognitionError(generation:Int,wake:Boolean,attempt:Int,error:Int) {
+        if(!alive || generation!=captureGeneration || !capturing) return
+        cancelCapture()
+        overlay?.phase("idle")
+        if(wake) {
+            if(error==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                error==SpeechRecognizer.ERROR_CLIENT || error==SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) idleWakeAvailable=false
+            else schedule(1800)
+            return
+        }
+        val retry=error==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+            error==SpeechRecognizer.ERROR_CLIENT || error==SpeechRecognizer.ERROR_SERVER || error==SpeechRecognizer.ERROR_NETWORK ||
+            error==SpeechRecognizer.ERROR_NETWORK_TIMEOUT || error==SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+        if(retry && attempt<3) {
+            val next=if(attempt<2 && !onDeviceAvailable()) 2 else attempt+1
+            ui.postDelayed({ if(alive && !capturing && !speaking && !chatting && prompt!=Prompt.WAKE) startPhoneRecognition(false,next) },400)
+            return
+        }
+        if(error==SpeechRecognizer.ERROR_NO_MATCH || error==SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+            overlay?.add(false,"आवाज़ साफ़ नहीं सुनाई दी। फिर से बोलो।")
+            // Wait for a deliberate tap instead of looping on silence.
+        } else {
+            overlay?.add(false,"फ़ोन की आवाज़ पहचान अभी उपलब्ध नहीं है। फ़ोन में हिंदी या English voice typing चालू करो, या लिखकर बताओ।")
+        }
+        prompt=Prompt.WAKE;conversationTurns=0;schedule(1200)
     }
     private fun cancelCapture() {
         captureGeneration++
-        capturing = false
-        localWakeActive = false
-        recognizer?.cancel()
+        capturing=false
+        val old=recognizer;recognizer=null
+        runCatching { old?.cancel() }
+        runCatching { old?.destroy() }
     }
     private fun finishSpeech(id: String?) {
         if (!alive || id != utterance.toString()) return
@@ -308,9 +318,7 @@ class YukiService : Service(), RecognitionListener {
             conn.instanceFollowRedirects=false
             if(!access.isNullOrEmpty()) conn.setRequestProperty("Authorization","Bearer "+access)
             conn.setRequestProperty("Content-Type","application/json")
-            // Base64 contains no JSON quote or backslash. Avoid Android's
-            // optional slash escaping so audio uploads stay compact.
-            val json=if(path=="/transcribe") "{\"audio\":\""+body.getString("audio")+"\"}" else body.toString()
+            val json=body.toString()
             val bytes=json.toByteArray(Charsets.UTF_8)
             conn.setFixedLengthStreamingMode(bytes.size)
             conn.outputStream.use { it.write(bytes) }
@@ -333,9 +341,12 @@ class YukiService : Service(), RecognitionListener {
         overlay?.history()?.forEach { (user,text) ->
             messages.put(org.json.JSONObject().put("role",if(user) "user" else "assistant").put("content",text))
         }
-        if (messages.length() == 0 || messages.optJSONObject(messages.length()-1)?.optString("role") != "user") {
-            messages.put(org.json.JSONObject().put("role","user").put("content",words))
+        // Keep the exact native transcript for the model, not a lossy display
+        // transliteration. Prior turns stay in their visible Roman format.
+        if(messages.length()>0 && messages.optJSONObject(messages.length()-1)?.optString("role")=="user") {
+            messages.remove(messages.length()-1)
         }
+        messages.put(org.json.JSONObject().put("role","user").put("content",words))
         chatting=true
         network.execute {
             val result=runCatching {
@@ -358,15 +369,8 @@ class YukiService : Service(), RecognitionListener {
     }
     private fun typed(words:String){ if(!chatting && !speaking && !movieBusy && !catalogBusy) { cancelCapture(); handleWords(words,true) } }
 
-    override fun onResults(results: Bundle?) {
-        if (speaking || !alive || !localWakeActive) return
-        localWakeActive=false
-        val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-        handleWords(words,false)
-    }
     private fun handleWords(words:String, typed:Boolean) {
         if(movieBusy || catalogBusy) return
-        triedAlternateLanguage = false
         var phrase = words.lowercase().trim(' ','.','!','?')
         if (SystemClock.elapsedRealtime() > expires) prompt = Prompt.WAKE
         val aliases = mutableListOf(name.lowercase())
@@ -377,7 +381,7 @@ class YukiService : Service(), RecognitionListener {
             aliases.firstOrNull { phrase.startsWith(it) }?.let { phrase=phrase.removePrefix(it).trim(' ', ',', '।') }
         }
         if (!typed && !called && prompt==Prompt.WAKE) { overlay?.phase("idle");schedule(300);return }
-        if(!typed) overlay?.add(true,words)
+        if(!typed) overlay?.add(true,YukiRomanInput.convert(words))
         if (phrase.isEmpty()) { ask(Prompt.COMMAND,"हाँ, मैं सुन रही हूँ। बोलो।"); return }
         if (prompt==Prompt.CONFIRM) {
             if (phrase in setOf("yes","haan","ha","हाँ","हां","यस","जी हाँ")) { stopSelf();return }
@@ -477,30 +481,9 @@ class YukiService : Service(), RecognitionListener {
             override fun notImplemented() = handle(null)
         }) ?: handle(null)
     }
-    override fun onError(error: Int) {
-        if (!localWakeActive) return
-        localWakeActive = false
-        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
-            error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
-            // No manual language pack requirement. The avatar tap still opens
-            // cloud transcription even when Android has no local recognizer.
-            recognizer?.destroy(); recognizer=null
-            overlay?.phase("idle")
-            return
-        }
-        overlay?.phase("idle")
-        schedule(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 350 else 3500)
-    }
-    override fun onReadyForSpeech(params: Bundle?) {}
-    override fun onBeginningOfSpeech() { if(localWakeActive) overlay?.phase("listening") }
-    override fun onRmsChanged(rmsdB: Float) {}
-    override fun onBufferReceived(buffer: ByteArray?) {}
-    override fun onEndOfSpeech() { if(localWakeActive) overlay?.phase("thinking") }
-    override fun onPartialResults(partialResults: Bundle?) {}
-    override fun onEvent(eventType: Int, params: Bundle?) {}
     override fun onDestroy() {
         alive = false; cancelCapture(); instance = null; ui.removeCallbacksAndMessages(null)
-        microphone.shutdownNow(); network.shutdownNow(); stopAudio(); recognizer?.destroy()
+        network.shutdownNow(); stopAudio()
         overlay?.close(); overlay=null
         super.onDestroy()
     }
