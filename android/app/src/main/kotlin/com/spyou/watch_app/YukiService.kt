@@ -49,6 +49,11 @@ class YukiService : Service(), RecognitionListener {
     private var audioFile: java.io.File? = null
     private var retryVoiceAt = 0L
     private var chatting = false
+    @Volatile private var captureGeneration = 0
+    @Volatile private var capturing = false
+    private val microphone = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var conversationTurns = 0
+    private var localWakeActive = false
     private var token: String? = sessionToken
 
     fun updateToken(value: String?) { token = value }
@@ -58,7 +63,7 @@ class YukiService : Service(), RecognitionListener {
     private var tts: TextToSpeech? = null
     private var voiceReady = false
     private var speaking = false
-    private var alive = true
+    @Volatile private var alive = true
     private var pendingMovie: String? = null
     private enum class Prompt { WAKE, COMMAND, TITLE, CONFIRM }
     private var prompt = Prompt.WAKE
@@ -86,13 +91,15 @@ class YukiService : Service(), RecognitionListener {
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return }
         reloadModel()
         if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-            recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).also { it.setRecognitionListener(this) }
+            recognizer = runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(this).also { it.setRecognitionListener(this) } }.getOrNull()
         }
         tts = TextToSpeech(this) { status ->
             if (!alive) return@TextToSpeech
             voiceReady = status == TextToSpeech.SUCCESS
             if (voiceReady) {
-                tts?.language = Locale.forLanguageTag("hi-IN")
+                val hindi = Locale.forLanguageTag("hi-IN")
+                voiceReady = (tts?.setLanguage(hindi) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
+                tts?.setSpeechRate(0.94f)
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) {}
                     override fun onDone(id: String?) { ui.post { finishSpeech(id) } }
@@ -138,36 +145,120 @@ class YukiService : Service(), RecognitionListener {
             loadUrl("https://appassets.androidplatform.net/index.html")
         }
         overlay = YukiOverlay(this, avatar, name, profile.orEmpty(),
-            { ask(Prompt.COMMAND,"हाँ, बताइए") }, ::typed)
+            { beginConversation() }, ::typed)
 
     }
 
     private fun schedule(delay: Long) {
         ui.removeCallbacks(listen)
-        if (alive && !speaking && recognizer != null) ui.postDelayed(listen, delay)
+        if (alive && !speaking && !capturing && !chatting && (prompt != Prompt.WAKE || recognizer != null)) ui.postDelayed(listen, delay)
     }
     private fun recognitionLanguage(): String {
         val english = if (prompt == Prompt.TITLE) !triedAlternateLanguage else englishOnly
         return if (english) "en-IN" else "hi-IN"
     }
+    private fun beginConversation() {
+        if (!alive || speaking || chatting || capturing) return
+        conversationTurns = 5
+        prompt = Prompt.COMMAND
+        expires = SystemClock.elapsedRealtime() + 30000
+        ui.removeCallbacks(listen)
+        localWakeActive = false
+        recognizer?.cancel()
+        // Explicit interaction starts a bounded cloud voice session; idle wake
+        // recognition, if available, stays on the device and never uploads audio.
+        ui.postDelayed({ if (alive && !speaking && !chatting) captureSpeech() }, 200)
+    }
     private fun listenNow() {
-        if (!alive || speaking) return
-        recognizer?.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLanguage())
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        })
+        if (!alive || speaking || chatting || capturing) return
+        if (prompt != Prompt.WAKE && conversationTurns > 0 && SystemClock.elapsedRealtime() <= expires) {
+            captureSpeech()
+            return
+        }
+        prompt = Prompt.WAKE
+        val local = recognizer ?: return
+        localWakeActive = true
+        try {
+            local.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLanguage())
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            })
+        } catch (_: Exception) { localWakeActive = false; recognizer?.destroy(); recognizer = null }
+    }
+    private fun captureSpeech() {
+        if (!alive || speaking || chatting || capturing) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            overlay?.add(false, "बात करने के लिए माइक्रोफ़ोन की अनुमति चाहिए।")
+            return
+        }
+        if (conversationTurns <= 0) { prompt=Prompt.WAKE; schedule(500); return }
+        conversationTurns--
+        capturing = true
+        localWakeActive = false
+        recognizer?.cancel()
+        val generation = ++captureGeneration
+        overlay?.phase("listening")
+        val access = token
+        microphone.execute {
+            val result = runCatching {
+                YukiSpeechCapture.record { alive && capturing && generation == captureGeneration }
+            }
+            ui.post {
+                if (!alive || generation != captureGeneration) return@post
+                capturing = false
+                val wav = result.getOrNull()
+                if (wav == null) {
+                    if (result.isFailure) overlay?.add(false,"माइक्रोफ़ोन चालू नहीं हो पाया। फिर से कोशिश कीजिए।")
+                    prompt = Prompt.WAKE
+                    conversationTurns = 0
+                    overlay?.phase("idle")
+                    schedule(500)
+                    return@post
+                }
+                chatting = true
+                overlay?.phase("thinking")
+                network.execute {
+                    val words = runCatching {
+                        val payload = org.json.JSONObject().put("audio", android.util.Base64.encodeToString(wav,android.util.Base64.NO_WRAP))
+                        org.json.JSONObject(String(cloud("/transcribe",payload,access),Charsets.UTF_8)).getString("text")
+                    }
+                    ui.post {
+                        if (!alive || generation != captureGeneration) return@post
+                        chatting = false
+                        val transcript = words.getOrNull().orEmpty().trim()
+                        if (transcript.isEmpty()) {
+                            if (words.isFailure) overlay?.add(false,"आवाज़ समझने में दिक्कत हुई। इंटरनेट जाँचकर फिर से टैप कीजिए।")
+                            prompt=Prompt.WAKE; conversationTurns=0; overlay?.phase("idle"); schedule(500)
+                        } else handleWords(transcript,false)
+                    }
+                }
+            }
+        }
+    }
+    private fun cancelCapture() {
+        captureGeneration++
+        capturing = false
+        localWakeActive = false
+        recognizer?.cancel()
     }
     private fun finishSpeech(id: String?) {
         if (!alive || id != utterance.toString()) return
-        overlay?.talk(false); speaking = false; schedule(350)
+        overlay?.phase("idle"); speaking = false; schedule(350)
     }
     private fun ask(next: Prompt, message: String) {
-        prompt = next; expires = SystemClock.elapsedRealtime() + 30000
-        ui.removeCallbacks(listen); speaking = true; recognizer?.cancel()
+        prompt = next; expires = SystemClock.elapsedRealtime() + 60000
+        ui.removeCallbacks(listen); speaking = true; cancelCapture()
         val id = (++utterance).toString()
         overlay?.add(false,message)
-        overlay?.talk(true)
+        val reaction=when {
+            listOf("माफ़","दुख","अफ़सोस","नहीं मिल").any { message.contains(it) } -> "sad"
+            listOf("वाह","कमाल","खुशी","बढ़िया","ज़रूर").any { message.contains(it) } -> "happy"
+            listOf("सच में","अरे","वाकई").any { message.contains(it) } -> "surprised"
+            else -> "neutral"
+        }
+        overlay?.reaction(reaction)
+        overlay?.phase("thinking")
         stopAudio(); tts?.stop()
         val access = token
         if (access == null || SystemClock.elapsedRealtime() < retryVoiceAt) { localVoice(id,message); return }
@@ -183,15 +274,19 @@ class YukiService : Service(), RecognitionListener {
                     val player = android.media.MediaPlayer(); audio=player; player.setDataSource(file.absolutePath)
                     player.setOnCompletionListener { stopAudio(); finishSpeech(id) }
                     player.setOnErrorListener { _,_,_ -> stopAudio(); localVoice(id,message); true }
-                    player.setOnPreparedListener { it.start() }; player.prepareAsync()
+                    player.setOnPreparedListener { if (alive && id == utterance.toString()) { overlay?.phase("speaking"); it.start() } }; player.prepareAsync()
                 } catch (_:Exception) { stopAudio(); localVoice(id,message) }
             }
         }
     }
     private fun localVoice(id:String,message:String){
         if (!voiceReady || tts?.speak(message,TextToSpeech.QUEUE_FLUSH,null,id) != TextToSpeech.SUCCESS) {
+            overlay?.add(false,"आवाज़ अभी उपलब्ध नहीं है। अपना इंटरनेट और साइन इन जाँचिए।")
             finishSpeech(id)
-        } else ui.postDelayed({ if(speaking && id==utterance.toString()) finishSpeech(id) },45000)
+        } else {
+            overlay?.phase("speaking")
+            ui.postDelayed({ if(speaking && id==utterance.toString()) finishSpeech(id) },45000)
+        }
     }
     private fun cloud(path:String, body:org.json.JSONObject, access:String?):ByteArray {
         val conn=java.net.URL("https://animeplex-yuki.ttest.workers.dev"+path).openConnection() as java.net.HttpURLConnection
@@ -207,24 +302,31 @@ class YukiService : Service(), RecognitionListener {
     }
     private fun chat(words:String, typed:Boolean){
         val access=token
-        if(chatting){overlay?.add(false,"Ek pal, pichhla jawab aa raha hai.");return}
+        if(chatting){overlay?.add(false,"एक पल, मैं जवाब दे रही हूँ।");return}
+        ui.removeCallbacks(listen)
+        cancelCapture()
+        overlay?.phase("thinking")
         if(!typed) overlay?.add(true,words)
         val messages=org.json.JSONArray()
         overlay?.history()?.forEach { (user,text) ->
             messages.put(org.json.JSONObject().put("role",if(user) "user" else "assistant").put("content",text))
         }
+        if (messages.length() == 0 || messages.optJSONObject(messages.length()-1)?.optString("role") != "user") {
+            messages.put(org.json.JSONObject().put("role","user").put("content",words))
+        }
         chatting=true
         network.execute {
             val reply=runCatching {
                 org.json.JSONObject(String(cloud("/chat",org.json.JSONObject().put("messages",messages),access),Charsets.UTF_8)).getString("reply")
-            }.getOrElse { if(it.message=="HTTP 401") "AnimePlex dobara kholkar sign in check karo." else "Abhi jawab nahi aaya. Dobara try karo." }
+            }.getOrElse { if(it.message=="HTTP 401") "AnimePlex फिर से खोलकर साइन इन जाँचिए।" else "अभी जवाब नहीं दे पा रही हूँ। फिर से कोशिश कीजिए।" }
             ui.post { chatting=false; if(alive) ask(Prompt.COMMAND,reply) }
         }
     }
-    private fun typed(words:String){ handleWords(words,true) }
+    private fun typed(words:String){ if(!chatting && !speaking) { cancelCapture(); handleWords(words,true) } }
 
     override fun onResults(results: Bundle?) {
-        if (speaking || !alive) return
+        if (speaking || !alive || !localWakeActive) return
+        localWakeActive=false
         val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
         handleWords(words,false)
     }
@@ -235,8 +337,9 @@ class YukiService : Service(), RecognitionListener {
         val aliases = mutableListOf(name.lowercase())
         if (name.equals("Yuki", true)) aliases.addAll(listOf("यूकी", "युकी", "यु क़ी", "यूकि"))
         val called = aliases.any { phrase.contains(it) }
+        if(called && !typed) conversationTurns=5
         when {
-            phrase.isEmpty() -> schedule(350)
+            phrase.isEmpty() -> { overlay?.phase("idle"); schedule(350) }
             prompt == Prompt.CONFIRM -> {
                 if (phrase in setOf("yes","haan","ha","हाँ","हां","यस","जी हाँ")) { stopSelf(); return }
                 ask(Prompt.WAKE, "ठीक है")
@@ -254,7 +357,7 @@ class YukiService : Service(), RecognitionListener {
                 if (MainActivity.current?.get()?.hasWindowFocus() == true) deliverMovie()
                 schedule(450)
             }
-            !typed && !called && prompt == Prompt.WAKE -> schedule(250)
+            !typed && !called && prompt == Prompt.WAKE -> { overlay?.phase("idle"); schedule(250) }
             listOf("sleep","stop","सो जाओ","स्लीप","स्टॉप","बंद").any { it in phrase } ->
                 ask(Prompt.CONFIRM, "क्या मैं सो जाऊँ?")
             listOf("hindi","हिंदी","हिन्दी","language","भाषा","लैंग्वेज",
@@ -264,7 +367,7 @@ class YukiService : Service(), RecognitionListener {
             listOf("movie","film","मूवी","फिल्म","फ़िल्म").any { it in phrase } &&
                 listOf("dekh","play","watch","देख","चला","चलाओ","प्ले").any { it in phrase } ->
                 ask(Prompt.TITLE, "कौन सी मूवी देखनी है? नाम बताइए")
-            called && aliases.any { it == phrase } -> ask(Prompt.COMMAND, "बताइए")
+            called && aliases.any { it == phrase } -> ask(Prompt.COMMAND, "हाँ, मैं सुन रही हूँ। बोलिए।")
             else -> chat(words,typed)
         }
     }
@@ -304,30 +407,29 @@ class YukiService : Service(), RecognitionListener {
         }) ?: handle(null)
     }
     override fun onError(error: Int) {
-        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { recognizer?.destroy(); recognizer=null; return }
-        if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
-            if (!triedAlternateLanguage) {
-                triedAlternateLanguage = true
-                englishOnly = !englishOnly
-                schedule(500)
-                return
-            }
-            android.widget.Toast.makeText(this, "Voice input needs an offline speech pack. Double-tap the avatar to chat.", android.widget.Toast.LENGTH_LONG).show()
+        if (!localWakeActive) return
+        localWakeActive = false
+        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
+            error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
+            // No manual language pack requirement. The avatar tap still opens
+            // cloud transcription even when Android has no local recognizer.
             recognizer?.destroy(); recognizer=null
+            overlay?.phase("idle")
             return
         }
+        overlay?.phase("idle")
         schedule(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 350 else 3500)
     }
     override fun onReadyForSpeech(params: Bundle?) {}
-    override fun onBeginningOfSpeech() {}
+    override fun onBeginningOfSpeech() { if(localWakeActive) overlay?.phase("listening") }
     override fun onRmsChanged(rmsdB: Float) {}
     override fun onBufferReceived(buffer: ByteArray?) {}
-    override fun onEndOfSpeech() {}
+    override fun onEndOfSpeech() { if(localWakeActive) overlay?.phase("thinking") }
     override fun onPartialResults(partialResults: Bundle?) {}
     override fun onEvent(eventType: Int, params: Bundle?) {}
     override fun onDestroy() {
-        alive = false; instance = null; ui.removeCallbacksAndMessages(null)
-        network.shutdownNow(); stopAudio(); recognizer?.destroy(); tts?.stop(); tts?.shutdown()
+        alive = false; cancelCapture(); instance = null; ui.removeCallbacksAndMessages(null)
+        microphone.shutdownNow(); network.shutdownNow(); stopAudio(); recognizer?.destroy(); tts?.stop(); tts?.shutdown()
         overlay?.close(); overlay=null
         super.onDestroy()
     }

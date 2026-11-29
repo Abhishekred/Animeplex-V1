@@ -48,7 +48,18 @@ internal class YukiOverlay(
     private val entries = mutableListOf<Pair<Boolean,String>>()
     private var closed = false
     private fun js(code: String) { (avatar as? WebView)?.evaluateJavascript(code,null) }
-    fun talk(on: Boolean) = js("window.talk?.($on)")
+    private var phaseName = "idle"
+    private val indicator = label("",12f).apply { background=bg("#B032293B",12); setPadding(dp(8),dp(4),dp(8),dp(4)); visibility=View.GONE }
+    fun phase(value: String) {
+        if (closed || value !in listOf("idle","listening","thinking","speaking")) return
+        phaseName=value
+        js("window.yukiPhase?.('$value')")
+        indicator.text=when(value){"listening"->"सुन रही हूँ";"thinking"->"सोच रही हूँ";"speaking"->"बोल रही हूँ";else->""}
+        indicator.visibility=if(value=="idle") View.GONE else View.VISIBLE
+        if(value=="idle") later(12000) else pause()
+    }
+    fun talk(on:Boolean) = phase(if(on) "speaking" else "idle")
+    fun reaction(value:String) { if(value in listOf("neutral","happy","sad","surprised")) js("window.yukiReaction?.('$value')") }
     private fun label(value: String, size: Float) = TextView(ctx).apply {
         text = value; textSize = size; setTextColor(Color.WHITE); gravity = Gravity.CENTER
     }
@@ -62,6 +73,7 @@ internal class YukiOverlay(
     private val stroll = Runnable { walk() }
     init {
         root.addView(avatar, FrameLayout.LayoutParams(-1,-1))
+        root.addView(indicator,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         params.x=x; params.y=y; wm.addView(root,params)
         val slop = ViewConfiguration.get(ctx).scaledTouchSlop
         val taps = GestureDetector(ctx,object: GestureDetector.SimpleOnGestureListener(){
@@ -100,11 +112,11 @@ internal class YukiOverlay(
     }
     private fun later(delay:Long) {
         handler.removeCallbacks(stroll)
-        if (roam && !expanded && chip==null && !closed) handler.postDelayed(stroll,delay)
+        if (roam && !expanded && chip==null && !closed && phaseName=="idle") handler.postDelayed(stroll,delay)
     }
     private fun pause() { handler.removeCallbacks(stroll); anim?.cancel(); anim=null; js("window.walk?.(false,0)") }
     private fun walk() {
-        if (closed || expanded || !roam || !root.isShown) { later(12000); return }
+        if (closed || expanded || !roam || !root.isShown || phaseName!="idle") { later(12000); return }
         val fromX=x; val fromY=y
         val toX=clampX(x + (if (x<w/2) 1 else -1)*dp(Random.nextInt(70,145)))
         val toY=clampY(y+dp(Random.nextInt(-60,61)))
@@ -122,7 +134,7 @@ internal class YukiOverlay(
     private fun hideChip(){ handler.removeCallbacks(dismissChip); chip?.let(root::removeView); chip=null }
     private fun bubble() {
         pause(); hideChip()
-        chip=pill("Chat  ↗") { openChat() }.also {
+        chip=pill("बातचीत  ↗") { openChat() }.also {
             root.addView(it,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END))
         }; handler.postDelayed(dismissChip,8000)
     }
@@ -138,17 +150,18 @@ internal class YukiOverlay(
         val bar=LinearLayout(ctx).apply { gravity=Gravity.CENTER_VERTICAL }
         panel.addView(bar)
         bar.addView(label(name,22f).apply { typeface=Typeface.DEFAULT_BOLD; gravity=Gravity.START },LinearLayout.LayoutParams(0,-2,1f))
-        val toggle=pill(if(roam) "Roam on" else "Roam off") {}
-        toggle.setOnClickListener { roam=!roam; toggle.text=if(roam) "Roam on" else "Roam off"; prefs.edit().putBoolean("roam/$scope",roam).apply() }
-        bar.addView(toggle); bar.addView(pill("Close") { collapse() })
+        val toggle=pill(if(roam) "घूमना चालू" else "घूमना बंद") {}
+        toggle.setOnClickListener { roam=!roam; toggle.text=if(roam) "घूमना चालू" else "घूमना बंद"; prefs.edit().putBoolean("roam/$scope",roam).apply() }
+        bar.addView(toggle); bar.addView(pill("बंद करें") { collapse() })
         panel.addView(avatar,LinearLayout.LayoutParams(-1,dp(174)))
+        panel.addView(indicator,LinearLayout.LayoutParams(-1,-2))
         val list=LinearLayout(ctx).apply { orientation=LinearLayout.VERTICAL }
         val feed=ScrollView(ctx).apply { addView(list) }; column=list; scroll=feed
         panel.addView(feed,LinearLayout.LayoutParams(-1,0,1f))
         entries.forEach { draw(it.first,it.second) }
-        if(entries.isEmpty()) draw(false,"Hi! Main $name hoon. Kya baat karein?")
+        if(entries.isEmpty()) draw(false,"नमस्ते! मैं $name हूँ। बताइए, क्या बात करें?")
         val input=EditText(ctx).apply {
-            hint="Message $name"; setTextColor(Color.WHITE); setHintTextColor(0xffb7aabd.toInt())
+            hint="$name से बात करें"; setTextColor(Color.WHITE); setHintTextColor(0xffb7aabd.toInt())
             background=bg("#32293B",20); setPadding(dp(12),dp(8),dp(12),dp(8))
             setSingleLine(); imeOptions=EditorInfo.IME_ACTION_SEND
             filters=arrayOf(android.text.InputFilter.LengthFilter(600))
@@ -156,7 +169,8 @@ internal class YukiOverlay(
         val compose=LinearLayout(ctx).apply { gravity=Gravity.CENTER_VERTICAL }
         panel.addView(compose); compose.addView(input,LinearLayout.LayoutParams(0,-2,1f))
         fun send(){ val message=input.text.toString().trim(); if(message.isNotEmpty()){ input.setText(""); add(true,message); onSend(message) } }
-        compose.addView(pill("Send") { send() })
+        compose.addView(pill("बोलें") { onTap() })
+        compose.addView(pill("भेजें") { send() })
         input.setOnEditorActionListener { _,a,_ -> if(a==EditorInfo.IME_ACTION_SEND){send();true}else false }
         root.isFocusableInTouchMode=true; root.requestFocus()
         root.setOnKeyListener { _,key,e -> if(key==KeyEvent.KEYCODE_BACK && e.action==KeyEvent.ACTION_UP){collapse();true}else false }
@@ -176,6 +190,8 @@ internal class YukiOverlay(
         root.removeAllViews(); root.setOnKeyListener(null); expanded=false; column=null; scroll=null
         params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         params.width=dp(132); params.height=dp(208); root.addView(avatar,FrameLayout.LayoutParams(-1,-1))
+        (indicator.parent as? ViewGroup)?.removeView(indicator)
+        root.addView(indicator,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         move(x,y); later(12000)
     }
     fun close(){closed=true; pause(); handler.removeCallbacksAndMessages(null); wm.removeView(root); (avatar.parent as? ViewGroup)?.removeView(avatar); (avatar as? WebView)?.destroy()}

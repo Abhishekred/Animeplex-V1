@@ -55,7 +55,7 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
       await channel.invokeMethod<void>('session', Supabase.instance.client.auth.currentSession?.accessToken);
       if (mounted) await channel.invokeMethod<void>('resume', profile);
     }
-    on PlatformException catch (e) { if (mounted) showGlobalSnack(e.message ?? 'Assistant unavailable'); }
+    on PlatformException catch (e) { if (mounted) showGlobalSnack(e.message ?? 'यूकी अभी उपलब्ध नहीं है।'); }
   }
 
   @override
@@ -64,9 +64,9 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
   }
 
   Future<String> _movie(String title) async {
-    if (searching) return 'Search already in progress';
+    if (searching) return 'मैं अभी ढूँढ रही हूँ, एक पल।';
     final query = title.trim().toLowerCase();
-    if (query.isEmpty) return 'Movie ka naam batao';
+    if (query.isEmpty) return 'फ़िल्म का नाम बताइए।';
     searching = true;
     final owner = profile;
     try {
@@ -92,7 +92,7 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
             if (sources.isEmpty) continue;
             if (!mounted || owner != profile || sl<ViewerProfileStore>().activeProfile.isKids) return '';
             final nav = rootNavigatorKey.currentState;
-            if (nav == null) return 'AnimePlex kholiye';
+            if (nav == null) return 'AnimePlex खोलिए।';
             unawaited(nav.push(EpisodePlayerRoute(builder: (_) => PlayerScreen(
               sourceId: source.id, resume: sl<ResumeStore>(),
               episodes: film.episodes, showTitle: film.title, showUrl: film.url,
@@ -104,7 +104,7 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
           }
         } catch (_) { continue; }
       }
-      return 'Connected providers mein ye movie nahi mili';
+      return 'मुझे यह फ़िल्म उपलब्ध स्रोतों में नहीं मिली।';
     } finally { searching = false; }
   }
 
@@ -114,20 +114,20 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
     if (!mounted) return;
     var edited = name;
     final action = await showDialog<String>(context: context, builder: (ctx) =>
-      AlertDialog(title: const Text('AnimePlex assistant'), content: Column(
+      AlertDialog(title: const Text('AnimePlex की यूकी'), content: Column(
         mainAxisSize: MainAxisSize.min, children: [
-          TextFormField(initialValue: name, maxLength: 30, decoration: const InputDecoration(labelText: 'Assistant name'),
+          TextFormField(initialValue: name, maxLength: 30, decoration: const InputDecoration(labelText: 'साथी का नाम'),
             onChanged: (v) => edited = v.trim()),
-          TextButton(onPressed: () => Navigator.pop(ctx, 'model'), child: const Text('Choose VRM avatar')),
-          const Text('Enable allows the assistant to listen on this device and appear over the home screen.'),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'model'), child: const Text('VRM अवतार चुनें')),
+          const Text('यूकी स्क्रीन पर दिखेगी। टैप करके बातचीत शुरू करें। आवाज़ समझने के लिए बातचीत का ऑडियो इंटरनेट से भेजा जाता है; अलग भाषा पैक की ज़रूरत नहीं है।'),
         ]), actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, 'disable'), child: const Text('Disable')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, 'enable'), child: const Text('Save & enable')),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'disable'), child: const Text('बंद करें')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, 'enable'), child: const Text('चालू करें')),
         ]));
     if (!mounted || action == null || scope != profile) return;
     try {
       if (action == 'enable' && !(await Permission.microphone.request()).isGranted) {
-        showGlobalSnack('Microphone permission is required for voice commands.');
+        showGlobalSnack('बात करने के लिए माइक्रोफ़ोन की अनुमति चाहिए।');
         return;
       }
       if (!mounted || scope != profile) return;
@@ -135,7 +135,7 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
         'name': edited.isEmpty ? 'Yuki' : edited, 'profile': scope,
       });
       if (message != null && mounted) showGlobalSnack(message);
-    } on PlatformException catch (e) { showGlobalSnack(e.message ?? 'Assistant unavailable'); }
+    } on PlatformException catch (e) { showGlobalSnack(e.message ?? 'यूकी अभी उपलब्ध नहीं है।'); }
   }
 
   @override
