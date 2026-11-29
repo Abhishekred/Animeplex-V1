@@ -9,9 +9,12 @@ import '../../core/playback/resume_store.dart';
 import '../../core/profiles/viewer_profile.dart';
 import '../../core/repository/source_repository.dart';
 import '../../core/ui/global_messenger.dart';
+import '../../core/zmode/source_order_prefs.dart';
+import '../../core/zmode/zmode_ids.dart';
 import '../player/episode_player_route.dart';
 import '../player/player_screen.dart';
 import 'yuki_audio.dart';
+import 'yuki_title.dart';
 
 class YukiButton extends StatefulWidget {
   const YukiButton({super.key});
@@ -60,14 +63,18 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
     final owner = profile;
     try {
       final repo = sl<SourceRepository>();
-      for (final source in repo.loadedSources) {
+      final prefs = sl.isRegistered<SourceOrderPrefs>() ? sl<SourceOrderPrefs>() : null;
+      final sources = activeSources(
+        applySourceOrder(repo.loadedSources, prefs?.get(ZKind.movie) ?? const []),
+        excluded: prefs?.excluded(ZKind.movie) ?? const {},
+      );
+      for (final source in sources) {
         if (!mounted || owner != profile) break;
         try {
           final results = await repo.search(title, sourceId: source.id)
               .timeout(const Duration(seconds: 12));
           for (final item in results.where((item) =>
-              item.title.trim().toLowerCase() == query ||
-              item.englishTitle?.trim().toLowerCase() == query)) {
+              yukiTitleMatches(query, item.title, item.englishTitle))) {
             final film = await repo.detail(item.url, sourceId: source.id)
                 .timeout(const Duration(seconds: 18));
             if (!film.isFilm || film.episodes.isEmpty) continue;

@@ -54,6 +54,8 @@ class YukiService : Service(), RecognitionListener {
     private var expires = 0L
     private val listen = Runnable { listenNow() }
     private var utterance = 0
+    private var englishOnly = false
+    private var triedAlternateLanguage = false
 
     override fun onBind(intent: Intent?) = null
 
@@ -147,11 +149,15 @@ class YukiService : Service(), RecognitionListener {
         ui.removeCallbacks(listen)
         if (alive && !speaking && recognizer != null) ui.postDelayed(listen, delay)
     }
+    private fun recognitionLanguage(): String {
+        val english = if (prompt == Prompt.TITLE) !triedAlternateLanguage else englishOnly
+        return if (english) "en-IN" else "hi-IN"
+    }
     private fun listenNow() {
         if (!alive || speaking) return
         recognizer?.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLanguage())
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         })
     }
@@ -172,6 +178,7 @@ class YukiService : Service(), RecognitionListener {
     override fun onResults(results: Bundle?) {
         if (speaking || !alive) return
         val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+        triedAlternateLanguage = false
         val phrase = words.lowercase().trim(' ','.','!','?')
         if (SystemClock.elapsedRealtime() > expires) prompt = Prompt.WAKE
         val aliases = mutableListOf(name.lowercase())
@@ -187,14 +194,19 @@ class YukiService : Service(), RecognitionListener {
                 prompt = Prompt.WAKE
                 pendingMovie = words
                 val launch = packageManager.getLaunchIntentForPackage(packageName)
-                if (launch != null) startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                if (launch != null) try {
+                    startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                } catch (_: RuntimeException) {
+                    ask(Prompt.WAKE, "मूवी खोलने के लिए AnimePlex नोटिफिकेशन पर टैप करें")
+                }
                 if (MainActivity.current?.get()?.hasWindowFocus() == true) deliverMovie()
                 schedule(450)
             }
             !called && prompt == Prompt.WAKE -> schedule(250)
             listOf("sleep","stop","सो जाओ","स्लीप","स्टॉप","बंद").any { it in phrase } ->
                 ask(Prompt.CONFIRM, "क्या मैं सो जाऊँ?")
-            listOf("hindi","हिंदी","हिन्दी","language","भाषा","लैंग्वेज").any { it in phrase } -> {
+            listOf("hindi","हिंदी","हिन्दी","language","भाषा","लैंग्वेज",
+                "not playing","play nahi","चल नहीं","नहीं चल","प्ले नहीं","playback issue").any { it in phrase } -> {
                 prompt = Prompt.WAKE; checkHindi(true, 0); schedule(400)
             }
             listOf("movie","film","मूवी","फिल्म","फ़िल्म").any { it in phrase } ->
@@ -212,20 +224,25 @@ class YukiService : Service(), RecognitionListener {
             override fun notImplemented() { pendingMovie = title }
         })
     }
-    private fun checkHindi(switch: Boolean, attempt: Int) {
+    private fun checkHindi(switch: Boolean, attempt: Int, previousNative: Boolean? = null) {
         if (!alive) return
+        val native = PhonePlayerActivity.active?.takeUnless { it.isFinishing || it.isDestroyed }
+        if (previousNative != null && previousNative == (native != null)) {
+            if (attempt < 10) ui.postDelayed({ checkHindi(false, attempt + 1, previousNative) }, 700)
+            else ask(Prompt.WAKE, "दूसरा प्लेयर नहीं खुला")
+            return
+        }
         fun handle(value: Any?) {
             if (!alive) return
             when (value) {
                 "found" -> ask(Prompt.WAKE, "हिंदी ऑडियो चुन लिया")
-                "switch" -> ui.postDelayed({ checkHindi(false, 0) }, 2600)
+                "switch" -> ui.postDelayed({ checkHindi(false, 0, native != null) }, 700)
                 "wait" -> if (attempt < 5) ui.postDelayed({ checkHindi(switch, attempt + 1) }, 1000)
                           else ask(Prompt.WAKE, "ऑडियो ट्रैक नहीं मिला")
                 else -> ask(Prompt.WAKE, "हिंदी ऑडियो उपलब्ध नहीं है")
             }
         }
-        val native = PhonePlayerActivity.active
-        if (native != null && !native.isFinishing) { handle(native.yukiHindi(switch)); return }
+        if (native != null) { handle(native.yukiHindi(switch)); return }
         bridge?.invokeMethod("hindi", switch, object : MethodChannel.Result {
             override fun success(result: Any?) = handle(result)
             override fun error(code: String, message: String?, details: Any?) = handle(null)
@@ -234,6 +251,17 @@ class YukiService : Service(), RecognitionListener {
     }
     override fun onError(error: Int) {
         if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { stopSelf(); return }
+        if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
+            if (!triedAlternateLanguage) {
+                triedAlternateLanguage = true
+                englishOnly = !englishOnly
+                schedule(500)
+                return
+            }
+            android.widget.Toast.makeText(this, "Install Hindi or English (India) offline speech in Android settings, then reopen AnimePlex.", android.widget.Toast.LENGTH_LONG).show()
+            stopSelf()
+            return
+        }
         schedule(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 350 else 3500)
     }
     override fun onReadyForSpeech(params: Bundle?) {}

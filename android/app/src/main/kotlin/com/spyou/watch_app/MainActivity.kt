@@ -2014,6 +2014,12 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
         if (requestCode == 29474 && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             try {
+                val header = ByteArray(12)
+                val input = contentResolver.openInputStream(uri) ?: throw java.io.IOException("File unavailable")
+                java.io.DataInputStream(input).use { it.readFully(header) }
+                require(String(header, 0, 4, Charsets.US_ASCII) == "glTF" && header[4].toInt() == 2) {
+                    "Select a binary VRM avatar"
+                }
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 val prefs = getSharedPreferences("yuki", MODE_PRIVATE)
                 prefs.edit().putString("model/" + prefs.getString("profile", ""), uri.toString()).apply()

@@ -57,6 +57,9 @@ jobs:
       - name: Fetch Flutter dependencies
         run: flutter pub get
 
+      - name: Test assistant movie title matching
+        run: flutter test test/features/assistant/yuki_title_test.dart
+
       - name: Prepare Android release build
         run: flutter build apk --release --config-only
 
