@@ -221,14 +221,30 @@ class YukiService : Service(), RecognitionListener {
                 network.execute {
                     val words = runCatching {
                         val payload = org.json.JSONObject().put("audio", android.util.Base64.encodeToString(wav,android.util.Base64.NO_WRAP))
-                        org.json.JSONObject(String(cloud("/transcribe",payload,access),Charsets.UTF_8)).getString("text")
+                        val response = try { cloud("/transcribe",payload,access) } catch (e: CloudFailure) {
+                            if(e.status==401 && !access.isNullOrEmpty()) cloud("/transcribe",payload,null) else throw e
+                        }
+                        org.json.JSONObject(String(response,Charsets.UTF_8)).getString("text")
                     }
                     ui.post {
                         if (!alive || generation != captureGeneration) return@post
                         chatting = false
                         val transcript = words.getOrNull().orEmpty().trim()
                         if (transcript.isEmpty()) {
-                            if (words.isFailure) overlay?.add(false,"आवाज़ समझने में दिक्कत हुई। इंटरनेट जाँचकर फिर से टैप कीजिए।")
+                            val error=words.exceptionOrNull()
+                            val message=when(error) {
+                                is CloudFailure -> when(error.status) {
+                                    400,413 -> "आवाज़ का प्रारूप सही नहीं था। फिर से बोलिए। (${error.status})"
+                                    401,403 -> "साइन इन की जाँच कीजिए। (${error.status})"
+                                    429 -> "अभी बहुत अनुरोध हैं। थोड़ी देर बाद बोलिए। (429)"
+                                    else -> "आवाज़ पहचानने की सेवा अभी उपलब्ध नहीं है। (${error.status})"
+                                }
+                                is java.net.SocketTimeoutException -> "आवाज़ पहचानने में ज़्यादा समय लगा। फिर से कोशिश कीजिए।"
+                                is java.net.UnknownHostException -> "आवाज़ की सेवा से संपर्क नहीं हो पाया। (DNS)"
+                                null -> "आपकी आवाज़ साफ़ सुनाई नहीं दी। फिर से बोलिए।"
+                                else -> "आवाज़ भेजने में दिक्कत हुई। (${error.javaClass.simpleName})"
+                            }
+                            overlay?.add(false,message)
                             prompt=Prompt.WAKE; conversationTurns=0; overlay?.phase("idle"); schedule(500)
                         } else handleWords(transcript,false)
                     }
@@ -288,15 +304,19 @@ class YukiService : Service(), RecognitionListener {
             ui.postDelayed({ if(speaking && id==utterance.toString()) finishSpeech(id) },45000)
         }
     }
+    private class CloudFailure(val status:Int): java.io.IOException("HTTP "+status)
     private fun cloud(path:String, body:org.json.JSONObject, access:String?):ByteArray {
         val conn=java.net.URL("https://animeplex-yuki.ttest.workers.dev"+path).openConnection() as java.net.HttpURLConnection
         try {
-            conn.connectTimeout=6000; conn.readTimeout=25000; conn.requestMethod="POST"; conn.doOutput=true
+            conn.connectTimeout=12000; conn.readTimeout=60000; conn.requestMethod="POST"; conn.doOutput=true
             conn.instanceFollowRedirects=false
             if(!access.isNullOrEmpty()) conn.setRequestProperty("Authorization","Bearer "+access)
             conn.setRequestProperty("Content-Type","application/json")
-            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            if(conn.responseCode !in 200..299) throw java.io.IOException("HTTP "+conn.responseCode)
+            val bytes=body.toString().toByteArray(Charsets.UTF_8)
+            conn.setFixedLengthStreamingMode(bytes.size)
+            conn.outputStream.use { it.write(bytes) }
+            val code=conn.responseCode
+            if(code !in 200..299) throw CloudFailure(code)
             return conn.inputStream.use { it.readBytes() }
         } finally { conn.disconnect() }
     }

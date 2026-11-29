@@ -1,21 +1,24 @@
 const voice = 'U5UXnPygDjprjuoeZRK4';
 const auth = 'https://iwiujqjipotwvigvaaid.supabase.co/auth/v1/user';
 const publicKey = 'sb_publishable_A436wPL9-Bfc6mg4dtUkQQ_2WLkfY9t';
-const fail = (status, error) => Response.json({error}, {status});
+const fail = (status, error) => Response.json({error}, {status,headers:{'Cache-Control':'no-store'}});
+const report = (stage, status) => console.warn(JSON.stringify({component:'yuki',stage,status}));
 
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+    if (request.method === 'GET' && path === '/health') return Response.json({ok:true,transcription:true},{headers:{'Cache-Control':'no-store'}});
     if (request.method !== 'POST' || !['/chat','/speech','/transcribe'].includes(path)) return fail(404, 'Not found');
+    try {
     if (!(await env.IP_LIMIT.limit({key: request.headers.get('CF-Connecting-IP') || 'guest'})).success) return fail(429, 'Please try again shortly');
     const header = request.headers.get('Authorization');
     let caller = 'guest:' + (request.headers.get('CF-Connecting-IP') || 'guest');
     if (header) {
       if (!header.startsWith('Bearer ')) return fail(401, 'Invalid session');
       const user = await fetch(auth, {headers: {Authorization: header, apikey: publicKey}});
-      if (!user.ok) return fail(401, 'Reopen AnimePlex to refresh your login');
+      if (!user.ok) { report('session',user.status); return fail(401, 'SESSION_EXPIRED'); }
       const {id} = await user.json();
-      if (!id) return fail(401, 'Invalid session');
+      if (!id) return fail(401, 'SESSION_EXPIRED');
       caller = id;
     } else if (path === '/speech') return fail(401, 'Sign in to use the ElevenLabs voice');
     if (!(await env.USER_LIMIT.limit({key: caller})).success) return fail(429, 'Please try again shortly');
@@ -27,8 +30,20 @@ export default {
     try { data = JSON.parse(raw); } catch { return fail(400, 'Invalid message'); }
     if (path === '/transcribe') {
       const audio = data?.audio;
-      if (typeof audio !== 'string' || audio.length < 64 || audio.length > 440000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(audio) || !audio.startsWith('UklGR')) return fail(400,'Invalid audio');
-      const result = await env.AI.run('@cf/openai/whisper-large-v3-turbo',{audio,task:'transcribe',language:'hi',vad_filter:true,condition_on_previous_text:false});
+      if (typeof audio !== 'string' || audio.length < 64 || audio.length > 440000 || audio.length % 4 !== 0 || !audio.startsWith('UklGR')) { report('audio_validation',400); return fail(400,'INVALID_AUDIO'); }
+      let result;
+      try {
+        result = await env.AI.run('@cf/openai/whisper-large-v3-turbo',{audio,task:'transcribe',language:'hi',vad_filter:true});
+      } catch (_) {
+        report('whisper_turbo',502);
+        try {
+          const bytes=Uint8Array.from(atob(audio),c=>c.charCodeAt(0));
+          result=await env.AI.run('@cf/openai/whisper',{audio:Array.from(bytes)});
+        } catch (_) {
+          report('whisper_fallback',502);
+          return fail(502,'TRANSCRIPTION_UNAVAILABLE');
+        }
+      }
       return Response.json({text:String(result?.text ?? '').trim().slice(0,600)},{headers:{'Cache-Control':'no-store'}});
     }
     if (path === '/speech') {
@@ -51,5 +66,9 @@ export default {
     });
     if (!answer.response?.trim()) return fail(502, 'Please try again');
     return Response.json({reply: answer.response.trim().slice(0,800)}, {headers:{'Cache-Control':'no-store'}});
+    } catch (_) {
+      report(path === '/transcribe' ? 'transcribe_request' : path === '/speech' ? 'speech_request' : 'chat_request',503);
+      return fail(503,'SERVICE_UNAVAILABLE');
+    }
   }
 };
