@@ -128,23 +128,38 @@ export default {
       let decoded;
       try { decoded = atob(audio); } catch (_) { return fail(400,'INVALID_AUDIO'); }
       if (decoded.length > 320044 || decoded.slice(8,12) !== 'WAVE') return fail(400,'INVALID_AUDIO');
-      let text='';
-      try {
-        const result=await env.AI.run('@cf/openai/whisper-large-v3-turbo',{
-          audio,task:'transcribe',language:'hi',vad_filter:true,
-          initial_prompt:'हिंदी और English में बातचीत। Movie, play, watch, AnimePlex, Dhurandhar, Toxic, Savi, फ़िल्म चलाओ।',
-          condition_on_previous_text:false,beam_size:5,no_speech_threshold:0.55,log_prob_threshold:-1
+      const bytes=Uint8Array.from(decoded,c=>c.charCodeAt(0));
+      // Restrict recognition to Hindi and Indian English instead of auto-detecting
+      // unrelated languages. Use fresh streams for each inference attempt.
+      const nova=async language=>{
+        const result=await env.AI.run('@cf/deepgram/nova-3',{
+          audio:{body:new Blob([bytes],{type:'audio/wav'}).stream(),contentType:'audio/wav'},
+          language,punctuate:false
         });
-        text=speechText(result);
-      } catch (_) {
-        report('whisper_hinted',502);
+        const alt=result?.results?.channels?.[0]?.alternatives?.[0];
+        const transcript=typeof alt?.transcript==='string'?alt.transcript.trim():'';
+        const confidence=typeof alt?.confidence==='number'?alt.confidence:0;
+        return {text:transcript,confidence};
+      };
+      let primary=null, secondary=null;
+      try { primary=await nova('hi'); } catch { report('nova_hi',502); }
+      if(!primary?.text || primary.confidence<.86) {
+        try { secondary=await nova('en-IN'); } catch { report('nova_en_in',502); }
+      }
+      const candidates=[primary,secondary].filter(v=>v?.text && v.confidence>=.72);
+      candidates.sort((a,b)=>b.confidence-a.confidence);
+      let text='';
+      if(candidates.length) text=speechText({text:candidates[0].text});
+      // An empty or low-confidence result is not a command. Only fall back to
+      // Whisper if both Nova calls failed, not when Nova rejected unclear audio.
+      if(primary===null && secondary===null) {
         try {
-          const result=await env.AI.run('@cf/openai/whisper-large-v3-turbo',{audio,task:'transcribe',language:'hi',vad_filter:true});
+          const result=await env.AI.run('@cf/openai/whisper-large-v3-turbo',{
+            audio,task:'transcribe',language:'hi',vad_filter:true,
+            condition_on_previous_text:false,beam_size:5
+          });
           text=speechText(result);
-        } catch (_) {
-          report('whisper_fallback',502);
-          return fail(502,'TRANSCRIPTION_UNAVAILABLE');
-        }
+        } catch { report('whisper_backup',502);return fail(502,'TRANSCRIPTION_UNAVAILABLE'); }
       }
       return Response.json({text},{headers:{'Cache-Control':'no-store'}});
     }
