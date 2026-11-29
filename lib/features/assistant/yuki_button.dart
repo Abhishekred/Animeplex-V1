@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -25,6 +26,7 @@ class YukiButton extends StatefulWidget {
 class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
   static const channel = MethodChannel('animeplex/yuki');
   bool searching = false;
+  StreamSubscription<AuthState>? authChanges;
   String get profile {
     final store = sl<ViewerProfileStore>();
     return '${store.ownerKey}/${store.dataProfileId}';
@@ -34,6 +36,9 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    authChanges = Supabase.instance.client.auth.onAuthStateChange.listen((state) {
+      channel.invokeMethod<void>('session', state.session?.accessToken);
+    });
     channel.setMethodCallHandler((call) async {
       if (!mounted || sl<ViewerProfileStore>().activeProfile.isKids) return null;
       if (call.method == 'movie') return _movie(call.arguments as String);
@@ -46,7 +51,10 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
   }
 
   Future<void> _resume() async {
-    try { await channel.invokeMethod<void>('resume', profile); }
+    try {
+      await channel.invokeMethod<void>('session', Supabase.instance.client.auth.currentSession?.accessToken);
+      if (mounted) await channel.invokeMethod<void>('resume', profile);
+    }
     on PlatformException catch (e) { if (mounted) showGlobalSnack(e.message ?? 'Assistant unavailable'); }
   }
 
@@ -132,6 +140,8 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    authChanges?.cancel();
+    channel.invokeMethod<void>('session', null);
     channel.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

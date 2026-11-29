@@ -22,6 +22,7 @@ import kotlin.math.roundToInt
 
 class YukiService : Service(), RecognitionListener {
     companion object {
+        var sessionToken: String? = null
         var bridge: MethodChannel? = null
         var instance: YukiService? = null
         private const val channelId = "animeplex_assistant"
@@ -42,7 +43,17 @@ class YukiService : Service(), RecognitionListener {
     private val name get() = prefs.getString("name/" + profile, "Yuki") ?: "Yuki"
     private val ui = Handler(Looper.getMainLooper())
     private val windows by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
-    private var view: View? = null
+    private var overlay: YukiOverlay? = null
+    private val network = java.util.concurrent.Executors.newFixedThreadPool(2)
+    private var audio: android.media.MediaPlayer? = null
+    private var audioFile: java.io.File? = null
+    private var retryVoiceAt = 0L
+    private var chatting = false
+    private var token: String? = sessionToken
+
+    fun updateToken(value: String?) { token = value }
+    private fun stopAudio() { audio?.release(); audio=null; audioFile?.delete(); audioFile=null }
+
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var voiceReady = false
@@ -74,11 +85,9 @@ class YukiService : Service(), RecognitionListener {
             .setSmallIcon(android.R.drawable.ic_btn_speak_now).setOngoing(true).build())
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return }
         reloadModel()
-        if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-            android.widget.Toast.makeText(this, "On-device voice recognition unavailable", android.widget.Toast.LENGTH_LONG).show()
-            return
+        if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+            recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).also { it.setRecognitionListener(this) }
         }
-        recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).also { it.setRecognitionListener(this) }
         tts = TextToSpeech(this) { status ->
             if (!alive) return@TextToSpeech
             voiceReady = status == TextToSpeech.SUCCESS
@@ -97,7 +106,7 @@ class YukiService : Service(), RecognitionListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
 
     fun reloadModel() {
-        view?.let { windows.removeView(it); (it as? WebView)?.destroy() }
+        overlay?.close(); overlay=null
         val uri = prefs.getString("model/" + profile, null)
         val avatar: View = if (uri == null) TextView(this).apply {
             text = "🎙 " + name
@@ -128,21 +137,9 @@ class YukiService : Service(), RecognitionListener {
             }
             loadUrl("https://appassets.androidplatform.net/index.html")
         }
-        val density = resources.displayMetrics.density
-        val params = WindowManager.LayoutParams(((if (uri == null) 92 else 106)*density).roundToInt(),
-            ((if (uri == null) 44 else 160)*density).roundToInt(),
-            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.END; y = (110*density).roundToInt() }
-        avatar.setOnTouchListener { _, event ->
-            if (event.action == MotionEvent.ACTION_UP) {
-                (avatar as? WebView)?.evaluateJavascript("window.wave?.()", null)
-                ask(Prompt.COMMAND, "हाँ, बताइए")
-            }
-            true
-        }
-        view = avatar
-        windows.addView(avatar, params)
+        overlay = YukiOverlay(this, avatar, name, profile.orEmpty(),
+            { ask(Prompt.COMMAND,"हाँ, बताइए") }, ::typed)
+
     }
 
     private fun schedule(delay: Long) {
@@ -163,21 +160,75 @@ class YukiService : Service(), RecognitionListener {
     }
     private fun finishSpeech(id: String?) {
         if (!alive || id != utterance.toString()) return
-        speaking = false; schedule(350)
+        overlay?.talk(false); speaking = false; schedule(350)
     }
     private fun ask(next: Prompt, message: String) {
         prompt = next; expires = SystemClock.elapsedRealtime() + 30000
         ui.removeCallbacks(listen); speaking = true; recognizer?.cancel()
         val id = (++utterance).toString()
-        if (!voiceReady || tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
-            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
-            finishSpeech(id)
-        } else ui.postDelayed({ if (speaking) finishSpeech(id) }, 8000)
+        overlay?.add(false,message)
+        overlay?.talk(true)
+        stopAudio(); tts?.stop()
+        val access = token
+        if (access == null || SystemClock.elapsedRealtime() < retryVoiceAt) { localVoice(id,message); return }
+        network.execute {
+            val bytes = runCatching { cloud("/speech", org.json.JSONObject().put("text",message.take(800)), access) }.getOrNull()
+            ui.post {
+                if (!alive || id != utterance.toString()) return@post
+                if (bytes == null) {
+                    retryVoiceAt = SystemClock.elapsedRealtime()+60000
+                    localVoice(id,message)
+                } else try {
+                    val file = java.io.File.createTempFile("yuki-", ".mp3", cacheDir); audioFile=file; file.writeBytes(bytes)
+                    val player = android.media.MediaPlayer(); audio=player; player.setDataSource(file.absolutePath)
+                    player.setOnCompletionListener { stopAudio(); finishSpeech(id) }
+                    player.setOnErrorListener { _,_,_ -> stopAudio(); localVoice(id,message); true }
+                    player.setOnPreparedListener { it.start() }; player.prepareAsync()
+                } catch (_:Exception) { stopAudio(); localVoice(id,message) }
+            }
+        }
     }
+    private fun localVoice(id:String,message:String){
+        if (!voiceReady || tts?.speak(message,TextToSpeech.QUEUE_FLUSH,null,id) != TextToSpeech.SUCCESS) {
+            finishSpeech(id)
+        } else ui.postDelayed({ if(speaking && id==utterance.toString()) finishSpeech(id) },45000)
+    }
+    private fun cloud(path:String, body:org.json.JSONObject, access:String?):ByteArray {
+        val conn=java.net.URL("https://animeplex-yuki.ttest.workers.dev"+path).openConnection() as java.net.HttpURLConnection
+        try {
+            conn.connectTimeout=6000; conn.readTimeout=25000; conn.requestMethod="POST"; conn.doOutput=true
+            conn.instanceFollowRedirects=false
+            if(!access.isNullOrEmpty()) conn.setRequestProperty("Authorization","Bearer "+access)
+            conn.setRequestProperty("Content-Type","application/json")
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            if(conn.responseCode !in 200..299) throw java.io.IOException("HTTP "+conn.responseCode)
+            return conn.inputStream.use { it.readBytes() }
+        } finally { conn.disconnect() }
+    }
+    private fun chat(words:String, typed:Boolean){
+        val access=token
+        if(chatting){overlay?.add(false,"Ek pal, pichhla jawab aa raha hai.");return}
+        if(!typed) overlay?.add(true,words)
+        val messages=org.json.JSONArray()
+        overlay?.history()?.forEach { (user,text) ->
+            messages.put(org.json.JSONObject().put("role",if(user) "user" else "assistant").put("content",text))
+        }
+        chatting=true
+        network.execute {
+            val reply=runCatching {
+                org.json.JSONObject(String(cloud("/chat",org.json.JSONObject().put("messages",messages),access),Charsets.UTF_8)).getString("reply")
+            }.getOrElse { if(it.message=="HTTP 401") "AnimePlex dobara kholkar sign in check karo." else "Abhi jawab nahi aaya. Dobara try karo." }
+            ui.post { chatting=false; if(alive) ask(Prompt.COMMAND,reply) }
+        }
+    }
+    private fun typed(words:String){ handleWords(words,true) }
 
     override fun onResults(results: Bundle?) {
         if (speaking || !alive) return
         val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+        handleWords(words,false)
+    }
+    private fun handleWords(words:String, typed:Boolean) {
         triedAlternateLanguage = false
         val phrase = words.lowercase().trim(' ','.','!','?')
         if (SystemClock.elapsedRealtime() > expires) prompt = Prompt.WAKE
@@ -192,6 +243,7 @@ class YukiService : Service(), RecognitionListener {
             }
             prompt == Prompt.TITLE -> {
                 prompt = Prompt.WAKE
+                overlay?.collapse()
                 pendingMovie = words
                 val launch = packageManager.getLaunchIntentForPackage(packageName)
                 if (launch != null) try {
@@ -202,16 +254,18 @@ class YukiService : Service(), RecognitionListener {
                 if (MainActivity.current?.get()?.hasWindowFocus() == true) deliverMovie()
                 schedule(450)
             }
-            !called && prompt == Prompt.WAKE -> schedule(250)
+            !typed && !called && prompt == Prompt.WAKE -> schedule(250)
             listOf("sleep","stop","सो जाओ","स्लीप","स्टॉप","बंद").any { it in phrase } ->
                 ask(Prompt.CONFIRM, "क्या मैं सो जाऊँ?")
             listOf("hindi","हिंदी","हिन्दी","language","भाषा","लैंग्वेज",
                 "not playing","play nahi","चल नहीं","नहीं चल","प्ले नहीं","playback issue").any { it in phrase } -> {
                 prompt = Prompt.WAKE; checkHindi(true, 0); schedule(400)
             }
-            listOf("movie","film","मूवी","फिल्म","फ़िल्म").any { it in phrase } ->
+            listOf("movie","film","मूवी","फिल्म","फ़िल्म").any { it in phrase } &&
+                listOf("dekh","play","watch","देख","चला","चलाओ","प्ले").any { it in phrase } ->
                 ask(Prompt.TITLE, "कौन सी मूवी देखनी है? नाम बताइए")
-            else -> ask(Prompt.COMMAND, "बताइए")
+            called && aliases.any { it == phrase } -> ask(Prompt.COMMAND, "बताइए")
+            else -> chat(words,typed)
         }
     }
     fun deliverMovie() {
@@ -250,7 +304,7 @@ class YukiService : Service(), RecognitionListener {
         }) ?: handle(null)
     }
     override fun onError(error: Int) {
-        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { stopSelf(); return }
+        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { recognizer?.destroy(); recognizer=null; return }
         if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
             if (!triedAlternateLanguage) {
                 triedAlternateLanguage = true
@@ -258,8 +312,8 @@ class YukiService : Service(), RecognitionListener {
                 schedule(500)
                 return
             }
-            android.widget.Toast.makeText(this, "Install Hindi or English (India) offline speech in Android settings, then reopen AnimePlex.", android.widget.Toast.LENGTH_LONG).show()
-            stopSelf()
+            android.widget.Toast.makeText(this, "Voice input needs an offline speech pack. Double-tap the avatar to chat.", android.widget.Toast.LENGTH_LONG).show()
+            recognizer?.destroy(); recognizer=null
             return
         }
         schedule(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 350 else 3500)
@@ -273,8 +327,8 @@ class YukiService : Service(), RecognitionListener {
     override fun onEvent(eventType: Int, params: Bundle?) {}
     override fun onDestroy() {
         alive = false; instance = null; ui.removeCallbacksAndMessages(null)
-        recognizer?.destroy(); tts?.stop(); tts?.shutdown()
-        view?.let { windows.removeView(it); (it as? WebView)?.destroy() }
+        network.shutdownNow(); stopAudio(); recognizer?.destroy(); tts?.stop(); tts?.shutdown()
+        overlay?.close(); overlay=null
         super.onDestroy()
     }
 }

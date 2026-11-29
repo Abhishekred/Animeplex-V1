@@ -456,6 +456,11 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
             try {
                 val prefs = getSharedPreferences("yuki", MODE_PRIVATE)
                 when (call.method) {
+                    "session" -> {
+                        YukiService.sessionToken = call.arguments as? String
+                        YukiService.instance?.updateToken(YukiService.sessionToken)
+                        result.success(null)
+                    }
                     "name" -> result.success(prefs.getString("name/" + call.arguments, "Yuki"))
                     "resume" -> {
                         val profile = call.arguments as String

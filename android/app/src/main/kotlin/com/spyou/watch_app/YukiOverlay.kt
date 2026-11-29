@@ -1,0 +1,182 @@
+package com.spyou.watch_app
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.*
+import android.view.inputmethod.EditorInfo
+import android.webkit.WebView
+import android.widget.*
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.random.Random
+
+/** One model surface moves between the floating companion and its chat header. */
+internal class YukiOverlay(
+    private val ctx: Context, private val avatar: View, private val name: String,
+    private val scope: String, private val onTap: () -> Unit,
+    private val onSend: (String) -> Unit
+) {
+    private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val handler = Handler(Looper.getMainLooper())
+    private val prefs = ctx.getSharedPreferences("yuki", Context.MODE_PRIVATE)
+    private val root = FrameLayout(ctx)
+    private val w get() = ctx.resources.displayMetrics.widthPixels
+    private val h get() = ctx.resources.displayMetrics.heightPixels
+    private fun dp(n: Int) = (n * ctx.resources.displayMetrics.density).roundToInt()
+    private val params = WindowManager.LayoutParams(dp(132),dp(208),
+        if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.LEFT
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE }
+    private fun clampX(x: Int) = x.coerceIn(0,(w-dp(132)).coerceAtLeast(0))
+    private fun clampY(y: Int) = y.coerceIn(0,(h-dp(208)-dp(32)).coerceAtLeast(0))
+    private var x = clampX(prefs.getInt("x/$scope", w-dp(140)))
+    private var y = clampY(prefs.getInt("y/$scope", dp(105)))
+    private var roam = prefs.getBoolean("roam/$scope",true)
+    private var anim: ValueAnimator? = null
+    private var chip: View? = null
+    private var expanded = false
+    private var column: LinearLayout? = null
+    private var scroll: ScrollView? = null
+    private val entries = mutableListOf<Pair<Boolean,String>>()
+    private var closed = false
+    private fun js(code: String) { (avatar as? WebView)?.evaluateJavascript(code,null) }
+    fun talk(on: Boolean) = js("window.talk?.($on)")
+    private fun label(value: String, size: Float) = TextView(ctx).apply {
+        text = value; textSize = size; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+    }
+    private fun bg(color: String, radius: Int) = GradientDrawable().apply {
+        setColor(Color.parseColor(color)); cornerRadius = dp(radius).toFloat()
+    }
+    private fun pill(value: String, action: () -> Unit) = label(value,14f).apply {
+        background = bg("#573F78",18); setPadding(dp(15),dp(7),dp(15),dp(7))
+        setOnClickListener { action() }
+    }
+    private val stroll = Runnable { walk() }
+    init {
+        root.addView(avatar, FrameLayout.LayoutParams(-1,-1))
+        params.x=x; params.y=y; wm.addView(root,params)
+        val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+        val taps = GestureDetector(ctx,object: GestureDetector.SimpleOnGestureListener(){
+            override fun onDown(e: MotionEvent) = true
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (!expanded && !closed) { js("window.wave?.()"); onTap() }; return true
+            }
+            override fun onDoubleTap(e: MotionEvent): Boolean { if (!closed) bubble(); return true }
+        })
+        var downX=0f; var downY=0f; var startX=0; var startY=0; var drag=false
+        avatar.setOnTouchListener { _,e ->
+            if (expanded) return@setOnTouchListener false
+            when(e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    pause(); downX=e.rawX; downY=e.rawY; startX=x; startY=y; drag=false; taps.onTouchEvent(e)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx=e.rawX-downX; val dy=e.rawY-downY
+                    if (!drag && (abs(dx)>slop || abs(dy)>slop)) {
+                        drag=true; hideChip()
+                        val cancel=MotionEvent.obtain(e); cancel.action=MotionEvent.ACTION_CANCEL; taps.onTouchEvent(cancel); cancel.recycle()
+                    }
+                    if (drag) move(startX+dx.toInt(),startY+dy.toInt()) else taps.onTouchEvent(e)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (drag) prefs.edit().putInt("x/$scope",x).putInt("y/$scope",y).apply() else taps.onTouchEvent(e)
+                    later(20000)
+                }
+            }
+            true
+        }
+        later(12000)
+    }
+    private fun move(nx:Int,ny:Int) {
+        x=clampX(nx); y=clampY(ny); params.x=x; params.y=y; wm.updateViewLayout(root,params)
+    }
+    private fun later(delay:Long) {
+        handler.removeCallbacks(stroll)
+        if (roam && !expanded && chip==null && !closed) handler.postDelayed(stroll,delay)
+    }
+    private fun pause() { handler.removeCallbacks(stroll); anim?.cancel(); anim=null; js("window.walk?.(false,0)") }
+    private fun walk() {
+        if (closed || expanded || !roam || !root.isShown) { later(12000); return }
+        val fromX=x; val fromY=y
+        val toX=clampX(x + (if (x<w/2) 1 else -1)*dp(Random.nextInt(70,145)))
+        val toY=clampY(y+dp(Random.nextInt(-60,61)))
+        js("window.walk?.(true," + (if(toX>=x) 1 else -1) + ")")
+        anim=ValueAnimator.ofFloat(0f,1f).apply {
+            duration=2600
+            addUpdateListener {
+                val t=it.animatedValue as Float
+                move(fromX+((toX-fromX)*t).toInt(),fromY+((toY-fromY)*t).toInt())
+                if(t>=1f){ js("window.walk?.(false,0)"); later(15000) }
+            }; start()
+        }
+    }
+    private val dismissChip=Runnable { hideChip(); later(12000) }
+    private fun hideChip(){ handler.removeCallbacks(dismissChip); chip?.let(root::removeView); chip=null }
+    private fun bubble() {
+        pause(); hideChip()
+        chip=pill("Chat  ↗") { openChat() }.also {
+            root.addView(it,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END))
+        }; handler.postDelayed(dismissChip,8000)
+    }
+    private fun openChat() {
+        hideChip(); pause(); expanded=true; root.removeAllViews()
+        params.width=-1; params.height=-1; params.x=0; params.y=0
+        params.flags=WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        wm.updateViewLayout(root,params)
+        val panel=LinearLayout(ctx).apply {
+            orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(12))
+            background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(0xff342445.toInt(),0xff14121b.toInt()))
+        }; root.addView(panel)
+        val bar=LinearLayout(ctx).apply { gravity=Gravity.CENTER_VERTICAL }
+        panel.addView(bar)
+        bar.addView(label(name,22f).apply { typeface=Typeface.DEFAULT_BOLD; gravity=Gravity.START },LinearLayout.LayoutParams(0,-2,1f))
+        val toggle=pill(if(roam) "Roam on" else "Roam off") {}
+        toggle.setOnClickListener { roam=!roam; toggle.text=if(roam) "Roam on" else "Roam off"; prefs.edit().putBoolean("roam/$scope",roam).apply() }
+        bar.addView(toggle); bar.addView(pill("Close") { collapse() })
+        panel.addView(avatar,LinearLayout.LayoutParams(-1,dp(174)))
+        val list=LinearLayout(ctx).apply { orientation=LinearLayout.VERTICAL }
+        val feed=ScrollView(ctx).apply { addView(list) }; column=list; scroll=feed
+        panel.addView(feed,LinearLayout.LayoutParams(-1,0,1f))
+        entries.forEach { draw(it.first,it.second) }
+        if(entries.isEmpty()) draw(false,"Hi! Main $name hoon. Kya baat karein?")
+        val input=EditText(ctx).apply {
+            hint="Message $name"; setTextColor(Color.WHITE); setHintTextColor(0xffb7aabd.toInt())
+            background=bg("#32293B",20); setPadding(dp(12),dp(8),dp(12),dp(8))
+            setSingleLine(); imeOptions=EditorInfo.IME_ACTION_SEND
+            filters=arrayOf(android.text.InputFilter.LengthFilter(600))
+        }
+        val compose=LinearLayout(ctx).apply { gravity=Gravity.CENTER_VERTICAL }
+        panel.addView(compose); compose.addView(input,LinearLayout.LayoutParams(0,-2,1f))
+        fun send(){ val message=input.text.toString().trim(); if(message.isNotEmpty()){ input.setText(""); add(true,message); onSend(message) } }
+        compose.addView(pill("Send") { send() })
+        input.setOnEditorActionListener { _,a,_ -> if(a==EditorInfo.IME_ACTION_SEND){send();true}else false }
+        root.isFocusableInTouchMode=true; root.requestFocus()
+        root.setOnKeyListener { _,key,e -> if(key==KeyEvent.KEYCODE_BACK && e.action==KeyEvent.ACTION_UP){collapse();true}else false }
+    }
+    fun history() = entries.takeLast(10).toList()
+    fun add(user:Boolean,text:String) { entries.add(user to text); if(entries.size>60) entries.removeAt(0); if(expanded) draw(user,text) }
+    private fun draw(user:Boolean,text:String){
+        column?.addView(label(text,16f).apply {
+            gravity=Gravity.START; background=bg(if(user) "#624875" else "#332D3F",13)
+            setPadding(dp(12),dp(9),dp(12),dp(9)); setTextIsSelectable(true)
+        },LinearLayout.LayoutParams(-2,-2).apply { gravity=if(user) Gravity.END else Gravity.START; bottomMargin=dp(7) })
+        scroll?.post { scroll?.fullScroll(View.FOCUS_DOWN) }
+    }
+    fun collapse() {
+        if(!expanded) return
+        (avatar.parent as? ViewGroup)?.removeView(avatar)
+        root.removeAllViews(); root.setOnKeyListener(null); expanded=false; column=null; scroll=null
+        params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        params.width=dp(132); params.height=dp(208); root.addView(avatar,FrameLayout.LayoutParams(-1,-1))
+        move(x,y); later(12000)
+    }
+    fun close(){closed=true; pause(); handler.removeCallbacksAndMessages(null); wm.removeView(root); (avatar.parent as? ViewGroup)?.removeView(avatar); (avatar as? WebView)?.destroy()}
+}
