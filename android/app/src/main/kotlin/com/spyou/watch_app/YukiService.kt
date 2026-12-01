@@ -128,11 +128,14 @@ class YukiService : Service() {
                                 contentResolver.openInputStream(Uri.parse(uri)))
                             if (u.path == "/bundle.js" || u.path == "/avatar.js") return WebResourceResponse("text/javascript", "UTF-8", assets.open("yuki" + u.path))
                             if (u.path == "/index.html") return WebResourceResponse("text/html", "UTF-8", assets.open("yuki/avatar.html"))
+                            val motionPath = u.path.orEmpty()
+                            if (Regex("^/motions/[a-z0-9-]+[.]vrma$").matches(motionPath)) return WebResourceResponse("model/gltf-binary", null, assets.open("yuki" + motionPath))
                         } catch (_: Exception) {}
                     }
                     if (u.scheme == "https" && u.host == "cdn.jsdelivr.net" &&
                         (u.path.orEmpty().startsWith("/npm/three@0.180.0/") ||
-                         u.path == "/npm/@pixiv/three-vrm@3.4.2/lib/three-vrm.module.min.js")) return null
+                         u.path == "/npm/@pixiv/three-vrm@3.4.2/lib/three-vrm.module.min.js" ||
+                         u.path == "/npm/@pixiv/three-vrm-animation@3.4.2/lib/three-vrm-animation.module.min.js")) return null
                     return WebResourceResponse("text/plain","utf-8", java.io.ByteArrayInputStream(byteArrayOf()))
                 }
             }
