@@ -275,7 +275,7 @@ class YukiService : Service() {
         if (!alive || id != utterance.toString()) return
         overlay?.phase("idle"); speaking = false; schedule(350)
     }
-    private fun ask(next: Prompt, message: String) {
+    private fun ask(next: Prompt, message: String, emotion: String = "") {
         prompt = next; expires = SystemClock.elapsedRealtime() + 60000
         ui.removeCallbacks(listen); speaking = true; cancelCapture()
         val id = (++utterance).toString()
@@ -303,7 +303,7 @@ class YukiService : Service() {
             has("वाह","कमाल","खुशी","बढ़िया","ज़रूर","happy") -> "happy"
             else -> "neutral"
         }
-        overlay?.reaction(reaction)
+        overlay?.reaction(emotion.takeIf { it in setOf("happy","sad","angry","love","sleepy","sleep","surprised","laugh","cry","confused","shy","scared","thinking","bored","excited","dance","greeting","goodbye") } ?: reaction)
         overlay?.phase("thinking")
         stopAudio()
         val engine = tts
@@ -311,14 +311,16 @@ class YukiService : Service() {
             voiceUnavailable(id, "Phone ki Hindi TTS voice install karo. Jawab chat mein hai.")
             return
         }
-        val locale = Locale.forLanguageTag("hi-IN")
-        val voice = engine.voices.orEmpty().filter { !it.isNetworkConnectionRequired && it.locale.language == "hi" }
-            .maxByOrNull { it.quality }
+        val isHindi = message.any { it in '\u0900'..'\u097f' }
+        val offline = engine.voices.orEmpty().filter { !it.isNetworkConnectionRequired && "notInstalled" !in it.features }
+        val voice = offline.filter { it.locale.language == "hi" || (!isHindi && it.locale.language == "en") }
+            .maxByOrNull { it.quality + (if (it.locale.language == (if(isHindi) "hi" else "en")) 1000 else 0) + (if(it.locale.country == "IN") 100 else 0) }
         if (voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS) {
             voiceUnavailable(id, "Offline Hindi voice install karo. Jawab chat mein hai.")
             return
         }
-        engine.setSpeechRate(0.97f)
+        engine.setSpeechRate(when(reaction) { "sad","sleepy","sleep" -> .85f; "happy","excited","laugh" -> 1.05f; else -> .97f })
+        engine.setPitch(when(reaction) { "sad","sleepy","angry" -> .92f; "happy","excited","surprised" -> 1.08f; else -> 1f })
         if (engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
             voiceUnavailable(id, "Phone ki voice abhi available nahi hai.")
         }
@@ -380,7 +382,7 @@ class YukiService : Service() {
                     "repeat" -> ask(Prompt.TITLE,"नाम साफ़ समझ नहीं आया। फ़िल्म का नाम फिर से बोलो।")
                     "catalog","recommend" -> catalog(result.optString("action"),title)
                     "hindi" -> checkHindi(true,0)
-                    else -> ask(Prompt.COMMAND,result.optString("reply","मैं AnimePlex में क्या देखने में मदद करूँ?"))
+                    else -> ask(Prompt.COMMAND,result.optString("reply","मैं AnimePlex में क्या देखने में मदद करूँ?"),result.optString("emotion"))
                 }
             }
         }
@@ -405,7 +407,19 @@ class YukiService : Service() {
             if (phrase in setOf("yes","haan","ha","हाँ","हां","यस","जी हाँ")) { stopSelf();return }
             ask(Prompt.COMMAND,"ठीक है।");return
         }
-        if(phrase in setOf("sleep","stop","सो जाओ","स्लीप","स्टॉप","बंद हो जाओ")) {
+        val animation = when(phrase) {
+            "dance", "dance karo", "नाचो", "डांस करो", "डांस" -> "dance"
+            "sleep", "so jao", "सो जाओ", "स्लीप" -> "sleep"
+            "laugh", "hanso", "हँसो", "हंसो" -> "laugh"
+            "smile", "muskurao", "मुस्कुराओ", "smile karo" -> "happy"
+            "wave", "wave karo", "हाथ हिलाओ" -> "greeting"
+            else -> null
+        }
+        if(animation != null && prompt != Prompt.TITLE) {
+            val reply = when(animation) { "dance" -> "चलो, थोड़ा डांस करती हूँ!"; "sleep" -> "ठीक है, थोड़ा आराम करती हूँ।"; "laugh" -> "हा हा!"; "greeting" -> "हेलो!"; else -> "ज़रूर!" }
+            ask(if(animation == "sleep" || animation == "dance") Prompt.WAKE else Prompt.COMMAND,reply,animation); return
+        }
+        if(phrase in setOf("stop","स्टॉप","बंद हो जाओ")) {
             ask(Prompt.CONFIRM,"क्या मैं सो जाऊँ?");return
         }
         if (listOf("हिंदी ऑडियो","हिन्दी ऑडियो","hindi audio","hindi language","ऑडियो हिंदी","भाषा बदल","प्ले नहीं","चल नहीं","नहीं चल").any { it in phrase }) {
