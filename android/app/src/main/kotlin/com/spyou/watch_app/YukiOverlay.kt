@@ -49,17 +49,28 @@ internal class YukiOverlay(
     private var closed = false
     private fun js(code: String) { (avatar as? WebView)?.evaluateJavascript(code,null) }
     private var phaseName = "idle"
+    private var reactionUntil = 0L
     private val indicator = label("",12f).apply { background=bg("#B032293B",12); setPadding(dp(8),dp(4),dp(8),dp(4)); visibility=View.GONE }
     fun phase(value: String) {
         if (closed || value !in listOf("idle","listening","thinking","speaking","searching")) return
+        val changed = phaseName != value
         phaseName=value
-        js("window.yukiPhase?.('$value')")
+        if(changed) js("window.yukiPhase?.('$value')")
         indicator.text=when(value){"listening"->"सुन रही हूँ";"thinking"->"सोच रही हूँ";"speaking"->"बोल रही हूँ";"searching"->"फ़िल्म ढूँढ रही हूँ…";else->""}
         indicator.visibility=if(value=="idle") View.GONE else View.VISIBLE
-        if(value=="idle") later(12000) else pause()
+        // Idle recognition errors can repeat every few seconds. Do not keep
+        // postponing the stroll while the phase is already idle.
+        if(changed) { if(value=="idle") later(6500) else pause() }
     }
     fun talk(on:Boolean) = phase(if(on) "speaking" else "idle")
-    fun reaction(value:String) { if(value in listOf("neutral","happy","sad","angry","love","sleepy","sleep","surprised","laugh","cry","confused","shy","scared","thinking","bored","excited","dance","greeting","goodbye")) js("window.yukiReaction?.('$value')") }
+    fun reaction(value:String) {
+        if(closed || value !in listOf("neutral","happy","sad","angry","love","sleepy","sleep","surprised","laugh","cry","confused","shy","scared","thinking","bored","excited","dance","greeting","goodbye")) return
+        pause()
+        val duration = when(value) { "dance" -> 16000L; "sleep" -> 18000L; "sleepy","cry","sad" -> 8000L; "neutral" -> 0L; else -> 6000L }
+        reactionUntil = android.os.SystemClock.elapsedRealtime()+duration
+        js("window.yukiReaction?.('$value')")
+        if(phaseName=="idle") later(6500)
+    }
     private fun label(value: String, size: Float) = TextView(ctx).apply {
         text = value; textSize = size; setTextColor(Color.WHITE); gravity = Gravity.CENTER
     }
@@ -93,13 +104,18 @@ internal class YukiOverlay(
                 MotionEvent.ACTION_MOVE -> {
                     val dx=e.rawX-downX; val dy=e.rawY-downY
                     if (!drag && (abs(dx)>slop || abs(dy)>slop)) {
-                        drag=true; hideChip()
+                        drag=true; hideChip(); js("window.yukiDrag?.(true,0,0)")
                         val cancel=MotionEvent.obtain(e); cancel.action=MotionEvent.ACTION_CANCEL; taps.onTouchEvent(cancel); cancel.recycle()
                     }
-                    if (drag) move(startX+dx.toInt(),startY+dy.toInt()) else taps.onTouchEvent(e)
+                    if (drag) {
+                        move(startX+dx.toInt(),startY+dy.toInt())
+                        val leanX=(dx/dp(100).toFloat()).coerceIn(-1f,1f)
+                        val leanY=(dy/dp(100).toFloat()).coerceIn(-1f,1f)
+                        js("window.yukiDrag?.(true,$leanX,$leanY)")
+                    } else taps.onTouchEvent(e)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (drag) prefs.edit().putInt("x/$scope",x).putInt("y/$scope",y).apply() else taps.onTouchEvent(e)
+                    if (drag) { js("window.yukiDrag?.(false,0,0)"); prefs.edit().putInt("x/$scope",x).putInt("y/$scope",y).apply() } else taps.onTouchEvent(e)
                     later(20000)
                 }
             }
@@ -112,14 +128,18 @@ internal class YukiOverlay(
     }
     private fun later(delay:Long) {
         handler.removeCallbacks(stroll)
-        if (roam && !expanded && chip==null && !closed && phaseName=="idle") handler.postDelayed(stroll,delay)
+        if (roam && !expanded && chip==null && !closed && phaseName=="idle") {
+            val remaining=(reactionUntil-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            handler.postDelayed(stroll,maxOf(delay,remaining+800L))
+        }
     }
     private fun pause() { handler.removeCallbacks(stroll); anim?.cancel(); anim=null; js("window.walk?.(false,0)") }
     private fun walk() {
         if (closed || expanded || !roam || !root.isShown || phaseName!="idle") { later(12000); return }
         val fromX=x; val fromY=y
-        val toX=clampX(x + (if (x<w/2) 1 else -1)*dp(Random.nextInt(70,145)))
-        val toY=fromY
+        val toX=clampX(x + (if (x<w/2) 1 else -1)*dp(Random.nextInt(55,145)))
+        val toY=clampY(y+dp(Random.nextInt(-28,29)))
+        if(abs(toX-fromX)<dp(8)) { later(9000); return }
         js("window.walk?.(true," + (if(toX>=x) 1 else -1) + ")")
         anim=ValueAnimator.ofFloat(0f,1f).apply {
             duration=(abs(toX-fromX).toDouble()/ctx.resources.displayMetrics.density*24).toLong().coerceIn(1600L,4500L)
@@ -127,7 +147,7 @@ internal class YukiOverlay(
             addUpdateListener {
                 val t=it.animatedValue as Float
                 move(fromX+((toX-fromX)*t).toInt(),fromY+((toY-fromY)*t).toInt())
-                if(t>=1f){ js("window.walk?.(false,0)"); later(15000) }
+                if(t>=1f){ js("window.walk?.(false,0)"); later(Random.nextLong(7500L,14500L)) }
             }; start()
         }
     }
