@@ -24,8 +24,30 @@ try {
   const box = new THREE.Box3().setFromObject(avatar.scene);
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3());
-  const bone = name => avatar.humanoid.getNormalizedBoneNode(name);
-  const pose = (name, axis, angle) => { const b = bone(name); if (b) b.rotation[axis] = angle; };
+  const bones=new Map(), targets=new Map();
+  const bone=name=>{
+    if(!bones.has(name)) bones.set(name,avatar.humanoid.getNormalizedBoneNode(name));
+    return bones.get(name);
+  };
+  // Mix all pose layers before applying them. This also resets additive axes
+  // every frame instead of accumulating a rotation while an animation plays.
+  const pose=(name,axis,angle)=>{
+    const b=bone(name); if(!b)return;
+    if(!targets.has(b)) targets.set(b,{});
+    targets.get(b)[axis]=angle;
+  };
+  const add=(name,axis,angle)=>{
+    const b=bone(name); if(!b)return;
+    pose(name,axis,(targets.get(b)?.[axis]||0)+angle);
+  };
+  function applyPose(dt){
+    const k=1-Math.exp(-dt*13);
+    for(const [b,axes] of targets){
+      for(const axis of ['x','y','z']){
+        if(axis in axes) b.rotation[axis]+=(axes[axis]-b.rotation[axis])*k;
+      }
+    }
+  }
   // Measure the downward direction on this rig, including its VRM0 root transform.
   function down(side) {
     const arm = bone(side+'UpperArm'), hand = bone(side+'Hand');
@@ -72,12 +94,31 @@ try {
   let emotionStart=0, emotionWeight=0, currentEmotion='neutral';
   const durations={happy:5,sad:7,angry:5,love:6,sleepy:8,sleep:18,surprised:3,laugh:5,cry:7,confused:5,shy:5,scared:5,thinking:6,bored:6,excited:5,dance:16,greeting:4,goodbye:4};
   window.yukiReaction = value => { reaction=Object.prototype.hasOwnProperty.call(durations,value)?value:'neutral'; emotionStart=performance.now()/1000; };
-  const add=(name,axis,value)=>{const b=bone(name);if(b)b.rotation[axis]+=value;};
+  const idleActions=['look','stretch','hair','hands','shift','nod','check','wave','yawn','sway'];
+  let action='', actionStart=0, actionLength=1, nextAction=performance.now()/1000+2.2;
+  let lastAction='', idleSince=performance.now()/1000;
+  let blinkStart=0,nextBlink=performance.now()/1000+1.5, blinkLength=.20;
+  let gazeX=0,gazeY=0,targetGazeX=0,targetGazeY=0,nextGaze=0;
+  let gestureStart=0,nextGesture=0,gestureSide=1,gestureType=0;
+  let dragWeight=0, dragActive=false, dragX=0, dragY=0;
+  window.yukiDrag=(active,x=0,y=0)=>{dragActive=!!active;dragX=Math.max(-1,Math.min(1,x));dragY=Math.max(-1,Math.min(1,y));};
+  const smooth=x=>{const a=Math.max(0,Math.min(1,x));return a*a*(3-2*a);};
+  const envelope=(p,edge=.22)=>smooth(p/edge)*smooth((1-p)/edge);
+  const random=(a,b)=>a+Math.random()*(b-a);
+  const faceValues=new Map();
+  const face=(key,value,dt)=>{
+    const expr=avatar.expressionManager;
+    if(!expr?.getExpression(key))return;
+    const old=faceValues.get(key)||0;
+    const next=old+(Math.max(0,Math.min(1,value))-old)*(1-Math.exp(-dt*(key.startsWith('blink')?32:15)));
+    faceValues.set(key,next);expr.setValue(key,next);
+  };
   let previous = performance.now();
   status.remove();
   renderer.setAnimationLoop(now => {
     const t = now/1000, dt = Math.min((now-previous)/1000,.06);
     previous = now;
+    for(const axes of targets.values()) for(const axis in axes) axes[axis]=0;
     const u = Math.min(1, Math.max(0, (t-started)/2));
     const pulse = Math.sin(Math.PI*u);
     const wave = taps%3 === 1 ? pulse : 0, bow = taps%3 === 2 ? pulse : 0;
@@ -96,7 +137,13 @@ try {
     const engaged=Math.max(listenWeight,thinkWeight,speakWeight);
     const yaw = direction*1.2*walkWeight + .18*Math.sin(t*.44)*(1-engaged)*(1-walkWeight)*(1-sit);
     avatar.scene.rotation.y += (facing+yaw+turn-avatar.scene.rotation.y)*Math.min(1,dt*7);
-    const gesture=speakWeight*(.16+.12*Math.sin(t*3.1));
+    // Deliberate, irregular conversational gestures rather than looping both arms.
+    if(speakWeight>.15 && t>=nextGesture){
+      gestureStart=t;nextGesture=t+random(1.7,3.8);
+      gestureSide=Math.random()<.5?-1:1;gestureType=Math.floor(Math.random()*3);
+    }
+    const gesturePulse=envelope((t-gestureStart)/1.65)*speakWeight;
+    const gesture=.07*speakWeight+.10*gesturePulse;
     pose('leftUpperArm','z',left*(1.32+.035*sway-.15*listenWeight-gesture-.35*sit));
     pose('rightUpperArm','z',right*(1.32-2.38*wave-.20*thinkWeight-gesture-.35*sit));
     pose('leftLowerArm','z',left*(-.15*listenWeight-.32*speakWeight));
@@ -113,6 +160,14 @@ try {
     pose('leftLowerLeg','x',.62*Math.max(0,-stride)+1.25*sit);
     pose('rightLowerLeg','x',.62*Math.max(0,stride)+1.25*sit);
     pose('leftFoot','x',.15*stride);pose('rightFoot','x',-.15*stride);
+    add('leftUpperArm','z',-left*gesturePulse*(gestureSide===-1?.48:.10));
+    add('rightUpperArm','z',-right*gesturePulse*(gestureSide===1?.48:.10));
+    add('leftLowerArm','z',-left*gesturePulse*(gestureSide===-1?.42:.05));
+    add('rightLowerArm','z',-right*gesturePulse*(gestureSide===1?.42:.05));
+    add('leftUpperArm','x',-.30*gesturePulse*(gestureSide===-1?1:.2));
+    add('rightUpperArm','x',-.30*gesturePulse*(gestureSide===1?1:.2));
+    add('head','x',.10*gesturePulse*(gestureType===0?1:0));
+    add('chest','y',.13*gesturePulse*gestureSide);
     const elapsed=t-emotionStart;
     const desired=elapsed<(durations[reaction]||0) && !walking && sit<.1 && phase!=='listening' ? reaction:'neutral';
     if(desired!==currentEmotion && emotionWeight<.04) currentEmotion=desired;
@@ -124,11 +179,58 @@ try {
     const danceStyle=Math.floor(Math.max(0,elapsed)/5)%3;
     const beat=Math.sin(elapsed*(danceStyle===1?7:5)), fast=Math.sin(elapsed*10);
     const idle=Math.max(0,1-emotionWeight-engaged-walkWeight-sit);
-    const stretch=Math.pow(Math.max(0,Math.sin(t*.18)),16)*idle;
-    add('spine','x',-.04*stretch);
-    add('leftUpperArm','z',-left*.45*stretch);
-    add('rightUpperArm','z',-right*.45*stretch);
-    add('head','y',.10*idle*Math.sin(t*.31));
+    const free=phase==='idle'&&!walking&&!dragActive&&desired==='neutral'&&emotionWeight<.12;
+    if(!free){idleSince=t;nextAction=Math.max(nextAction,t+1.4);}
+    if(free && t>=nextAction){
+      const choices=idleActions.filter(a=>a!==lastAction);
+      action=choices[Math.floor(Math.random()*choices.length)];lastAction=action;
+      actionStart=t;actionLength=random(2.4,4.8);
+      nextAction=t+actionLength+random(2.0,5.2);
+    }
+    const p=(t-actionStart)/actionLength;
+    const act=envelope(p)*idle;
+    const i=name=>action===name?act:0;
+    const stretch=i('stretch'), hair=i('hair'), hands=i('hands'), shift=i('shift');
+    const nod=i('nod'), check=i('check'), idleWave=i('wave'), yawn=i('yawn'), look=i('look'), rock=i('sway');
+    const breath=Math.sin(t*2*Math.PI/4.3);
+    const balance=.065*Math.sin(t*.66)*idle+.13*shift+.065*rock*Math.sin(t*2.4);
+    add('hips','z',balance);add('spine','z',-balance*.72);
+    add('chest','x',-.019*breath-.08*stretch+.09*yawn);
+    add('spine','x',-.10*stretch+.08*check);
+    add('leftShoulder','z',-left*(.065*stretch+.012*breath));
+    add('rightShoulder','z',-right*(.065*stretch+.012*breath));
+    add('leftUpperArm','z',-left*(1.25*stretch+.33*hands+.28*rock));
+    add('rightUpperArm','z',-right*(1.25*stretch+.88*hair+.35*hands+1.55*idleWave+.68*yawn));
+    add('rightLowerArm','z',-right*(.95*hair+.58*hands+.55*idleWave+.85*yawn));
+    add('leftLowerArm','z',-left*.68*hands);
+    add('rightUpperArm','x',-.45*hair-.48*yawn-.35*hands);
+    add('leftUpperArm','x',-.35*hands);
+    add('rightHand','x',.25*hair+.18*idleWave*Math.sin(t*13));
+    add('rightHand','z',right*.27*idleWave*Math.sin(t*11));
+    add('head','z',.15*hair+.18*look-.08*shift);
+    add('head','x',.20*check+.11*nod*Math.sin(t*7)-.12*stretch+.12*yawn);
+    add('head','y',.26*look*Math.sin(p*Math.PI*2)+.13*check);
+    add('leftUpperLeg','x',-.09*shift-.06*rock);
+    add('rightUpperLeg','x',-.06*rock);
+    add('leftLowerLeg','x',.16*shift+.09*rock);
+    add('rightLowerLeg','x',.09*rock);
+    avatar.scene.position.y+=size.y*(.004*breath*idle-.009*shift);
+    if(t>=nextGaze){
+      targetGazeX=random(-.16,.16);targetGazeY=random(-.07,.08);
+      nextGaze=t+random(1.3,3.9);
+    }
+    const gazeBlend=1-Math.exp(-dt*6);
+    gazeX+=((idle*targetGazeX+.20*look*Math.sin(p*5))-gazeX)*gazeBlend;
+    gazeY+=((idle*targetGazeY+.13*check)-gazeY)*gazeBlend;
+    add('head','y',gazeX*.55);add('head','x',gazeY*.6);
+    dragWeight+=((dragActive?1:0)-dragWeight)*(1-Math.exp(-dt*7));
+    add('spine','z',-.18*dragX*dragWeight);
+    add('head','z',.12*dragX*dragWeight);
+    add('leftUpperArm','z',-left*.46*dragWeight);
+    add('rightUpperArm','z',-right*.46*dragWeight);
+    add('leftUpperLeg','x',.24*dragWeight*Math.sin(t*7));
+    add('rightUpperLeg','x',-.24*dragWeight*Math.sin(t*7));
+    add('head','x',.12*dragY*dragWeight);
     // Apply finger curls on normalized VRM joints only when available.
     for(const side of ['left','right']){
       for(const finger of ['Index','Middle','Ring','Little']){
@@ -157,18 +259,29 @@ try {
     add('leftLowerLeg','x',.28*dance*Math.max(0,-beat)+.2*joy);
     add('rightLowerLeg','x',.28*dance*Math.max(0,beat)+.2*joy);
     avatar.scene.position.y+=size.y*(.025*joy*Math.abs(beat)+.018*dance*Math.abs(beat)+.005*fear*fast);
-    const expr=avatar.expressionManager;
-    const face=(key,value)=>{if(expr?.getExpression(key))expr.setValue(key,Math.max(0,Math.min(1,value)));};
-    face('blink',Math.max(rest*.85,laugh*.65,Math.max(0,1-Math.abs(t%4.8-2)*9)));
-    face('happy',.12*(1-emotionWeight)+.58*pulse+.65*joy+.65*affection+.8*laugh+.5*dance);
-    face('sad',.85*grief+.25*fear);
-    face('angry',.9*anger);
-    face('surprised',.9*e('surprised')+.5*fear+.25*wonder);
-    face('relaxed',.28*listenWeight+.6*rest+.25*affection);
-    for(const key of ['blush','Blush']) face(key,.8*affection);
-    for(const key of ['tear','tears','Tears']) face(key,.85*e('cry'));
-    face('aa',speakWeight*.38*Math.abs(Math.sin(t*10))+.35*laugh*Math.abs(fast)+.25*e('sleepy')*Math.max(0,beat));
-    face('oh',speakWeight*.18*Math.abs(Math.sin(t*7.2))+.4*e('surprised'));
+    if(t>=nextBlink){blinkStart=t;blinkLength=random(.13,.23);nextBlink=t+random(2.1,6.1);}
+    const blinkP=(t-blinkStart)/blinkLength;
+    const blink=blinkP>=0&&blinkP<=1?Math.sin(Math.PI*blinkP):0;
+    const expression=(key,value)=>face(key,value,dt);
+    expression('blink',Math.max(rest*.92,laugh*.65,yawn*.6,blink));
+    expression('lookLeft',Math.max(0,-gazeX)*2*(1-rest));
+    expression('lookRight',Math.max(0,gazeX)*2*(1-rest));
+    expression('lookUp',Math.max(0,-gazeY)*2*(1-rest));
+    expression('lookDown',Math.max(0,gazeY)*2*(1-rest));
+    expression('happy',.12*(1-emotionWeight)+.58*pulse+.65*joy+.65*affection+.8*laugh+.5*dance+.3*idleWave+.12*nod);
+    expression('sad',.85*grief+.25*fear);
+    expression('angry',.9*anger);
+    expression('surprised',.9*e('surprised')+.5*fear+.25*wonder);
+    expression('relaxed',.28*listenWeight+.6*rest+.25*affection);
+    for(const key of ['blush','Blush']) expression(key,.8*affection);
+    for(const key of ['tear','tears','Tears']) expression(key,.85*e('cry'));
+    const syllable=Math.max(0,Math.sin(t*12)+.45*Math.sin(t*19.3))*.40*speakWeight;
+    expression('aa',syllable+.35*laugh*Math.abs(fast)+.25*e('sleepy')*Math.max(0,beat)+.65*yawn);
+    expression('ih',speakWeight*.25*Math.max(0,Math.sin(t*9.1+2)));
+    expression('ee',speakWeight*.24*Math.max(0,Math.sin(t*6.3+1)));
+    expression('ou',speakWeight*.22*Math.max(0,Math.sin(t*8.3+4)));
+    expression('oh',speakWeight*.18*Math.abs(Math.sin(t*7.2))+.4*e('surprised'));
+    applyPose(dt);
     avatar.update(dt);
     renderer.render(scene,camera);
   });
