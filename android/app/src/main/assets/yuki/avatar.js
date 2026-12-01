@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {VRMLoaderPlugin, VRMUtils} from '@pixiv/three-vrm';
+import {VRMAnimationLoaderPlugin, createVRMAnimationClip} from '@pixiv/three-vrm-animation';
 
 const status = document.querySelector('#status');
 const renderer = new THREE.WebGLRenderer({alpha: true, antialias: true});
@@ -60,6 +61,75 @@ try {
     arm.rotation.z = original;
     return sign;
   }
+  // Authored VRMA clips are retargeted to whichever VRM is selected.
+  // Only humanoid rotations are used; Android owns screen movement and
+  // the facial expression controller remains independent of the clip.
+  const motionLoader=new GLTFLoader();
+  motionLoader.register(parser=>new VRMAnimationLoaderPlugin(parser));
+  const motionNames=['rb-idle','rb-idle-2','rb-idle-3','rb-idle-talking','rb-idle-talking-2','rb-listen','rb-think','rb-think-2','rb-wave','rb-happy','rb-happy-2','rb-laugh','rb-sad','rb-angry','rb-shrug','rb-nod','rb-relaxed','world-walk','world-walk-slow','world-strafe-left','world-strafe-right','relaxed'];
+  const mixer=new THREE.AnimationMixer(avatar.scene);
+  const clips=new Map(), loading=new Map(), driven=new Map(), basePose=new Map();
+  let motionAction=null, motionKey='', motionWeight=0, retiring=[];
+  let idleVariant=0, idleVariantAt=0;
+  const motionBones=new Map();
+  async function loadMotion(name){
+    if(loading.has(name))return loading.get(name);
+    const task=(async()=>{
+      try{
+        const data=await motionLoader.loadAsync('/motions/'+name+'.vrma');
+        const animation=data.userData.vrmAnimations?.[0];
+        if(!animation)return;
+        const raw=createVRMAnimationClip(animation,avatar);
+        const tracks=raw.tracks.filter(track=>track.name.endsWith('.quaternion')&&!track.name.toLowerCase().includes('lookat'));
+        if(!tracks.length)return;
+        for(const track of tracks){
+          const target=THREE.PropertyBinding.findNode(avatar.scene,THREE.PropertyBinding.parseTrackName(track.name).nodeName);
+          if(target?.quaternion) motionBones.set(target,new THREE.Quaternion());
+        }
+        clips.set(name,new THREE.AnimationClip(name,raw.duration,tracks));
+      }catch(error){console.warn('Yuki motion fallback:',name,error);}
+    })();
+    loading.set(name,task);
+    return task;
+  }
+  // Load essentials before optional emotes; don't block model rendering.
+  (async()=>{for(const name of ['rb-idle','world-walk','rb-idle-talking','rb-listen',...motionNames])await loadMotion(name);})();
+  function restoreMotionBase(){
+    for(const [node,q] of basePose)node.quaternion.copy(q);
+    basePose.clear();
+  }
+  function updateMotion(t,dt,name,key,once=false){
+    const clip=clips.get(name);
+    const want=!!clip;
+    if(name&&!clip)loadMotion(name);
+    if(want&&key!==motionKey){
+      if(motionAction){
+        motionAction.fadeOut(.35);
+        retiring.push({action:motionAction,end:t+.38});
+      }
+      const next=mixer.clipAction(clip);
+      retiring=retiring.filter(item=>item.action!==next);
+      next.reset().setEffectiveTimeScale(1).setEffectiveWeight(1);
+      next.setLoop(once?THREE.LoopOnce:THREE.LoopRepeat,once?1:Infinity);
+      next.clampWhenFinished=once;
+      if(motionAction&&motionAction!==next)next.fadeIn(.35);
+      next.play();
+      motionAction=next;motionKey=key;
+    }
+    for(const item of retiring)if(t>=item.end&&item.action!==motionAction)item.action.stop();
+    retiring=retiring.filter(item=>t<item.end);
+    motionWeight+=((want?1:0)-motionWeight)*(1-Math.exp(-dt*7));
+    if(!motionAction)return;
+    if(!want&&motionWeight<.008){
+      mixer.stopAllAction();motionAction=null;motionKey='';retiring=[];
+      return;
+    }
+    for(const [node,q] of motionBones){q.copy(node.quaternion);basePose.set(node,q);}
+    mixer.update(dt);
+    for(const [node,q] of basePose){
+      node.quaternion.slerp(q,1-motionWeight);
+    }
+  }
   const left = down('left'), right = down('right');
   const facing = avatar.scene.rotation.y;
   const frame = () => {
@@ -118,6 +188,7 @@ try {
   renderer.setAnimationLoop(now => {
     const t = now/1000, dt = Math.min((now-previous)/1000,.06);
     previous = now;
+    restoreMotionBase();
     for(const axes of targets.values()) for(const axis in axes) axes[axis]=0;
     const u = Math.min(1, Math.max(0, (t-started)/2));
     const pulse = Math.sin(Math.PI*u);
@@ -282,6 +353,34 @@ try {
     expression('ou',speakWeight*.22*Math.max(0,Math.sin(t*8.3+4)));
     expression('oh',speakWeight*.18*Math.abs(Math.sin(t*7.2))+.4*e('surprised'));
     applyPose(dt);
+    let motion='', motionId='', once=false;
+    const emotes={happy:'rb-happy',excited:'rb-happy-2',sad:'rb-sad',cry:'rb-sad',angry:'rb-angry',laugh:'rb-laugh',greeting:'rb-wave',goodbye:'rb-wave',confused:'rb-shrug',thinking:'rb-think-2',surprised:'rb-shrug',love:'rb-happy',shy:'rb-relaxed',bored:'relaxed'};
+    if(!dragActive&&sit<.08&&pulse<.1){
+      if(walking){
+        motion=direction<0?'world-strafe-left':'world-strafe-right';
+      }else if(desired!=='neutral'&&emotes[desired]){
+        motion=emotes[desired];once=true;
+        if(clips.has(motion)&&elapsed>clips.get(motion).duration+.35){
+          motion=phase==='speaking'?'rb-idle-talking':'rb-idle';once=false;
+        }
+        motionId=motion+':'+emotionStart;
+      }else if(desired!=='neutral'){
+        // Sleep and dance retain the dedicated procedural movement.
+      }else if(phase==='speaking'){
+        motion='rb-idle-talking';
+      }else if(phase==='listening'){
+        motion='rb-listen';
+      }else if(phase==='thinking'){
+        motion='rb-think';
+      }else if(phase==='idle'){
+        if(t>=idleVariantAt){idleVariant=(idleVariant+1)%3;idleVariantAt=t+random(9,15);}
+        motion=['rb-idle','rb-idle-2','rb-idle-3'][idleVariant];
+        if(action==='nod'&&act>.15){motion='rb-nod';motionId=motion+':'+actionStart;once=true;}
+        if(action==='wave'&&act>.15){motion='rb-wave';motionId=motion+':'+actionStart;once=true;}
+        if(action==='hair'&&act>.15){motion='rb-think-2';motionId=motion+':'+actionStart;once=true;}
+      }
+    }
+    updateMotion(t,dt,motion,motionId||motion,once);
     avatar.update(dt);
     renderer.render(scene,camera);
   });
