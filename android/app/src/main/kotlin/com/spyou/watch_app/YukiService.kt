@@ -38,6 +38,7 @@ class YukiService : Service() {
         }
     }
 
+    private val phoneActions by lazy { YukiPhoneActions(this) }
     private val prefs by lazy { getSharedPreferences("yuki", MODE_PRIVATE) }
     private val profile get() = prefs.getString("profile", "")
     private val name get() = prefs.getString("name/" + profile, "Yuki") ?: "Yuki"
@@ -378,7 +379,7 @@ class YukiService : Service() {
         }
         engine.setSpeechRate(when(reaction) { "sad","sleepy","sleep" -> .85f; "happy","excited","laugh" -> 1.05f; else -> .97f })
         engine.setPitch(when(reaction) { "sad","sleepy","angry" -> .92f; "happy","excited","surprised" -> 1.08f; else -> 1f })
-        if (engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
+        if (engine.speak(message.replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"),"").trim().ifBlank { "हम्म" }, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
             voiceUnavailable(id, "Phone ki voice abhi available nahi hai.")
         }
     }
@@ -444,7 +445,7 @@ class YukiService : Service() {
             }
         }
     }
-    private fun typed(words:String){ if(!chatting && !speaking && !movieBusy && !catalogBusy) { cancelCapture(); handleWords(words,true) } }
+    private fun typed(words:String){ if(!chatting && !movieBusy && !catalogBusy) { if(speaking) { utterance++; speaking=false; stopAudio() }; cancelCapture(); handleWords(words,true) } }
 
     private fun handleWords(words:String, typed:Boolean) {
         if(movieBusy || catalogBusy) return
@@ -460,6 +461,11 @@ class YukiService : Service() {
         if (!typed && !called && prompt==Prompt.WAKE) { overlay?.phase("idle");schedule(300);return }
         if(!typed) overlay?.add(true,YukiRomanInput.convert(words))
         if (phrase.isEmpty()) { ask(Prompt.COMMAND,"हाँ, मैं सुन रही हूँ। बोलो।"); return }
+        if(prompt != Prompt.CONFIRM && prompt != Prompt.TITLE) {
+            val original = if(called) words.trim().substringAfter(" ",phrase) else words.trim()
+            val deviceReply = runCatching { phoneActions.handle(original) }.getOrElse { "फ़ोन का ये काम अभी नहीं कर पाई।" }
+            if(deviceReply != null) { ask(Prompt.WAKE,deviceReply,"neutral"); return }
+        }
         if (prompt==Prompt.CONFIRM) {
             if (phrase in setOf("yes","haan","ha","हाँ","हां","यस","जी हाँ")) { stopSelf();return }
             ask(Prompt.COMMAND,"ठीक है।");return
