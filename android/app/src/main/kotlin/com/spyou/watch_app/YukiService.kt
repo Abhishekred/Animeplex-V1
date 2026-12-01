@@ -280,10 +280,27 @@ class YukiService : Service() {
         ui.removeCallbacks(listen); speaking = true; cancelCapture()
         val id = (++utterance).toString()
         overlay?.add(false,message)
-        val reaction=when {
-            listOf("माफ़","दुख","अफ़सोस","नहीं मिल").any { message.contains(it) } -> "sad"
-            listOf("वाह","कमाल","खुशी","बढ़िया","ज़रूर").any { message.contains(it) } -> "happy"
-            listOf("सच में","अरे","वाकई").any { message.contains(it) } -> "surprised"
+        val mood = message.lowercase(java.util.Locale.ROOT)
+        fun has(vararg words: String) = words.any { mood.contains(it) }
+        val reaction = when {
+            has("डांस","नाच","dance") -> "dance"
+            has("सो रही","सोने जा","good night","sleeping") -> "sleep"
+            has("नींद","थक गई","sleepy","yawn") -> "sleepy"
+            has("गुस्सा","नाराज़","angry") -> "angry"
+            has("प्यार","love you","दिल से") -> "love"
+            has("शर्म","shy","embarrassed") -> "shy"
+            has("रो रही","आँसू","crying") -> "cry"
+            has("डर","scared","भय") -> "scared"
+            has("हाहा","हाहाहा","haha","हँसी") -> "laugh"
+            has("समझ नहीं","confused","उलझन") -> "confused"
+            has("सोच रही","thinking") -> "thinking"
+            has("बोर","bored") -> "bored"
+            has("अलविदा","bye","फिर मिलेंगे") -> "goodbye"
+            has("नमस्ते","hello","हेलो") -> "greeting"
+            has("माफ़","दुख","अफ़सोस","नहीं मिल","sad") -> "sad"
+            has("सच में","अरे","वाकई","surprised") -> "surprised"
+            has("बहुत उत्साहित","excited") -> "excited"
+            has("वाह","कमाल","खुशी","बढ़िया","ज़रूर","happy") -> "happy"
             else -> "neutral"
         }
         overlay?.reaction(reaction)
