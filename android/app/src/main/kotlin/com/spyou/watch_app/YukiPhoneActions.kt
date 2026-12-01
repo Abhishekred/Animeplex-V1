@@ -94,6 +94,10 @@ internal class YukiPhoneActions(private val ctx: Context) {
             val intent=Intent(Intent.ACTION_VIEW,url).setPackage("com.whatsapp")
             return if(open(intent)) "WhatsApp में message तैयार है। पढ़कर Send दबा देना।" else "WhatsApp नहीं खुल पाया।"
         }
+        if(has("notification","नोटिफिकेशन")&&has("access","permission","enable","चालू","अनुमति")) return panel(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,"Notification access")
+        if((has("notification","नोटिफिकेशन") || has("whatsapp","व्हाट्सऐप","व्हाट्सएप")&&has("message","msg","मैसेज")) && has("read","padho","पढ़","बताओ")) {
+            return YukiNotifications.latest(has("whatsapp","व्हाट्सऐप","व्हाट्सएप")) ?: "Notification access पहले Android settings में चालू करो।"
+        }
         if(has("whatsapp","व्हाट्सऐप","व्हाट्सएप")&&has("message","msg","मैसेज","read","send","भेज","पढ़"))
             return if(has("read","पढ़")) "WhatsApp message access अभी उपलब्ध नहीं है।" else "Message बनाने के लिए लिखो: WhatsApp, country code वाला नंबर, colon और message।"
         val app=Regex("^(?:open|खोलो)\\s+(.+?)(?:\\s+app)?$").matchEntire(p)
