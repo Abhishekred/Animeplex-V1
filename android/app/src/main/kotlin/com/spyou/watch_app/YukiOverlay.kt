@@ -34,7 +34,7 @@ internal class YukiOverlay(
         if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
         PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.LEFT
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE }
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE }
     private fun clampX(x: Int) = x.coerceIn(0,(w-dp(132)).coerceAtLeast(0))
     private fun clampY(y: Int) = y.coerceIn(0,(h-dp(208)-dp(32)).coerceAtLeast(0))
     private var x = clampX(prefs.getInt("x/$scope", w-dp(140)))
@@ -138,12 +138,12 @@ internal class YukiOverlay(
         if (closed || expanded || !roam || !root.isShown || phaseName!="idle") { later(12000); return }
         val fromX=x; val fromY=y
         val toX=clampX(x + (if (x<w/2) 1 else -1)*dp(Random.nextInt(55,145)))
-        val toY=clampY(y+dp(Random.nextInt(-28,29)))
+        val toY=fromY
         if(abs(toX-fromX)<dp(8)) { later(9000); return }
         js("window.walk?.(true," + (if(toX>=x) 1 else -1) + ")")
         anim=ValueAnimator.ofFloat(0f,1f).apply {
-            duration=(abs(toX-fromX).toDouble()/ctx.resources.displayMetrics.density*24).toLong().coerceIn(1600L,4500L)
-            interpolator=android.view.animation.AccelerateDecelerateInterpolator()
+            duration=(abs(toX-fromX).toDouble()/ctx.resources.displayMetrics.density*30).toLong().coerceIn(1900L,4800L)
+            interpolator=android.view.animation.LinearInterpolator()
             addUpdateListener {
                 val t=it.animatedValue as Float
                 move(fromX+((toX-fromX)*t).toInt(),fromY+((toY-fromY)*t).toInt())
@@ -180,7 +180,7 @@ internal class YukiOverlay(
         val feed=ScrollView(ctx).apply { addView(list) }; column=list; scroll=feed
         panel.addView(feed,LinearLayout.LayoutParams(-1,0,1f))
         entries.forEach { draw(it.first,it.second) }
-        if(entries.isEmpty()) draw(false,"नमस्ते! मैं $name हूँ। बताइए, क्या बात करें?")
+        if(entries.isEmpty()) draw(false,"Hey! मैं $name हूँ 😊 आज तुम्हारा दिन कैसा रहा?")
         val input=EditText(ctx).apply {
             hint="$name से बात करें"; setTextColor(Color.WHITE); setHintTextColor(0xffb7aabd.toInt())
             background=bg("#32293B",20); setPadding(dp(12),dp(8),dp(12),dp(8))
@@ -193,7 +193,16 @@ internal class YukiOverlay(
         compose.addView(pill("बोलें") { onTap() })
         compose.addView(pill("भेजें") { send() })
         input.setOnEditorActionListener { _,a,_ -> if(a==EditorInfo.IME_ACTION_SEND){send();true}else false }
-        root.isFocusableInTouchMode=true; root.requestFocus()
+        root.isFocusableInTouchMode=true
+        input.isFocusableInTouchMode=true
+        input.requestFocus()
+        input.postDelayed({
+            if(expanded && !closed && input.isAttachedToWindow) {
+                input.requestFocus()
+                (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                    .showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+            }
+        },180)
         root.setOnKeyListener { _,key,e -> if(key==KeyEvent.KEYCODE_BACK && e.action==KeyEvent.ACTION_UP){collapse();true}else false }
     }
     fun history() = entries.takeLast(10).toList()
@@ -207,6 +216,7 @@ internal class YukiOverlay(
     }
     fun collapse() {
         if(!expanded) return
+        root.findFocus()?.let { focused -> (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(focused.windowToken,0) }
         (avatar.parent as? ViewGroup)?.removeView(avatar)
         root.removeAllViews(); root.setOnKeyListener(null); expanded=false; column=null; scroll=null
         params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
