@@ -49,6 +49,21 @@ internal class YukiOverlay(
     private var closed = false
     private fun js(code: String) { (avatar as? WebView)?.evaluateJavascript(code,null) }
     private var phaseName = "idle"
+    private var careEnabled = prefs.getBoolean("care/$scope",false)
+    private var lastCare = 0L
+    private var careIndex = 0
+    private val careCheck = object : Runnable {
+        override fun run() {
+            if(closed || !expanded || !careEnabled) return
+            val now=android.os.SystemClock.elapsedRealtime()
+            if(phaseName=="idle" && now-lastCare>=300000L) {
+                val notes=listOf("आज खाना समय पर खाया? 😊","थोड़ा पानी पी लेना 💧","आज का दिन कैसा चल रहा है?","अगर थक गए हो तो थोड़ा आराम कर लो।")
+                add(false,notes[careIndex++ % notes.size]); lastCare=now
+            }
+            handler.postDelayed(this,60000L)
+        }
+    }
+    private fun scheduleCare() { handler.removeCallbacks(careCheck); if(careEnabled && expanded && !closed) handler.postDelayed(careCheck,300000L) }
     private var reactionUntil = 0L
     private val indicator = label("",12f).apply { background=bg("#B032293B",12); setPadding(dp(8),dp(4),dp(8),dp(4)); visibility=View.GONE }
     fun phase(value: String) {
@@ -174,6 +189,13 @@ internal class YukiOverlay(
         val toggle=pill(if(roam) "घूमना चालू" else "घूमना बंद") {}
         toggle.setOnClickListener { roam=!roam; toggle.text=if(roam) "घूमना चालू" else "घूमना बंद"; prefs.edit().putBoolean("roam/$scope",roam).apply() }
         bar.addView(toggle); bar.addView(pill("बंद करें") { collapse() })
+        val careBar=LinearLayout(ctx).apply { gravity=Gravity.CENTER_VERTICAL }
+        panel.addView(careBar)
+        val care=pill(if(careEnabled) "Care: ON" else "Care: OFF") {}
+        care.setOnClickListener { careEnabled=!careEnabled; prefs.edit().putBoolean("care/$scope",careEnabled).apply(); care.text=if(careEnabled) "Care: ON" else "Care: OFF"; scheduleCare() }
+        careBar.addView(care)
+        careBar.addView(pill("Clear chat") { entries.clear(); column?.removeAllViews() })
+        scheduleCare()
         panel.addView(avatar,LinearLayout.LayoutParams(-1,dp(174)))
         panel.addView(indicator,LinearLayout.LayoutParams(-1,-2))
         val list=LinearLayout(ctx).apply { orientation=LinearLayout.VERTICAL }
@@ -208,7 +230,7 @@ internal class YukiOverlay(
     fun history() = entries.takeLast(10).toList()
     fun forgetLastUser() { if(entries.lastOrNull()?.first == true) entries.removeAt(entries.lastIndex) }
     fun localReply(text:String) { if(expanded) draw(false,text) }
-    fun add(user:Boolean,text:String) { entries.add(user to text); if(entries.size>60) entries.removeAt(0); if(expanded) draw(user,text) }
+    fun add(user:Boolean,text:String) { if(user) lastCare=android.os.SystemClock.elapsedRealtime(); entries.add(user to text); if(entries.size>60) entries.removeAt(0); if(expanded) draw(user,text) }
     private fun draw(user:Boolean,text:String){
         column?.addView(label(text,16f).apply {
             gravity=Gravity.START; background=bg(if(user) "#624875" else "#332D3F",13)
@@ -218,6 +240,7 @@ internal class YukiOverlay(
     }
     fun collapse() {
         if(!expanded) return
+        handler.removeCallbacks(careCheck)
         root.findFocus()?.let { focused -> (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(focused.windowToken,0) }
         (avatar.parent as? ViewGroup)?.removeView(avatar)
         root.removeAllViews(); root.setOnKeyListener(null); expanded=false; column=null; scroll=null
