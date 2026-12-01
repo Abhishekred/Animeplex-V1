@@ -203,10 +203,10 @@ try {
     gait+=dt*7.1*walkWeight;
     const stride=Math.sin(gait)*walkWeight;
     desk.visible=sit>.08;
-    avatar.scene.position.y=origin.y-size.y*.15*sit+size.y*.012*Math.abs(Math.sin(gait))*walkWeight;
+    avatar.scene.position.y=origin.y-size.y*.15*sit+size.y*.012*Math.abs(Math.sin(gait))*walkWeight*(1-motionWeight);
     const sway = Math.sin(t*.85);
     const engaged=Math.max(listenWeight,thinkWeight,speakWeight);
-    const yaw = direction*1.2*walkWeight + .18*Math.sin(t*.44)*(1-engaged)*(1-walkWeight)*(1-sit);
+    const yaw = direction*1.2*walkWeight*(1-motionWeight) + .18*Math.sin(t*.44)*(1-engaged)*(1-walkWeight)*(1-sit);
     avatar.scene.rotation.y += (facing+yaw+turn-avatar.scene.rotation.y)*Math.min(1,dt*7);
     // Deliberate, irregular conversational gestures rather than looping both arms.
     if(speakWeight>.15 && t>=nextGesture){
@@ -358,6 +358,7 @@ try {
     if(!dragActive&&sit<.08&&pulse<.1){
       if(walking){
         motion=direction<0?'world-strafe-left':'world-strafe-right';
+        // Strafe clips already encode the lateral gait; do not rotate the whole avatar sideways as well.
       }else if(desired!=='neutral'&&emotes[desired]){
         motion=emotes[desired];once=true;
         if(clips.has(motion)&&elapsed>clips.get(motion).duration+.35){
