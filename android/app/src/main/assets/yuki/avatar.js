@@ -125,6 +125,7 @@ try {
       return;
     }
     for(const [node,q] of motionBones){q.copy(node.quaternion);basePose.set(node,q);}
+    if(motionAction&&motionKey==='world-walk') motionAction.setEffectiveTimeScale(Math.max(.55,Math.min(1.5,walkSpeed/58)));
     mixer.update(dt);
     for(const [node,q] of basePose){
       node.quaternion.slerp(q,1-motionWeight);
@@ -145,7 +146,8 @@ try {
   frame();
   let started = -10, taps = 0, walking = false, direction = 0, talking = false;
   window.wave = () => { started = performance.now()/1000; taps++; };
-  window.walk = (moving, sign) => { walking = moving; direction = sign; };
+  let walkSpeed=58;
+  window.walk = (moving, sign, speed=58) => { walking = moving; if(moving) { direction = sign; walkSpeed=Math.max(24,Math.min(100,speed)); } };
   let phase='idle', reaction='neutral', listenWeight=0, thinkWeight=0, speakWeight=0, walkWeight=0, gait=0, sit=0;
   const origin=avatar.scene.position.clone();
   const desk=new THREE.Group();
@@ -200,13 +202,13 @@ try {
     speakWeight += ((phase==='speaking'?1:0)-speakWeight)*blend;
     walkWeight+=((walking&&phase==='idle'?1:0)-walkWeight)*blend;
     sit+=((phase==='searching'?1:0)-sit)*blend;
-    gait+=dt*7.1*walkWeight;
+    gait+=dt*6.28*walkWeight*Math.max(.55,Math.min(1.5,walkSpeed/58));
     const stride=Math.sin(gait)*walkWeight;
     desk.visible=sit>.08;
     avatar.scene.position.y=origin.y-size.y*.15*sit+size.y*.012*Math.abs(Math.sin(gait))*walkWeight*(1-motionWeight);
     const sway = Math.sin(t*.85);
     const engaged=Math.max(listenWeight,thinkWeight,speakWeight);
-    const yaw = direction*1.2*walkWeight*(1-motionWeight) + .18*Math.sin(t*.44)*(1-engaged)*(1-walkWeight)*(1-sit);
+    const yaw = direction*(Math.PI/2)*walkWeight + .18*Math.sin(t*.44)*(1-engaged)*(1-walkWeight)*(1-sit);
     avatar.scene.rotation.y += (facing+yaw+turn-avatar.scene.rotation.y)*Math.min(1,dt*7);
     // Deliberate, irregular conversational gestures rather than looping both arms.
     if(speakWeight>.15 && t>=nextGesture){
@@ -357,8 +359,8 @@ try {
     const emotes={happy:'rb-happy',excited:'rb-happy-2',sad:'rb-sad',cry:'rb-sad',angry:'rb-angry',laugh:'rb-laugh',greeting:'rb-wave',goodbye:'rb-wave',confused:'rb-shrug',thinking:'rb-think-2',surprised:'rb-shrug',love:'rb-happy',shy:'rb-relaxed',bored:'relaxed'};
     if(!dragActive&&sit<.08&&pulse<.1){
       if(walking){
-        motion=direction<0?'world-strafe-left':'world-strafe-right';
-        // Strafe clips already encode the lateral gait; do not rotate the whole avatar sideways as well.
+        motion='world-walk';
+        // Forward walk, with root yaw following the screen travel direction.
       }else if(desired!=='neutral'&&emotes[desired]){
         motion=emotes[desired];once=true;
         if(clips.has(motion)&&elapsed>clips.get(motion).duration+.35){
