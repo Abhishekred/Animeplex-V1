@@ -138,7 +138,7 @@ class YukiService : Service() {
                     if(cachedRuntime == null) return
                     fun verify(attempt: Int) {
                         if(!alive || !v.isAttachedToWindow) return
-                        v.evaluateJavascript("JSON.stringify({failed:!!window.yukiRemoteFailed,ready:!!window.yukiRuntimeReady})") { value ->
+                        v.evaluateJavascript("window.yukiRemoteFailed ? 2 : (window.yukiRuntimeReady ? 1 : 0)") { value ->
                             if(value.orEmpty().contains("failed\\\":true")) {
                                 network.execute { runtime.reject(cachedRuntime) }
                             } else if(!value.orEmpty().contains("ready\\\":true") && attempt<8) {
