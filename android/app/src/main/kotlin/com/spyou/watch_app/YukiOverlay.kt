@@ -155,13 +155,19 @@ internal class YukiOverlay(
         val toX=clampX(x + (if (x<w/2) 1 else -1)*dp(Random.nextInt(55,145)))
         val toY=fromY
         if(abs(toX-fromX)<dp(8)) { later(9000); return }
-        js("window.walk?.(true," + (if(toX>=x) 1 else -1) + ")")
+        val distanceDp=abs(toX-fromX).toDouble()/ctx.resources.displayMetrics.density
+        val travelMs=(distanceDp/58.0*1000).toLong().coerceIn(950L,4500L)
+        val speed=(distanceDp*1000/travelMs).roundToInt()
+        val direction=if(toX>=x) 1 else -1
+        js("window.walk?.(true,$direction,$speed)")
+        // Give the model time to turn before translating its overlay.
         anim=ValueAnimator.ofFloat(0f,1f).apply {
-            duration=(abs(toX-fromX).toDouble()/ctx.resources.displayMetrics.density*30).toLong().coerceIn(1900L,4800L)
+            startDelay=300L
+            duration=travelMs
             interpolator=android.view.animation.LinearInterpolator()
             addUpdateListener {
                 val t=it.animatedValue as Float
-                move(fromX+((toX-fromX)*t).toInt(),fromY+((toY-fromY)*t).toInt())
+                move(fromX+((toX-fromX)*t).toInt(),fromY)
                 if(t>=1f){ js("window.walk?.(false,0)"); later(Random.nextLong(7500L,14500L)) }
             }; start()
         }
