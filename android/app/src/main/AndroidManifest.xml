@@ -47,6 +47,9 @@
         android:enableOnBackInvokedCallback="false"
         android:supportsRtl="true">
         <service android:name=".YukiService" android:exported="false" android:foregroundServiceType="microphone"/>
+        <service android:name=".YukiNotifications" android:label="Yuki notification access" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+        </service>
         <!-- flutter_background_service declares this service but without a
              foregroundServiceType, which Android 14+ requires for dataSync.
              Same attrs as the plugin + the type (merged, no conflict). -->
