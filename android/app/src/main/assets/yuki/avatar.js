@@ -76,7 +76,7 @@ try {
     if(loading.has(name))return loading.get(name);
     const task=(async()=>{
       try{
-        const data=await motionLoader.loadAsync('/motions/'+name+'.vrma');
+        const data=await motionLoader.loadAsync((window.yukiMotionPrefix||'/motions/')+name+'.vrma');
         const animation=data.userData.vrmAnimations?.[0];
         if(!animation)return;
         const raw=createVRMAnimationClip(animation,avatar);
@@ -186,6 +186,7 @@ try {
     faceValues.set(key,next);expr.setValue(key,next);
   };
   let previous = performance.now();
+  window.yukiRuntimeReady=true;
   status.remove();
   renderer.setAnimationLoop(now => {
     const t = now/1000, dt = Math.min((now-previous)/1000,.06);
