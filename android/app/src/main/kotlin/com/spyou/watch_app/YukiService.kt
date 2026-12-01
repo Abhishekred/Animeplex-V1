@@ -333,11 +333,11 @@ class YukiService : Service() {
         if (!alive || id != utterance.toString()) return
         stopVoiceInterrupt(); overlay?.phase("idle"); speaking = false; schedule(350)
     }
-    private fun ask(next: Prompt, message: String, emotion: String = "") {
+    private fun ask(next: Prompt, message: String, emotion: String = "", localOnly: Boolean = false) {
         prompt = next; expires = SystemClock.elapsedRealtime() + 60000
         ui.removeCallbacks(listen); speaking = true; cancelCapture()
         val id = (++utterance).toString()
-        overlay?.add(false,message)
+        if(localOnly) overlay?.localReply(message) else overlay?.add(false,message)
         val mood = message.lowercase(java.util.Locale.ROOT)
         fun has(vararg words: String) = words.any { mood.contains(it) }
         val reaction = when {
@@ -464,7 +464,7 @@ class YukiService : Service() {
         if(prompt != Prompt.CONFIRM && prompt != Prompt.TITLE) {
             val original = if(called) words.trim().substringAfter(" ",phrase) else words.trim()
             val deviceReply = runCatching { phoneActions.handle(original) }.getOrElse { "फ़ोन का ये काम अभी नहीं कर पाई।" }
-            if(deviceReply != null) { ask(Prompt.WAKE,deviceReply,"neutral"); return }
+            if(deviceReply != null) { overlay?.forgetLastUser(); ask(Prompt.WAKE,deviceReply,"neutral",true); return }
         }
         if (prompt==Prompt.CONFIRM) {
             if (phrase in setOf("yes","haan","ha","हाँ","हां","यस","जी हाँ")) { stopSelf();return }
