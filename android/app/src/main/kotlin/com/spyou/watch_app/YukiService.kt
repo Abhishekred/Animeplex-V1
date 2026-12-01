@@ -54,9 +54,10 @@ class YukiService : Service() {
     private var token: String? = sessionToken
 
     fun updateToken(value: String?) { token = value }
-    private fun stopAudio() { tts?.stop() }
+    private fun stopAudio() { stopVoiceInterrupt(); tts?.stop() }
 
     private var recognizer: SpeechRecognizer? = null
+    private var interruptRecognizer: SpeechRecognizer? = null
     private var speaking = false
     @Volatile private var alive = true
     private var pendingMovie: String? = null
@@ -91,7 +92,7 @@ class YukiService : Service() {
                 if (alive && status == TextToSpeech.SUCCESS) {
                     ttsReady = true
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(id: String?) { ui.post { if (alive && id == utterance.toString()) overlay?.phase("speaking") } }
+                        override fun onStart(id: String?) { ui.post { if (alive && speaking && id == utterance.toString()) { overlay?.phase("speaking"); startVoiceInterrupt(id) } } }
                         override fun onDone(id: String?) { ui.post { finishSpeech(id) } }
                         override fun onError(id: String?) { ui.post { if (id != null) voiceUnavailable(id, "Phone ki voice available nahi hai.") } }
                     })
@@ -271,9 +272,62 @@ class YukiService : Service() {
         runCatching { old?.cancel() }
         runCatching { old?.destroy() }
     }
+    private fun stopVoiceInterrupt() {
+        val old = interruptRecognizer
+        interruptRecognizer = null
+        runCatching { old?.cancel() }
+        runCatching { old?.destroy() }
+    }
+
+    // On-device only: listen for an explicit name + stop phrase during a reply.
+    // Avoid open-ended cloud microphone capture and don't execute partial commands.
+    private fun startVoiceInterrupt(id: String?) {
+        if (!alive || !speaking || id != utterance.toString() || !onDeviceAvailable() ||
+            Build.VERSION.SDK_INT < 31 ||
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        stopVoiceInterrupt()
+        val service = runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(this) }.getOrNull() ?: return
+        interruptRecognizer = service
+        fun active() = alive && speaking && id == utterance.toString() && interruptRecognizer === service
+        fun match(results: Bundle?): Boolean {
+            val aliases = mutableListOf(name.lowercase(Locale.ROOT))
+            if (name.equals("Yuki",true)) aliases.addAll(listOf("यूकी","युकी","यूकि","यु क़ी"))
+            return results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().any { raw ->
+                val phrase = raw.lowercase(Locale.ROOT).trim().replace(Regex("[.!?।,]"),"").trim()
+                aliases.any { alias -> phrase.startsWith(alias + " ") &&
+                    phrase.removePrefix(alias).trim() in setOf("ruko","stop","wait","ruk jao","रुको","रुक जाओ","बस","स्टॉप") }
+            }
+        }
+        fun check(results: Bundle?) {
+            if (active() && match(results)) beginConversation()
+        }
+        service.setRecognitionListener(object: RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(partialResults: Bundle?) { check(partialResults) }
+            override fun onResults(results: Bundle?) { check(results); if (active()) stopVoiceInterrupt() }
+            override fun onError(error: Int) { if (active()) stopVoiceInterrupt() }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        runCatching {
+            service.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                if (Build.VERSION.SDK_INT >= 34) {
+                    putExtra("android.speech.extra.ENABLE_LANGUAGE_SWITCH","balanced")
+                    putStringArrayListExtra("android.speech.extra.LANGUAGE_SWITCH_ALLOWED_LANGUAGES",arrayListOf("hi-IN","en-IN"))
+                }
+            })
+        }.onFailure { stopVoiceInterrupt() }
+    }
     private fun finishSpeech(id: String?) {
         if (!alive || id != utterance.toString()) return
-        overlay?.phase("idle"); speaking = false; schedule(350)
+        stopVoiceInterrupt(); overlay?.phase("idle"); speaking = false; schedule(350)
     }
     private fun ask(next: Prompt, message: String, emotion: String = "") {
         prompt = next; expires = SystemClock.elapsedRealtime() + 60000
