@@ -5,6 +5,7 @@
          providers, downloads). -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <!-- Requested only when the user starts custom phone voice search. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
@@ -301,6 +302,9 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
+        <package android:name="com.whatsapp"/>
+        <package android:name="com.google.android.youtube"/>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
