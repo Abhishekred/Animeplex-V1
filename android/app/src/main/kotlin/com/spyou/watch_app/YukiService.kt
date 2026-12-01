@@ -11,6 +11,9 @@ import android.net.Uri
 import android.os.*
 import android.provider.Settings
 import android.speech.*
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
 import android.view.*
 import android.webkit.*
 import android.widget.TextView
@@ -42,8 +45,8 @@ class YukiService : Service() {
     private val windows by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
     private var overlay: YukiOverlay? = null
     private val network = java.util.concurrent.Executors.newFixedThreadPool(2)
-    private var audio: android.media.MediaPlayer? = null
-    private var audioFile: java.io.File? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
     private var chatting = false
     @Volatile private var captureGeneration = 0
     @Volatile private var capturing = false
@@ -51,7 +54,7 @@ class YukiService : Service() {
     private var token: String? = sessionToken
 
     fun updateToken(value: String?) { token = value }
-    private fun stopAudio() { audio?.release(); audio=null; audioFile?.delete(); audioFile=null }
+    private fun stopAudio() { tts?.stop() }
 
     private var recognizer: SpeechRecognizer? = null
     private var speaking = false
@@ -83,6 +86,18 @@ class YukiService : Service() {
         startForeground(29473, builder.setContentTitle(name).setContentText("AnimePlex voice assistant")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now).setOngoing(true).build())
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return }
+        tts = TextToSpeech(this) { status ->
+            ui.post {
+                if (alive && status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) { ui.post { if (alive && id == utterance.toString()) overlay?.phase("speaking") } }
+                        override fun onDone(id: String?) { ui.post { finishSpeech(id) } }
+                        override fun onError(id: String?) { ui.post { if (id != null) voiceUnavailable(id, "Phone ki voice available nahi hai.") } }
+                    })
+                }
+            }
+        }
         reloadModel()
         idleWakeAvailable = onDeviceAvailable()
         schedule(300)
@@ -136,7 +151,8 @@ class YukiService : Service() {
             (prompt != Prompt.WAKE || idleWakeAvailable)) ui.postDelayed(listen, delay)
     }
     private fun beginConversation() {
-        if (!alive || speaking || chatting || movieBusy || catalogBusy) return
+        if (!alive || chatting || movieBusy || catalogBusy) return
+        if (speaking) { utterance++; speaking = false; stopAudio() }
         ui.removeCallbacks(listen)
         cancelCapture()
         conversationTurns=8
@@ -212,6 +228,8 @@ class YukiService : Service() {
                 if(Build.VERSION.SDK_INT>=34 && !wake) {
                     putExtra("android.speech.extra.ENABLE_LANGUAGE_DETECTION",true)
                     putStringArrayListExtra("android.speech.extra.LANGUAGE_DETECTION_ALLOWED_LANGUAGES",arrayListOf("hi-IN","en-IN"))
+                    putExtra("android.speech.extra.ENABLE_LANGUAGE_SWITCH","balanced")
+                    putStringArrayListExtra("android.speech.extra.LANGUAGE_SWITCH_ALLOWED_LANGUAGES",arrayListOf("hi-IN","en-IN"))
                 }
             })
             ui.postDelayed({
@@ -271,38 +289,21 @@ class YukiService : Service() {
         overlay?.reaction(reaction)
         overlay?.phase("thinking")
         stopAudio()
-        val access = token
-        if (access.isNullOrBlank()) {
-            voiceUnavailable(id,"ElevenLabs की आवाज़ के लिए साइन इन कीजिए।")
+        val engine = tts
+        if (!ttsReady || engine == null) {
+            voiceUnavailable(id, "Phone ki Hindi TTS voice install karo. Jawab chat mein hai.")
             return
         }
-        network.execute {
-            val result = runCatching { cloud("/speech", org.json.JSONObject().put("text",message.take(800)), access) }
-            ui.post {
-                if (!alive || id != utterance.toString()) return@post
-                val bytes=result.getOrNull()
-                if (bytes == null || bytes.isEmpty()) {
-                    val error=result.exceptionOrNull()
-                    val note=when ((error as? CloudFailure)?.status) {
-                        401,403 -> "ElevenLabs की आवाज़ के लिए साइन इन फिर से जाँचिए।"
-                        402 -> "आवाज़ का क्रेडिट खत्म हो गया है।"
-                        429 -> "आवाज़ की सेवा अभी व्यस्त है। थोड़ी देर बाद कोशिश कीजिए।"
-                        502 -> when ((error as? CloudFailure)?.reason) {
-                            "VOICE_AUTH" -> "आवाज़ की सेवा की अनुमति जाँचने की ज़रूरत है।"
-                            "VOICE_SELECTION" -> "चुनी हुई आवाज़ अभी उपलब्ध नहीं है।"
-                            else -> "आवाज़ की सेवा अभी उपलब्ध नहीं है। जवाब चैट में है।"
-                        }
-                        else -> "ElevenLabs की आवाज़ अभी उपलब्ध नहीं है। जवाब चैट में है।"
-                    }
-                    voiceUnavailable(id,note)
-                } else try {
-                    val file = java.io.File.createTempFile("yuki-", ".mp3", cacheDir); audioFile=file; file.writeBytes(bytes)
-                    val player = android.media.MediaPlayer(); audio=player; player.setDataSource(file.absolutePath)
-                    player.setOnCompletionListener { stopAudio(); finishSpeech(id) }
-                    player.setOnErrorListener { _,_,_ -> stopAudio(); voiceUnavailable(id,"ElevenLabs की आवाज़ चल नहीं पाई।"); true }
-                    player.setOnPreparedListener { if (alive && id == utterance.toString()) { overlay?.phase("speaking"); it.start() } }; player.prepareAsync()
-                } catch (_:Exception) { stopAudio(); voiceUnavailable(id,"ElevenLabs की आवाज़ चल नहीं पाई।") }
-            }
+        val locale = Locale.forLanguageTag("hi-IN")
+        val voice = engine.voices.orEmpty().filter { !it.isNetworkConnectionRequired && it.locale.language == "hi" }
+            .maxByOrNull { it.quality }
+        if (voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS) {
+            voiceUnavailable(id, "Offline Hindi voice install karo. Jawab chat mein hai.")
+            return
+        }
+        engine.setSpeechRate(0.97f)
+        if (engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
+            voiceUnavailable(id, "Phone ki voice abhi available nahi hai.")
         }
     }
     private fun voiceUnavailable(id:String,message:String) {
@@ -483,7 +484,7 @@ class YukiService : Service() {
     }
     override fun onDestroy() {
         alive = false; cancelCapture(); instance = null; ui.removeCallbacksAndMessages(null)
-        network.shutdownNow(); stopAudio()
+        network.shutdownNow(); stopAudio(); tts?.shutdown(); tts=null; ttsReady=false
         overlay?.close(); overlay=null
         super.onDestroy()
     }
