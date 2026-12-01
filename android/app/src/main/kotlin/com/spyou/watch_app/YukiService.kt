@@ -139,9 +139,9 @@ class YukiService : Service() {
                     fun verify(attempt: Int) {
                         if(!alive || !v.isAttachedToWindow) return
                         v.evaluateJavascript("window.yukiRemoteFailed ? 2 : (window.yukiRuntimeReady ? 1 : 0)") { value ->
-                            if(value.orEmpty().contains("failed\\\":true")) {
+                            if(value=="2") {
                                 network.execute { runtime.reject(cachedRuntime) }
-                            } else if(!value.orEmpty().contains("ready\\\":true") && attempt<8) {
+                            } else if(value!="1" && attempt<8) {
                                 ui.postDelayed({ verify(attempt+1) },2000)
                             }
                         }
