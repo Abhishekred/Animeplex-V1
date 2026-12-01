@@ -38,6 +38,14 @@ class YukiService : Service() {
         }
     }
 
+    private val runtime by lazy { YukiRuntime(this) }
+    private val runtimeCheck = object : Runnable {
+        override fun run() {
+            if(!alive) return
+            network.execute { runtime.check() }
+            ui.postDelayed(this,6*60*60*1000L)
+        }
+    }
     private val phoneActions by lazy { YukiPhoneActions(this) }
     private val prefs by lazy { getSharedPreferences("yuki", MODE_PRIVATE) }
     private val profile get() = prefs.getString("profile", "")
@@ -100,7 +108,9 @@ class YukiService : Service() {
                 }
             }
         }
+        runtime.prune()
         reloadModel()
+        ui.post(runtimeCheck)
         idleWakeAvailable = onDeviceAvailable()
         schedule(300)
     }
@@ -110,6 +120,7 @@ class YukiService : Service() {
     fun reloadModel() {
         overlay?.close(); overlay=null
         val uri = prefs.getString("model/" + profile, null)
+        val cachedRuntime = runtime.snapshot()
         val avatar: View = if (uri == null) TextView(this).apply {
             text = "🎙 " + name
             setTextColor(Color.WHITE); setBackgroundColor(0xaa292339.toInt())
@@ -119,28 +130,53 @@ class YukiService : Service() {
             settings.javaScriptEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
+            settings.domStorageEnabled = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest) = true
+                override fun onPageFinished(v: WebView, url: String) {
+                    if(cachedRuntime == null) return
+                    fun verify(attempt: Int) {
+                        if(!alive || !v.isAttachedToWindow) return
+                        v.evaluateJavascript("JSON.stringify({failed:!!window.yukiRemoteFailed,ready:!!window.yukiRuntimeReady})") { value ->
+                            if(value.orEmpty().contains("failed\\\":true")) {
+                                network.execute { runtime.reject(cachedRuntime) }
+                            } else if(!value.orEmpty().contains("ready\\\":true") && attempt<8) {
+                                ui.postDelayed({ verify(attempt+1) },2000)
+                            }
+                        }
+                    }
+                    ui.postDelayed({ verify(0) },1500)
+                }
                 override fun shouldInterceptRequest(v: WebView, req: WebResourceRequest): WebResourceResponse? {
                     val u = req.url
                     if (u.scheme == "https" && u.host == "appassets.androidplatform.net") {
                         try {
                             if (u.path == "/avatar.vrm") return WebResourceResponse("application/octet-stream", null,
                                 contentResolver.openInputStream(Uri.parse(uri)))
+                            if (u.path == "/remote-bundle.js") {
+                                val stream=runtime.open(cachedRuntime,"bundle.js")
+                                if(stream!=null) return WebResourceResponse("text/javascript","UTF-8",stream)
+                            }
+                            val remoteMotion=u.path.orEmpty()
+                            if(Regex("^/remote-motions/[a-z0-9-]+[.]vrma$").matches(remoteMotion)) {
+                                val name=remoteMotion.removePrefix("/remote-")
+                                return WebResourceResponse("model/gltf-binary",null,runtime.open(cachedRuntime,name) ?: assets.open("yuki/"+name))
+                            }
                             if (u.path == "/bundle.js" || u.path == "/avatar.js") return WebResourceResponse("text/javascript", "UTF-8", assets.open("yuki" + u.path))
                             if (u.path == "/index.html") return WebResourceResponse("text/html", "UTF-8", assets.open("yuki/avatar.html"))
                             val motionPath = u.path.orEmpty()
                             if (Regex("^/motions/[a-z0-9-]+[.]vrma$").matches(motionPath)) return WebResourceResponse("model/gltf-binary", null, assets.open("yuki" + motionPath))
                         } catch (_: Exception) {}
                     }
-                    if (u.scheme == "https" && u.host == "cdn.jsdelivr.net" &&
+                    if (cachedRuntime == null && u.scheme == "https" && u.host == "cdn.jsdelivr.net" &&
                         (u.path.orEmpty().startsWith("/npm/three@0.180.0/") ||
                          u.path == "/npm/@pixiv/three-vrm@3.4.2/lib/three-vrm.module.min.js" ||
                          u.path == "/npm/@pixiv/three-vrm-animation@3.4.2/lib/three-vrm-animation.module.min.js")) return null
                     return WebResourceResponse("text/plain","utf-8", java.io.ByteArrayInputStream(byteArrayOf()))
                 }
             }
-            loadUrl("https://appassets.androidplatform.net/index.html")
+            loadUrl("https://appassets.androidplatform.net/index.html"+if(cachedRuntime!=null) "?runtime=remote" else "")
         }
         overlay = YukiOverlay(this, avatar, name, profile.orEmpty(),
             { beginConversation() }, ::typed)
