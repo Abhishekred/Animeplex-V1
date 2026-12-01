@@ -145,9 +145,9 @@ try {
   new ResizeObserver(frame).observe(document.body);
   frame();
   let started = -10, taps = 0, walking = false, direction = 0, talking = false;
-  window.wave = () => { started = performance.now()/1000; taps++; };
+  window.wave = () => { if(performance.now()/1000<dizzyUntil)return; started = performance.now()/1000; taps++; };
   let walkSpeed=58;
-  window.walk = (moving, sign, speed=58) => { walking = moving; if(moving) { direction = sign; walkSpeed=Math.max(24,Math.min(100,speed)); } };
+  window.walk = (moving, sign, speed=58) => { walking = moving && performance.now()/1000>=dizzyUntil; if(walking) { direction = sign; walkSpeed=Math.max(24,Math.min(100,speed)); } };
   let phase='idle', reaction='neutral', listenWeight=0, thinkWeight=0, speakWeight=0, walkWeight=0, gait=0, sit=0;
   const origin=avatar.scene.position.clone();
   const desk=new THREE.Group();
@@ -173,7 +173,72 @@ try {
   let gazeX=0,gazeY=0,targetGazeX=0,targetGazeY=0,nextGaze=0;
   let gestureStart=0,nextGesture=0,gestureSide=1,gestureType=0;
   let dragWeight=0, dragActive=false, dragX=0, dragY=0;
-  window.yukiDrag=(active,x=0,y=0)=>{dragActive=!!active;dragX=Math.max(-1,Math.min(1,x));dragY=Math.max(-1,Math.min(1,y));};
+  // Native overlay already sends normalized drag displacement. Use its
+  // direction changes rather than treating an ordinary one-way drag as a spin.
+  let dizzyStart=-100,dizzyUntil=-100,dizzyWeight=0;
+  let dragLast=null,dragVector=null,shakeEnergy=0,shakeTurns=0,shakeAngle=0;
+  let lastDizzy=-100;
+  const dizzyCaption=document.createElement('div');
+  dizzyCaption.setAttribute('role','status');
+  dizzyCaption.style.cssText='position:absolute;left:4%;right:4%;bottom:4%;padding:3px 5px;border-radius:10px;background:rgba(45,31,62,.84);color:#fff;text-align:center;font:11px sans-serif;pointer-events:none;display:none;z-index:5';
+  document.body.appendChild(dizzyCaption);
+  const dizzyFX=new THREE.Group();
+  dizzyFX.visible=false;scene.add(dizzyFX);
+  const ringMaterials=[];
+  for(let i=0;i<2;i++){
+    const material=new THREE.MeshBasicMaterial({color:i?0xffe8ab:0xffbd55,transparent:true,opacity:0,depthWrite:false,depthTest:false});
+    ringMaterials.push(material);
+    const ring=new THREE.Mesh(new THREE.TorusGeometry(size.y*(.102+i*.029),size.y*.0035,8,52,Math.PI*1.68),material);
+    ring.rotation.set(Math.PI/2+.24*(i?1:-1),0,i*Math.PI);
+    ring.renderOrder=40;
+    dizzyFX.add(ring);
+  }
+  const starShape=new THREE.Shape();
+  for(let i=0;i<10;i++){
+    const a=Math.PI/2+i*Math.PI/5;
+    const r=size.y*(i%2?.010:.023);
+    if(i===0)starShape.moveTo(Math.cos(a)*r,Math.sin(a)*r);
+    else starShape.lineTo(Math.cos(a)*r,Math.sin(a)*r);
+  }
+  starShape.closePath();
+  const starGeometry=new THREE.ShapeGeometry(starShape);
+  const dizzyStars=Array.from({length:5},(_,i)=>{
+    const material=new THREE.MeshBasicMaterial({color:[0xffdc73,0xfff5c4,0xffbfe8][i%3],transparent:true,opacity:0,side:THREE.DoubleSide,depthTest:false,depthWrite:false});
+    const mesh=new THREE.Mesh(starGeometry,material);mesh.renderOrder=41;
+    dizzyFX.add(mesh);return mesh;
+  });
+  function beginDizzy(now){
+    if(now-lastDizzy<9)return;
+    lastDizzy=now;dizzyStart=now;dizzyUntil=now+5.6;
+    walking=false;started=-100;reaction='neutral';emotionStart=-100;
+    dizzyCaption.textContent='Arey… chakkar aa gaye! 💫';
+    dizzyCaption.style.display='block';
+  }
+  window.yukiDrag=(active,x=0,y=0)=>{
+    const now=performance.now()/1000;
+    x=Math.max(-1,Math.min(1,Number(x)||0));
+    y=Math.max(-1,Math.min(1,Number(y)||0));
+    if(active&&!dragActive){dragLast=null;dragVector=null;shakeEnergy=0;shakeTurns=0;shakeAngle=0;}
+    if(active&&dragLast){
+      const dt=now-dragLast.t,dx=x-dragLast.x,dy=y-dragLast.y;
+      const distance=Math.hypot(dx,dy);
+      if(dt>0&&dt<.28&&distance>.035){
+        const speed=distance/Math.max(.016,dt);
+        const heading=Math.atan2(dy,dx);
+        shakeEnergy=Math.max(0,shakeEnergy-dt*2.5)+Math.min(1,distance)*Math.min(1.6,speed/4);
+        if(dragVector!==null&&speed>2.3){
+          const angle=Math.atan2(Math.sin(heading-dragVector),Math.cos(heading-dragVector));
+          if(Math.abs(angle)>1.25)shakeTurns++;
+          shakeAngle+=angle;
+        }
+        dragVector=heading;
+        if(shakeEnergy>1.6&&(shakeTurns>=2||Math.abs(shakeAngle)>4.5))beginDizzy(now);
+      }else if(dt>=.28){shakeEnergy=0;shakeTurns=0;shakeAngle=0;dragVector=null;}
+    }
+    if(active)dragLast={x,y,t:now};
+    else{dragLast=null;dragVector=null;shakeEnergy=0;shakeTurns=0;shakeAngle=0;}
+    dragActive=!!active;dragX=x;dragY=y;
+  };
   const smooth=x=>{const a=Math.max(0,Math.min(1,x));return a*a*(3-2*a);};
   const envelope=(p,edge=.22)=>smooth(p/edge)*smooth((1-p)/edge);
   const random=(a,b)=>a+Math.random()*(b-a);
@@ -197,6 +262,11 @@ try {
     const pulse = Math.sin(Math.PI*u);
     const wave = taps%3 === 1 ? pulse : 0, bow = taps%3 === 2 ? pulse : 0;
     const turn = taps%3 === 0 && pulse > .001 ? 2*Math.PI*u*u*(3-2*u) : 0;
+    const dizzyAge=t-dizzyStart;
+    const dizzyActive=t<dizzyUntil;
+    const dizzyTarget=dizzyActive?smooth(dizzyAge/.35)*smooth((dizzyUntil-t)/.85):0;
+    dizzyWeight+=(dizzyTarget-dizzyWeight)*(1-Math.exp(-dt*9));
+    const dizzySeat=smooth((dizzyAge-.55)/.85)*smooth((dizzyUntil-t)/1.0)*dizzyWeight;
     const blend=Math.min(1,dt*5);
     listenWeight += ((phase==='listening'?1:0)-listenWeight)*blend;
     thinkWeight += ((phase==='thinking'?1:0)-thinkWeight)*blend;
@@ -253,7 +323,7 @@ try {
     const danceStyle=Math.floor(Math.max(0,elapsed)/5)%3;
     const beat=Math.sin(elapsed*(danceStyle===1?7:5)), fast=Math.sin(elapsed*10);
     const idle=Math.max(0,1-emotionWeight-engaged-walkWeight-sit);
-    const free=phase==='idle'&&!walking&&!dragActive&&desired==='neutral'&&emotionWeight<.12;
+    const free=phase==='idle'&&!walking&&!dragActive&&!dizzyActive&&desired==='neutral'&&emotionWeight<.12;
     if(!free){idleSince=t;nextAction=Math.max(nextAction,t+1.4);}
     if(free && t>=nextAction){
       const choices=idleActions.filter(a=>a!==lastAction);
@@ -355,10 +425,55 @@ try {
     expression('ee',speakWeight*.24*Math.max(0,Math.sin(t*6.3+1)));
     expression('ou',speakWeight*.22*Math.max(0,Math.sin(t*8.3+4)));
     expression('oh',speakWeight*.18*Math.abs(Math.sin(t*7.2))+.4*e('surprised'));
+    // Priority reaction: wobble -> lower into a seated pose -> steady
+    // the head with one hand -> stand up gradually. Override idle/mocap.
+    if(dizzyWeight>.005){
+      const d=dizzyWeight, seat=dizzySeat;
+      const wobble=Math.sin(dizzyAge*7.3)*d*(1-.55*seat);
+      const blendPose=(name,axis,value,weight)=>{
+        const b=bone(name);if(!b)return;
+        const original=targets.get(b)?.[axis]||0;
+        pose(name,axis,original+(value-original)*weight);
+      };
+      blendPose('head','z',.25*wobble,d);
+      blendPose('head','x',.17+.13*Math.cos(dizzyAge*6),d);
+      blendPose('head','y',.16*Math.sin(dizzyAge*6),d);
+      blendPose('spine','z',-.12*wobble,d);
+      blendPose('spine','x',.19,seat);
+      blendPose('hips','x',-.13,seat);
+      for(const side of ['left','right']){
+        const sign=side==='left'?left:right;
+        blendPose(side+'UpperLeg','x',-1.38,seat);
+        blendPose(side+'UpperLeg','z',sign*.20,seat);
+        blendPose(side+'LowerLeg','x',.70,seat);
+        blendPose(side+'Foot','x',-.32,seat);
+      }
+      blendPose('leftUpperArm','z',left*.55,d);
+      blendPose('leftUpperArm','x',-.35,d);
+      blendPose('leftLowerArm','z',left*-.75,d);
+      blendPose('rightUpperArm','z',right*-.38,d);
+      blendPose('rightUpperArm','x',-.45,d);
+      blendPose('rightLowerArm','z',right*-1.35,d);
+      blendPose('rightLowerArm','x',-.30,d);
+      avatar.scene.position.y-=size.y*.35*seat;
+      desk.visible=false;
+      avatar.scene.rotation.y+=(facing-avatar.scene.rotation.y)*Math.min(1,dt*10)*d;
+      expression('happy',.02);expression('angry',0);
+      expression('surprised',.65*d*(1-seat));
+      expression('sad',.32*d);expression('blink',d*(.38+.38*Math.abs(Math.sin(dizzyAge*4))));
+      expression('oh',.46*d*(1-seat));expression('aa',.18*d);
+      for(const key of ['dizzy','Dizzy','spiral','Spiral'])expression(key,d);
+      expression('lookLeft',Math.max(0,Math.sin(dizzyAge*6))*d);
+      expression('lookRight',Math.max(0,-Math.sin(dizzyAge*6))*d);
+    }else{
+      for(const key of ['dizzy','Dizzy','spiral','Spiral'])expression(key,0);
+    }
+    if(dizzyAge>3.9&&dizzyAge<4.8)dizzyCaption.textContent='Thoda ruk jao… 😵';
+    if(!dizzyActive)dizzyCaption.style.display='none';
     applyPose(dt);
     let motion='', motionId='', once=false;
     const emotes={happy:'rb-happy',excited:'rb-happy-2',sad:'rb-sad',cry:'rb-sad',angry:'rb-angry',laugh:'rb-laugh',greeting:'rb-wave',goodbye:'rb-wave',confused:'rb-shrug',thinking:'rb-think-2',surprised:'rb-shrug',love:'rb-happy',shy:'rb-relaxed',bored:'relaxed'};
-    if(!dragActive&&sit<.08&&pulse<.1){
+    if(!dragActive&&!dizzyActive&&dizzyWeight<.05&&sit<.08&&pulse<.1){
       if(walking){
         motion='world-walk';
         // Forward walk, with root yaw following the screen travel direction.
@@ -386,6 +501,30 @@ try {
     }
     updateMotion(t,dt,motion,motionId||motion,once);
     avatar.update(dt);
+    // Head-anchored orbiting anime stars remain visible as she sits down.
+    dizzyFX.visible=dizzyWeight>.02;
+    if(dizzyFX.visible){
+      const head=avatar.humanoid.getRawBoneNode('head')||bone('head');
+      avatar.scene.updateMatrixWorld(true);
+      if(head)head.getWorldPosition(dizzyFX.position);
+      else dizzyFX.position.set(center.x,box.max.y-size.y*.1,center.z);
+      dizzyFX.position.y+=size.y*.125;
+      dizzyFX.position.z+=size.y*.04;
+      const orbit=dizzyAge*4.5;
+      for(let i=0;i<2;i++){
+        dizzyFX.children[i].rotation.z=orbit*(i?-.7:1)+i*Math.PI;
+        ringMaterials[i].opacity=dizzyWeight*.85;
+      }
+      dizzyStars.forEach((star,i)=>{
+        const angle=orbit+i*2*Math.PI/dizzyStars.length;
+        const radius=size.y*.135;
+        star.position.set(Math.cos(angle)*radius,Math.sin(angle)*size.y*.035,Math.sin(angle)*radius*.56);
+        star.quaternion.copy(camera.quaternion);
+        star.rotateZ(angle*.6);
+        star.scale.setScalar(.8+.22*Math.sin(angle*2));
+        star.material.opacity=dizzyWeight*(.72+.28*Math.cos(angle));
+      });
+    }
     renderer.render(scene,camera);
   });
 } catch { status.textContent = 'अवतार नहीं खुल पाया। VRM फ़ाइल फिर चुनें।'; }
