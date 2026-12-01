@@ -71,7 +71,7 @@ try {
   window.talk = value => window.yukiPhase(value?'speaking':'idle');
   let emotionStart=0, emotionWeight=0, currentEmotion='neutral';
   const durations={happy:5,sad:7,angry:5,love:6,sleepy:8,sleep:18,surprised:3,laugh:5,cry:7,confused:5,shy:5,scared:5,thinking:6,bored:6,excited:5,dance:16,greeting:4,goodbye:4};
-  window.yukiReaction = value => { reaction=Object.hasOwn(durations,value)?value:'neutral'; emotionStart=performance.now()/1000; };
+  window.yukiReaction = value => { reaction=Object.prototype.hasOwnProperty.call(durations,value)?value:'neutral'; emotionStart=performance.now()/1000; };
   const add=(name,axis,value)=>{const b=bone(name);if(b)b.rotation[axis]+=value;};
   let previous = performance.now();
   status.remove();
@@ -121,7 +121,23 @@ try {
     const joy=e('happy')+e('excited'), grief=e('sad')+e('cry'), affection=e('love')+e('shy');
     const rest=e('sleep')+e('sleepy'), dance=e('dance'), laugh=e('laugh'), fear=e('scared');
     const anger=e('angry'), wonder=e('confused')+e('thinking'), waveEmotion=e('greeting')+e('goodbye');
-    const beat=Math.sin(elapsed*5), fast=Math.sin(elapsed*10);
+    const danceStyle=Math.floor(Math.max(0,elapsed)/5)%3;
+    const beat=Math.sin(elapsed*(danceStyle===1?7:5)), fast=Math.sin(elapsed*10);
+    const idle=Math.max(0,1-emotionWeight-engaged-walkWeight-sit);
+    const stretch=Math.pow(Math.max(0,Math.sin(t*.18)),16)*idle;
+    add('spine','x',-.04*stretch);
+    add('leftUpperArm','z',-left*.45*stretch);
+    add('rightUpperArm','z',-right*.45*stretch);
+    add('head','y',.10*idle*Math.sin(t*.31));
+    // Apply finger curls on normalized VRM joints only when available.
+    for(const side of ['left','right']){
+      for(const finger of ['Index','Middle','Ring','Little']){
+        const curl=.12+.32*anger+.24*grief+.20*affection+.12*rest+.10*dance;
+        for(const joint of ['Proximal','Intermediate','Distal']){
+          pose(side+finger+joint,'z',(side==='left'?1:-1)*curl*(joint==='Proximal'?1:.75));
+        }
+      }
+    }
     add('head','x',.30*grief+.25*rest-.14*joy-.16*e('surprised'));
     add('head','z',.22*affection+.20*wonder+.13*rest+.08*dance*beat);
     add('spine','x',.18*grief+.20*rest-.09*anger+.10*laugh*fast);
@@ -135,6 +151,9 @@ try {
     add('rightUpperArm','x',-.5*affection-.35*anger-.45*fear+.4*dance*beat-.4*e('cry'));
     add('leftUpperLeg','x',.22*dance*beat-.12*joy);
     add('rightUpperLeg','x',-.22*dance*beat-.12*joy);
+    add('hips','y',.18*dance*Math.sin(elapsed*3));
+    add('leftUpperArm','x',.25*dance*(danceStyle===2?fast:0));
+    add('rightUpperArm','x',-.25*dance*(danceStyle===2?fast:0));
     add('leftLowerLeg','x',.28*dance*Math.max(0,-beat)+.2*joy);
     add('rightLowerLeg','x',.28*dance*Math.max(0,beat)+.2*joy);
     avatar.scene.position.y+=size.y*(.025*joy*Math.abs(beat)+.018*dance*Math.abs(beat)+.005*fear*fast);
@@ -146,6 +165,8 @@ try {
     face('angry',.9*anger);
     face('surprised',.9*e('surprised')+.5*fear+.25*wonder);
     face('relaxed',.28*listenWeight+.6*rest+.25*affection);
+    for(const key of ['blush','Blush']) face(key,.8*affection);
+    for(const key of ['tear','tears','Tears']) face(key,.85*e('cry'));
     face('aa',speakWeight*.38*Math.abs(Math.sin(t*10))+.35*laugh*Math.abs(fast)+.25*e('sleepy')*Math.max(0,beat));
     face('oh',speakWeight*.18*Math.abs(Math.sin(t*7.2))+.4*e('surprised'));
     avatar.update(dt);
