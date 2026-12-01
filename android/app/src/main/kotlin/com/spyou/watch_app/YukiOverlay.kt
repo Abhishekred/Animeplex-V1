@@ -59,7 +59,7 @@ internal class YukiOverlay(
         if(value=="idle") later(12000) else pause()
     }
     fun talk(on:Boolean) = phase(if(on) "speaking" else "idle")
-    fun reaction(value:String) { if(value in listOf("neutral","happy","sad","surprised")) js("window.yukiReaction?.('$value')") }
+    fun reaction(value:String) { if(value in listOf("neutral","happy","sad","angry","love","sleepy","sleep","surprised","laugh","cry","confused","shy","scared","thinking","bored","excited","dance","greeting","goodbye")) js("window.yukiReaction?.('$value')") }
     private fun label(value: String, size: Float) = TextView(ctx).apply {
         text = value; textSize = size; setTextColor(Color.WHITE); gravity = Gravity.CENTER
     }
