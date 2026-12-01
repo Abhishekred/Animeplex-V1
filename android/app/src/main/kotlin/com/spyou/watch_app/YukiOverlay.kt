@@ -206,6 +206,8 @@ internal class YukiOverlay(
         root.setOnKeyListener { _,key,e -> if(key==KeyEvent.KEYCODE_BACK && e.action==KeyEvent.ACTION_UP){collapse();true}else false }
     }
     fun history() = entries.takeLast(10).toList()
+    fun forgetLastUser() { if(entries.lastOrNull()?.first == true) entries.removeAt(entries.lastIndex) }
+    fun localReply(text:String) { if(expanded) draw(false,text) }
     fun add(user:Boolean,text:String) { entries.add(user to text); if(entries.size>60) entries.removeAt(0); if(expanded) draw(user,text) }
     private fun draw(user:Boolean,text:String){
         column?.addView(label(text,16f).apply {
