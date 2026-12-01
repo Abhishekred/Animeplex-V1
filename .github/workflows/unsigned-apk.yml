@@ -5,6 +5,9 @@ on:
     branches:
       - updated
       - Ai
+    paths-ignore:
+      - 'android/app/src/main/assets/yuki/avatar.js'
+      - '.github/workflows/yuki-runtime.yml'
   workflow_dispatch:
 
 permissions:
