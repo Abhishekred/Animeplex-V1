@@ -161,11 +161,34 @@ try {
   part(.23,.025,.20,0,.27,-.04,0x634a72);
   part(.02,.24,.02,-.09,.14,-.04,0x53445e);part(.02,.24,.02,.09,.14,-.04,0x53445e);
   desk.visible=false;scene.add(desk);
-  window.yukiPhase = value => { phase=value; talking=value==='speaking'; };
+  window.yukiPhase = value => {
+    const was=phase; phase=value; talking=value==='speaking';
+    if(was==='speaking'&&value!=='speaking'&&reaction!=='neutral') emotionHoldUntil=performance.now()/1000+4;
+  };
   window.talk = value => window.yukiPhase(value?'speaking':'idle');
-  let emotionStart=0, emotionWeight=0, currentEmotion='neutral';
-  const durations={happy:5,sad:7,angry:5,love:6,sleepy:8,sleep:18,surprised:3,laugh:5,cry:7,confused:5,shy:5,scared:5,thinking:6,bored:6,excited:5,dance:16,greeting:4,goodbye:4};
-  window.yukiReaction = value => { reaction=Object.prototype.hasOwnProperty.call(durations,value)?value:'neutral'; emotionStart=performance.now()/1000; };
+  let emotionStart=0, emotionWeight=0, currentEmotion='neutral', emotionHoldUntil=0;
+  const durations={happy:5,sad:7,angry:10,love:11,sleepy:8,sleep:18,surprised:3,laugh:5,cry:7,confused:5,shy:5,scared:5,thinking:6,bored:6,excited:5,dance:16,greeting:4,goodbye:4};
+  window.yukiReaction = value => {
+    reaction=Object.prototype.hasOwnProperty.call(durations,value)?value:'neutral';
+    emotionStart=performance.now()/1000;emotionHoldUntil=0;
+    if(reaction!=='neutral'){walking=false;started=-100;}
+  };
+  // Anime emotion marks, independent of VRM-specific expression morphs.
+  const moodFX=new THREE.Group();moodFX.visible=false;scene.add(moodFX);
+  const marks={};
+  for(const [name,draw] of Object.entries({
+    love:(c)=>{c.fillStyle='#ff548f';c.strokeStyle='#fff1f7';c.lineWidth=5;c.beginPath();c.moveTo(64,105);c.bezierCurveTo(10,66,9,23,41,23);c.bezierCurveTo(54,23,62,32,64,40);c.bezierCurveTo(76,10,115,20,114,48);c.bezierCurveTo(113,70,87,91,64,105);c.fill();c.stroke();},
+    angry:(c)=>{c.strokeStyle='#ff4054';c.lineWidth=13;c.lineCap='round';for(let i=0;i<4;i++){c.save();c.translate(64,64);c.rotate(i*Math.PI/2);c.beginPath();c.moveTo(10,-43);c.quadraticCurveTo(11,-11,43,-10);c.stroke();c.restore();}},
+    shy:(c)=>{c.fillStyle='#ffc1d8';for(let i=0;i<3;i++){c.beginPath();c.ellipse(35+i*28,64,10,23,.55,0,Math.PI*2);c.fill();}},
+    sad:(c)=>{c.fillStyle='#7bd8ff';c.beginPath();c.moveTo(64,12);c.bezierCurveTo(30,57,22,72,32,92);c.bezierCurveTo(47,124,91,119,98,88);c.bezierCurveTo(103,67,82,37,64,12);c.fill();}
+  })){
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=128;
+    draw(canvas.getContext('2d'));
+    const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
+    const material=new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false,depthWrite:false,opacity:0});
+    const sprites=Array.from({length:name==='love'?3:2},()=>{const sprite=new THREE.Sprite(material.clone());sprite.renderOrder=45;sprite.visible=false;moodFX.add(sprite);return sprite;});
+    marks[name]=sprites;
+  }
   const idleActions=['look','stretch','hair','hands','shift','nod','check','wave','yawn','sway'];
   let action='', actionStart=0, actionLength=1, nextAction=performance.now()/1000+2.2;
   let lastAction='', idleSince=performance.now()/1000;
@@ -313,8 +336,10 @@ try {
     add('head','x',.10*gesturePulse*(gestureType===0?1:0));
     add('chest','y',.13*gesturePulse*gestureSide);
     const elapsed=t-emotionStart;
-    const desired=elapsed<(durations[reaction]||0) && !walking && sit<.1 && phase!=='listening' ? reaction:'neutral';
-    if(desired!==currentEmotion && emotionWeight<.04) currentEmotion=desired;
+    const held=elapsed<(durations[reaction]||0)||t<emotionHoldUntil||(phase==='speaking'&&elapsed<30);
+    const desired=held && !dizzyActive && sit<.1 ? reaction:'neutral';
+    if(desired!=='neutral'&&['angry','love','shy','sad','cry'].includes(desired)) walking=false;
+    if(desired!==currentEmotion && emotionWeight<.08) currentEmotion=desired;
     emotionWeight+=((desired===currentEmotion && desired!=='neutral'?1:0)-emotionWeight)*Math.min(1,dt*4);
     const e=name=>currentEmotion===name?emotionWeight:0;
     const joy=e('happy')+e('excited'), grief=e('sad')+e('cry'), affection=e('love')+e('shy');
@@ -414,7 +439,8 @@ try {
     expression('lookDown',Math.max(0,gazeY)*2*(1-rest));
     expression('happy',.12*(1-emotionWeight)+.58*pulse+.65*joy+.65*affection+.8*laugh+.5*dance+.3*idleWave+.12*nod);
     expression('sad',.85*grief+.25*fear);
-    expression('angry',.9*anger);
+    expression('angry',anger);
+    expression('happy',(.12*(1-emotionWeight)+.58*pulse+.65*joy+.8*affection+.8*laugh+.5*dance+.3*idleWave+.12*nod)*(1-anger));
     expression('surprised',.9*e('surprised')+.5*fear+.25*wonder);
     expression('relaxed',.28*listenWeight+.6*rest+.25*affection);
     for(const key of ['blush','Blush']) expression(key,.8*affection);
@@ -470,10 +496,29 @@ try {
     }
     if(dizzyAge>3.9&&dizzyAge<4.8)dizzyCaption.textContent='Thoda ruk jao… 😵';
     if(!dizzyActive)dizzyCaption.style.display='none';
+    // Make signature poses obvious even on VRMs with no facial morphs.
+    if(anger>.01){
+      pose('leftUpperArm','z',left*(1.05-.12*Math.sin(t*3)));
+      pose('rightUpperArm','z',right*(1.05+.12*Math.sin(t*3)));
+      pose('leftLowerArm','z',left*-.95);pose('rightLowerArm','z',right*-.95);
+      pose('leftUpperArm','x',-.20);pose('rightUpperArm','x',-.20);
+      add('head','x',.22*anger);add('head','z',.16*anger*Math.sin(t*3));
+      add('spine','x',.13*anger);
+    }
+    if(affection>.01){
+      // A warm hand-to-heart gesture, a head tilt and a small leaning bow.
+      pose('rightUpperArm','z',right*.48);pose('rightUpperArm','x',-.65);
+      pose('rightLowerArm','z',right*-1.12);pose('rightLowerArm','x',-.65);
+      pose('leftUpperArm','z',left*.85);pose('leftUpperArm','x',-.46);
+      pose('leftLowerArm','z',left*-.73);pose('leftLowerArm','x',-.40);
+      add('head','z',.18*affection);add('head','x',.09*affection);
+      add('spine','x',.09*affection);
+    }
     applyPose(dt);
     let motion='', motionId='', once=false;
     const emotes={happy:'rb-happy',excited:'rb-happy-2',sad:'rb-sad',cry:'rb-sad',angry:'rb-angry',laugh:'rb-laugh',greeting:'rb-wave',goodbye:'rb-wave',confused:'rb-shrug',thinking:'rb-think-2',surprised:'rb-shrug',love:'rb-happy',shy:'rb-relaxed',bored:'relaxed'};
-    if(!dragActive&&!dizzyActive&&dizzyWeight<.05&&sit<.08&&pulse<.1){
+    const expressive=['angry','love','shy','sad','cry'].includes(desired)||(['angry','love','shy','sad','cry'].includes(currentEmotion)&&emotionWeight>.05);
+    if(!dragActive&&!dizzyActive&&dizzyWeight<.05&&sit<.08&&pulse<.1&&!expressive){
       if(walking){
         motion='world-walk';
         // Forward walk, with root yaw following the screen travel direction.
@@ -501,6 +546,23 @@ try {
     }
     updateMotion(t,dt,motion,motionId||motion,once);
     avatar.update(dt);
+    const moodKey=anger>.08?'angry':e('love')>.08?'love':e('shy')>.08?'shy':grief>.08?'sad':'';
+    moodFX.visible=!!moodKey&&!dizzyActive;
+    if(moodFX.visible){
+      const head=avatar.humanoid.getRawBoneNode('head')||bone('head');
+      avatar.scene.updateMatrixWorld(true);
+      if(head)head.getWorldPosition(moodFX.position);
+      else moodFX.position.set(center.x,box.max.y-size.y*.12,center.z);
+      moodFX.position.z+=size.y*.12;
+      for(const [name,sprites] of Object.entries(marks))sprites.forEach((sprite,i)=>{
+        sprite.visible=name===moodKey;
+        if(!sprite.visible)return;
+        const sign=i%2===0?1:-1, float=(Math.sin(t*3+i)+1)*.015;
+        sprite.position.set(sign*size.y*(.095+i*.022),size.y*(.10+float+(i===2?.05:0)),0);
+        const scale=size.y*(name==='angry'?.092:.075)*(1+.13*Math.sin(t*5+i));
+        sprite.scale.set(scale,scale,1);sprite.material.opacity=emotionWeight;
+      });
+    }
     // Head-anchored orbiting anime stars remain visible as she sits down.
     dizzyFX.visible=dizzyWeight>.02;
     if(dizzyFX.visible){
