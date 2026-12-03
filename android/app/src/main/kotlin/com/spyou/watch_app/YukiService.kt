@@ -69,10 +69,13 @@ class YukiService : Service() {
     private var interruptRecognizer: SpeechRecognizer? = null
     private var speaking = false
     @Volatile private var alive = true
-    private var pendingMovie: String? = null
+    private var pendingMovie: Map<String,Any?>? = null
     private var movieBusy = false
     private var catalogBusy = false
     private var lastMovie: String? = null
+    private var speechSegments: List<Pair<String,String>> = emptyList()
+    private var activeSegment = -1
+    private val moods = setOf("neutral","happy","sad","angry","love","caring","sleepy","sleep","surprised","laugh","cry","confused","shy","scared","thinking","bored","excited","dance","greeting","goodbye")
     private enum class Prompt { WAKE, COMMAND, TITLE, CONFIRM }
     private var prompt = Prompt.WAKE
     private var expires = 0L
@@ -101,9 +104,9 @@ class YukiService : Service() {
                 if (alive && status == TextToSpeech.SUCCESS) {
                     ttsReady = true
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(id: String?) { ui.post { if (alive && speaking && id == utterance.toString()) { overlay?.phase("speaking"); startVoiceInterrupt(id) } } }
-                        override fun onDone(id: String?) { ui.post { finishSpeech(id) } }
-                        override fun onError(id: String?) { ui.post { if (id != null) voiceUnavailable(id, "Phone ki voice available nahi hai.") } }
+                        override fun onStart(id: String?) { ui.post { onSegmentStart(id) } }
+                        override fun onDone(id: String?) { ui.post { onSegmentDone(id) } }
+                        override fun onError(id: String?) { ui.post { if (id != null) voiceUnavailable(id.substringBefore(":"), "Phone ki voice available nahi hai.") } }
                     })
                 }
             }
@@ -188,7 +191,7 @@ class YukiService : Service() {
 
     private fun schedule(delay: Long) {
         ui.removeCallbacks(listen)
-        if (alive && !speaking && !capturing && !chatting && !movieBusy && !catalogBusy &&
+        if (alive && overlay?.isChatOpen()!=true && !speaking && !capturing && !chatting && !movieBusy && !catalogBusy &&
             (prompt != Prompt.WAKE || idleWakeAvailable)) ui.postDelayed(listen, delay)
     }
     private fun beginConversation() {
@@ -367,13 +370,14 @@ class YukiService : Service() {
     }
     private fun finishSpeech(id: String?) {
         if (!alive || id != utterance.toString()) return
-        stopVoiceInterrupt(); overlay?.phase("idle"); speaking = false; schedule(350)
+        stopVoiceInterrupt(); speechSegments=emptyList(); activeSegment=-1; overlay?.phase("idle"); speaking = false; schedule(350)
     }
-    private fun ask(next: Prompt, message: String, emotion: String = "", localOnly: Boolean = false) {
+    private fun ask(next: Prompt, message: String, emotion: String = "", localOnly: Boolean = false, reactions: org.json.JSONArray? = null, intensity: Double = .75) {
         prompt = next; expires = SystemClock.elapsedRealtime() + 60000
         ui.removeCallbacks(listen); speaking = true; cancelCapture()
         val id = (++utterance).toString()
-        if(localOnly) overlay?.localReply(message) else overlay?.add(false,message)
+        val visible=if(message.any { Character.isSurrogate(it) || it in '\u2600'..'\u27ff' }) message else message+" 🙂"
+        if(localOnly) overlay?.localReply(visible) else overlay?.add(false,visible)
         val mood = message.lowercase(java.util.Locale.ROOT)
         fun has(vararg words: String) = words.any { mood.contains(it) }
         val reaction = when {
@@ -397,7 +401,8 @@ class YukiService : Service() {
             has("वाह","कमाल","खुशी","बढ़िया","ज़रूर","happy") -> "happy"
             else -> "neutral"
         }
-        overlay?.reaction(emotion.takeIf { it in setOf("happy","sad","angry","love","sleepy","sleep","surprised","laugh","cry","confused","shy","scared","thinking","bored","excited","dance","greeting","goodbye") } ?: reaction)
+        val selectedMood=emotion.takeIf { it in moods && it!="neutral" } ?: reaction
+        overlay?.reaction(selectedMood,intensity)
         overlay?.phase("thinking")
         stopAudio()
         val engine = tts
@@ -413,12 +418,48 @@ class YukiService : Service() {
             voiceUnavailable(id, "Offline Hindi voice install karo. Jawab chat mein hai.")
             return
         }
-        engine.setSpeechRate(when(reaction) { "sad","sleepy","sleep" -> .85f; "happy","excited","laugh" -> 1.05f; else -> .97f })
-        engine.setPitch(when(reaction) { "sad","sleepy","angry" -> .92f; "happy","excited","surprised" -> 1.08f; else -> 1f })
-        if (engine.speak(message.replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"),"").trim().ifBlank { "हम्म" }, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
-            voiceUnavailable(id, "Phone ki voice abhi available nahi hai.")
+        engine.setSpeechRate(when(selectedMood) { "sad","sleepy","sleep","caring" -> .85f; "happy","excited","laugh" -> 1.05f; else -> .97f })
+        engine.setPitch(when(selectedMood) { "sad","sleepy","angry" -> .92f; "happy","excited","surprised","love" -> 1.08f; else -> 1f })
+        val pieces=mutableListOf<Pair<String,String>>()
+        if(reactions!=null) for(i in 0 until minOf(4,reactions.length())){
+            val item=reactions.optJSONObject(i)?:continue
+            val moodName=item.optString("emotion")
+            val spoken=item.optString("text").trim()
+            if(moodName in moods&&spoken.isNotBlank()) pieces.add(moodName to spoken)
         }
+        fun plain(text:String)=text.replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"),"").replace(Regex("\\s+")," ").trim()
+        speechSegments=if(pieces.isNotEmpty()&&plain(pieces.joinToString(" "){it.second})==plain(message))pieces else listOf(selectedMood to message)
+        activeSegment=0
+        fun enqueue(index:Int): Boolean {
+            val segment=speechSegments[index]
+            val spoken=plain(segment.second).ifBlank{"हम्म"}
+            return engine.speak(spoken,if(index==0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,id+":"+index)==TextToSpeech.SUCCESS
+        }
+        if(!enqueue(0))voiceUnavailable(id,"Phone ki voice abhi available nahi hai.")
     }
+    private fun onSegmentStart(id:String?) {
+        val parts=id?.split(":")?:return
+        if(parts.firstOrNull()!=utterance.toString()||!alive||!speaking)return
+        val index=parts.getOrNull(1)?.toIntOrNull()?:0
+        val mood=speechSegments.getOrNull(index)?.first?:return
+        overlay?.reaction(mood);overlay?.phase("speaking")
+        startVoiceInterrupt(utterance.toString())
+    }
+    private fun onSegmentDone(id:String?) {
+        val parts=id?.split(":")?:return
+        if(parts.firstOrNull()!=utterance.toString()||!alive||!speaking)return
+        val index=parts.getOrNull(1)?.toIntOrNull()?:0
+        if(index+1>=speechSegments.size){finishSpeech(utterance.toString());return}
+        val next=index+1;activeSegment=next
+        val segment=speechSegments[next]
+        val engine=tts
+        if(engine==null){finishSpeech(utterance.toString());return}
+        engine.setSpeechRate(when(segment.first){"sad","sleepy","caring"->.85f;"happy","excited","laugh"->1.05f;else->.97f})
+        engine.setPitch(when(segment.first){"sad","angry"->.92f;"happy","love","excited"->1.08f;else->1f})
+        val spoken=segment.second.replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"),"").trim().ifBlank{"हम्म"}
+        if(engine.speak(spoken,TextToSpeech.QUEUE_FLUSH,null,utterance.toString()+":"+next)!=TextToSpeech.SUCCESS)finishSpeech(utterance.toString())
+    }
+
     private fun voiceUnavailable(id:String,message:String) {
         if (!alive || id != utterance.toString()) return
         overlay?.add(false,message)
@@ -452,8 +493,8 @@ class YukiService : Service() {
         overlay?.phase("thinking")
         if(!typed) overlay?.add(true,words)
         val messages=org.json.JSONArray()
-        overlay?.history()?.forEach { (user,text) ->
-            messages.put(org.json.JSONObject().put("role",if(user) "user" else "assistant").put("content",text))
+        overlay?.history()?.takeLast(23)?.forEach { (user,text) ->
+            messages.put(org.json.JSONObject().put("role",if(user) "user" else "assistant").put("content",text.take(4000)))
         }
         // Keep the exact native transcript for the model, not a lossy display
         // transliteration. Prior turns stay in their visible Roman format.
@@ -464,24 +505,24 @@ class YukiService : Service() {
         chatting=true
         network.execute {
             val result=runCatching {
-                org.json.JSONObject(String(cloud("/chat",org.json.JSONObject().put("messages",messages),access),Charsets.UTF_8))
+                org.json.JSONObject(String(cloud("/chat",org.json.JSONObject().put("clientVersion",2).put("messages",messages),access),Charsets.UTF_8))
             }.getOrElse { org.json.JSONObject().put("action","other").put("reply","अभी जवाब नहीं दे पा रही हूँ। फिर से कोशिश कीजिए।") }
             ui.post {
                 chatting=false
                 if(!alive) return@post
                 val title=result.optString("title").trim().take(120)
                 when(result.optString("action")) {
-                    "play" -> if(title.isNotBlank()) startMovie(title) else ask(Prompt.TITLE,"कौन सी फ़िल्म देखनी है?")
-                    "ask_title" -> ask(Prompt.TITLE,"कौन सी फ़िल्म देखनी है?")
-                    "repeat" -> ask(Prompt.TITLE,"नाम साफ़ समझ नहीं आया। फ़िल्म का नाम फिर से बोलो।")
-                    "catalog","recommend" -> catalog(result.optString("action"),title)
+                    "play" -> if(title.isNotBlank()||result.optBoolean("next")) startMovie(title,result.optString("kind","any"),result.optInt("season").takeIf{it>0},result.optInt("episode").takeIf{it>0},result.optBoolean("next")) else ask(Prompt.TITLE,"कौन सा title देखना है? 😊")
+                    "ask_title" -> ask(Prompt.TITLE,result.optString("reply","कौन सा title देखना है? 😊"),result.optString("emotion"))
+                    "repeat" -> ask(Prompt.COMMAND,result.optString("reply","एक बार फिर बताओगे? 🙂"),result.optString("emotion"))
+                    "catalog","recommend" -> catalog(result.optString("action"),title,result.optString("kind","any"),result.optString("genre"))
                     "hindi" -> checkHindi(true,0)
-                    else -> ask(Prompt.COMMAND,result.optString("reply","मैं AnimePlex में क्या देखने में मदद करूँ?"),result.optString("emotion"))
+                    else -> ask(Prompt.COMMAND,result.optString("reply","मैं सुन रही हूँ, फिर से बताओगे? 🙂"),result.optString("emotion"),false,result.optJSONArray("reactions"),result.optDouble("intensity",.75))
                 }
             }
         }
     }
-    private fun typed(words:String){ if(!chatting && !movieBusy && !catalogBusy) { if(speaking) { utterance++; speaking=false; stopAudio() }; cancelCapture(); handleWords(words,true) } }
+    private fun typed(words:String):Boolean { if(chatting || movieBusy || catalogBusy)return false; if(speaking) { utterance++; speaking=false; stopAudio() }; cancelCapture(); ui.removeCallbacks(listen); overlay?.add(true,words); handleWords(words,true);return true }
 
     private fun handleWords(words:String, typed:Boolean) {
         if(movieBusy || catalogBusy) return
@@ -521,38 +562,22 @@ class YukiService : Service() {
         if(phrase in setOf("stop","स्टॉप","बंद हो जाओ")) {
             ask(Prompt.CONFIRM,"क्या मैं सो जाऊँ?");return
         }
-        if (listOf("हिंदी ऑडियो","हिन्दी ऑडियो","hindi audio","hindi language","ऑडियो हिंदी","भाषा बदल","प्ले नहीं","चल नहीं","नहीं चल").any { it in phrase }) {
+        if (phrase in setOf("हिंदी ऑडियो","हिन्दी ऑडियो","hindi audio","ऑडियो हिंदी","hindi audio karo","हिंदी ऑडियो करो")) {
             checkHindi(true,0);return
         }
-        if (phrase.length>120) { ask(Prompt.COMMAND,"थोड़ा छोटा वाक्य बोलो।");return }
-        if (prompt==Prompt.TITLE) {
-            if (phrase in setOf("वही","same","वही वाली","वही फ़िल्म") && lastMovie!=null) startMovie(lastMovie!!) else {
-                // Let the brain correct/transliterate a spoken title in context.
-                chat(words,true)
-            }
-            return
-        }
-        if (phrase in setOf("movie chalao","play movie","मूवी चलाओ","फिल्म चलाओ","फ़िल्म चलाओ","कोई मूवी चलाओ","movie play karo","प्ले मूवी")) {
-            ask(Prompt.TITLE,"कौन सी फ़िल्म देखनी है?");return
-        }
-        val direct=Regex("^(?:play|प्ले)\\s+(.+)$",RegexOption.IGNORE_CASE).find(phrase)?.groupValues?.get(1)
-            ?: Regex("^(.+?)\\s+(?:movie|film|मूवी|फिल्म|फ़िल्म)?\\s*(?:chalao|chalado|play karo|चलाओ|चला दो|प्ले करो)$",RegexOption.IGNORE_CASE).find(phrase)?.groupValues?.get(1)
-        if(typed && direct!=null && direct.matches(Regex("[a-zA-Z0-9 .:'’!&()\\-]+"))) {
-            val title=direct.replace(Regex("(?i)\\s+(movie|film)$"),"").trim()
-            if(title.isNotBlank() && title !in setOf("movie","film","some","a")) { startMovie(title);return }
-        }
+        if (phrase.length>4000) { ask(Prompt.COMMAND,"Message 4000 characters तक रखो। 🙂");return }
         chat(words,true)
     }
-    private fun startMovie(title:String) {
-        if(!alive || movieBusy || catalogBusy || title.isBlank()) return
+    private fun startMovie(title:String,kind:String="any",season:Int?=null,episode:Int?=null,next:Boolean=false) {
+        if(!alive || movieBusy || catalogBusy || (title.isBlank()&&!next)) return
         movieBusy=true
         lastMovie=title
         prompt=Prompt.WAKE
         ui.removeCallbacks(listen);cancelCapture()
         overlay?.collapse()
-        overlay?.add(false,"रुको, मैं तुम्हारे लिए फ़िल्म ढूँढ रही हूँ।")
+        overlay?.add(false,"रुको, मैं तुम्हारे लिए ढूँढ रही हूँ। 🔎")
         overlay?.phase("searching")
-        pendingMovie=title
+        pendingMovie=mapOf("title" to title,"kind" to kind,"season" to season,"episode" to episode,"next" to next)
         val launch=packageManager.getLaunchIntentForPackage(packageName)
         if (launch!=null) runCatching { startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) }
         if(MainActivity.current?.get()?.hasWindowFocus()==true) deliverMovie()
@@ -564,24 +589,24 @@ class YukiService : Service() {
         val title=pendingMovie ?: return
         val target=bridge ?: return
         pendingMovie=null
-        target.invokeMethod("movie",title,object:MethodChannel.Result {
+        target.invokeMethod("entertainment",title,object:MethodChannel.Result {
             override fun success(value:Any?) {
                 if(!alive) return
                 movieBusy=false
                 if(value is String && value.isEmpty()) {
                     overlay?.reaction("happy");overlay?.phase("idle")
-                    overlay?.add(false,"फ़िल्म का प्लेयर खुल गया।");prompt=Prompt.WAKE;schedule(350)
+                    overlay?.add(false,"प्लेयर खुल गया। 😊");prompt=Prompt.WAKE;schedule(350)
                 } else ask(Prompt.COMMAND,(value as? String)?.takeIf{it.isNotBlank()} ?: "फ़िल्म नहीं खुल पाई।")
             }
             override fun error(code:String,message:String?,details:Any?) { movieBusy=false;if(alive)ask(Prompt.COMMAND,"फ़िल्म नहीं खुल पाई।") }
             override fun notImplemented() { movieBusy=false;if(alive)ask(Prompt.COMMAND,"AnimePlex फिर से खोलो।") }
         })
     }
-    private fun catalog(action:String,title:String) {
+    private fun catalog(action:String,title:String,kind:String="any",genre:String="") {
         if(movieBusy || catalogBusy) return
         val target=bridge ?: run { ask(Prompt.COMMAND,"AnimePlex खोलो, फिर मैं ढूँढूँगी।");return }
         catalogBusy=true;overlay?.phase("searching")
-        target.invokeMethod("catalog",mapOf("action" to action,"title" to title),object:MethodChannel.Result {
+        target.invokeMethod("catalog",mapOf("action" to action,"title" to title,"kind" to kind,"genre" to genre),object:MethodChannel.Result {
             override fun success(value:Any?) { catalogBusy=false;if(alive) ask(Prompt.COMMAND,(value as? String)?.takeIf{it.isNotBlank()} ?: "अभी कोई नतीजा नहीं मिला।") }
             override fun error(code:String,message:String?,details:Any?) { catalogBusy=false;if(alive)ask(Prompt.COMMAND,"अभी जानकारी नहीं मिल पाई।") }
             override fun notImplemented() { catalogBusy=false;if(alive)ask(Prompt.COMMAND,"AnimePlex फिर से खोलो।") }
