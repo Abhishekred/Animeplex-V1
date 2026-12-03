@@ -166,9 +166,10 @@ try {
     if(was==='speaking'&&value!=='speaking'&&reaction!=='neutral') emotionHoldUntil=performance.now()/1000+4;
   };
   window.talk = value => window.yukiPhase(value?'speaking':'idle');
-  let emotionStart=0, emotionWeight=0, currentEmotion='neutral', emotionHoldUntil=0;
-  const durations={happy:5,sad:7,angry:10,love:11,sleepy:8,sleep:18,surprised:3,laugh:5,cry:7,confused:5,shy:5,scared:5,thinking:6,bored:6,excited:5,dance:16,greeting:4,goodbye:4};
-  window.yukiReaction = value => {
+  let emotionStart=0, emotionWeight=0, currentEmotion='neutral', emotionHoldUntil=0, emotionIntensity=.75;
+  const durations={happy:5,sad:7,angry:10,love:11,caring:10,sleepy:8,sleep:18,surprised:3,laugh:5,cry:7,confused:5,shy:5,scared:5,thinking:6,bored:6,excited:5,dance:16,greeting:4,goodbye:4};
+  window.yukiReaction = (value,intensity=.75) => {
+    emotionIntensity=Number.isFinite(intensity)?Math.max(.25,Math.min(1,intensity)):.75;
     reaction=Object.prototype.hasOwnProperty.call(durations,value)?value:'neutral';
     emotionStart=performance.now()/1000;emotionHoldUntil=0;
     if(reaction!=='neutral'){walking=false;started=-100;}
@@ -177,6 +178,7 @@ try {
   const moodFX=new THREE.Group();moodFX.visible=false;scene.add(moodFX);
   const marks={};
   for(const [name,draw] of Object.entries({
+    caring:(c)=>{c.fillStyle='#ffd66e';c.strokeStyle='#fff5d1';c.lineWidth=5;c.beginPath();c.moveTo(64,105);c.bezierCurveTo(10,66,9,23,41,23);c.bezierCurveTo(54,23,62,32,64,40);c.bezierCurveTo(76,10,115,20,114,48);c.bezierCurveTo(113,70,87,91,64,105);c.fill();c.stroke();},
     love:(c)=>{c.fillStyle='#ff548f';c.strokeStyle='#fff1f7';c.lineWidth=5;c.beginPath();c.moveTo(64,105);c.bezierCurveTo(10,66,9,23,41,23);c.bezierCurveTo(54,23,62,32,64,40);c.bezierCurveTo(76,10,115,20,114,48);c.bezierCurveTo(113,70,87,91,64,105);c.fill();c.stroke();},
     angry:(c)=>{c.strokeStyle='#ff4054';c.lineWidth=13;c.lineCap='round';for(let i=0;i<4;i++){c.save();c.translate(64,64);c.rotate(i*Math.PI/2);c.beginPath();c.moveTo(10,-43);c.quadraticCurveTo(11,-11,43,-10);c.stroke();c.restore();}},
     shy:(c)=>{c.fillStyle='#ffc1d8';for(let i=0;i<3;i++){c.beginPath();c.ellipse(35+i*28,64,10,23,.55,0,Math.PI*2);c.fill();}},
@@ -338,11 +340,11 @@ try {
     const elapsed=t-emotionStart;
     const held=elapsed<(durations[reaction]||0)||t<emotionHoldUntil||(phase==='speaking'&&elapsed<30);
     const desired=held && !dizzyActive && sit<.1 ? reaction:'neutral';
-    if(desired!=='neutral'&&['angry','love','shy','sad','cry'].includes(desired)) walking=false;
+    if(desired!=='neutral'&&['angry','love','caring','shy','sad','cry'].includes(desired)) walking=false;
     if(desired!==currentEmotion && emotionWeight<.08) currentEmotion=desired;
-    emotionWeight+=((desired===currentEmotion && desired!=='neutral'?1:0)-emotionWeight)*Math.min(1,dt*4);
+    emotionWeight+=((desired===currentEmotion && desired!=='neutral'?(.65+.35*emotionIntensity):0)-emotionWeight)*Math.min(1,dt*4);
     const e=name=>currentEmotion===name?emotionWeight:0;
-    const joy=e('happy')+e('excited'), grief=e('sad')+e('cry'), affection=e('love')+e('shy');
+    const joy=e('happy')+e('excited'), grief=e('sad')+e('cry'), affection=e('love')+e('shy'), care=e('caring');
     const rest=e('sleep')+e('sleepy'), dance=e('dance'), laugh=e('laugh'), fear=e('scared');
     const anger=e('angry'), wonder=e('confused')+e('thinking'), waveEmotion=e('greeting')+e('goodbye');
     const danceStyle=Math.floor(Math.max(0,elapsed)/5)%3;
@@ -514,10 +516,21 @@ try {
       add('head','z',.18*affection);add('head','x',.09*affection);
       add('spine','x',.09*affection);
     }
+    if(care>.01){
+      // Distinct supportive gesture: open palm, gentle nod, softer gaze.
+      pose('leftUpperArm','z',left*1.05);pose('leftUpperArm','x',-.28);
+      pose('leftLowerArm','z',left*-.46);pose('leftLowerArm','x',-.42);
+      pose('rightUpperArm','z',right*.76);pose('rightUpperArm','x',-.55);
+      pose('rightLowerArm','z',right*-.68);pose('rightLowerArm','x',-.38);
+      add('head','z',.13*care);add('head','x',(.10+.06*Math.sin(t*2.4))*care);
+      add('spine','x',.05*care);
+      expression('happy',.55*care);expression('relaxed',.5*care);
+      expression('sad',.10*care);
+    }
     applyPose(dt);
     let motion='', motionId='', once=false;
     const emotes={happy:'rb-happy',excited:'rb-happy-2',sad:'rb-sad',cry:'rb-sad',angry:'rb-angry',laugh:'rb-laugh',greeting:'rb-wave',goodbye:'rb-wave',confused:'rb-shrug',thinking:'rb-think-2',surprised:'rb-shrug',love:'rb-happy',shy:'rb-relaxed',bored:'relaxed'};
-    const expressive=['angry','love','shy','sad','cry'].includes(desired)||(['angry','love','shy','sad','cry'].includes(currentEmotion)&&emotionWeight>.05);
+    const expressive=['angry','love','caring','shy','sad','cry'].includes(desired)||(['angry','love','caring','shy','sad','cry'].includes(currentEmotion)&&emotionWeight>.05);
     if(!dragActive&&!dizzyActive&&dizzyWeight<.05&&sit<.08&&pulse<.1&&!expressive){
       if(walking){
         motion='world-walk';
@@ -546,7 +559,7 @@ try {
     }
     updateMotion(t,dt,motion,motionId||motion,once);
     avatar.update(dt);
-    const moodKey=anger>.08?'angry':e('love')>.08?'love':e('shy')>.08?'shy':grief>.08?'sad':'';
+    const moodKey=anger>.08?'angry':e('love')>.08?'love':care>.08?'caring':e('shy')>.08?'shy':grief>.08?'sad':'';
     moodFX.visible=!!moodKey&&!dizzyActive;
     if(moodFX.visible){
       const head=avatar.humanoid.getRawBoneNode('head')||bone('head');
