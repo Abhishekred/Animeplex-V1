@@ -21,7 +21,7 @@ import kotlin.random.Random
 internal class YukiOverlay(
     private val ctx: Context, private val avatar: View, private val name: String,
     private val scope: String, private val onTap: () -> Unit,
-    private val onSend: (String) -> Unit
+    private val onSend: (String) -> Boolean
 ) {
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
@@ -45,11 +45,34 @@ internal class YukiOverlay(
     private var expanded = false
     private var column: LinearLayout? = null
     private var scroll: ScrollView? = null
-    private val entries = mutableListOf<Pair<Boolean,String>>()
+    private var rememberChat = prefs.getBoolean("remember/$scope",false)
+    private val entries = mutableListOf<Pair<Boolean,String>>().apply {
+        if(rememberChat) runCatching {
+            val saved=org.json.JSONArray(prefs.getString("history/$scope","[]"))
+            for(i in maxOf(0,saved.length()-60) until saved.length()) {
+                val row=saved.optJSONObject(i)?:continue
+                add(row.optBoolean("user") to row.optString("text").take(4000))
+            }
+        }
+    }
+    private var chatInput:EditText?=null
+    fun isChatOpen()=expanded
+    private fun persistHistory() {
+        if(!rememberChat)return
+        val rows=org.json.JSONArray()
+        entries.takeLast(60).forEach { (user,text)->rows.put(org.json.JSONObject().put("user",user).put("text",text.take(4000))) }
+        prefs.edit().putString("history/$scope",rows.toString()).apply()
+    }
+    private fun focusComposer(showKeyboard:Boolean=false) {
+        val input=chatInput?:return
+        if(!expanded||closed||!input.isAttachedToWindow)return
+        input.requestFocus()
+        if(showKeyboard)(ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+    }
     private var closed = false
     private fun js(code: String) { (avatar as? WebView)?.evaluateJavascript(code,null) }
     private var phaseName = "idle"
-    private var careEnabled = prefs.getBoolean("care/$scope",false)
+    private var careEnabled = prefs.getBoolean("care/$scope",true)
     private var lastCare = 0L
     private var careIndex = 0
     private val careCheck = object : Runnable {
@@ -58,7 +81,7 @@ internal class YukiOverlay(
             val now=android.os.SystemClock.elapsedRealtime()
             if(phaseName=="idle" && now-lastCare>=300000L) {
                 val notes=listOf("आज खाना समय पर खाया? 😊","थोड़ा पानी पी लेना 💧","आज का दिन कैसा चल रहा है?","अगर थक गए हो तो थोड़ा आराम कर लो।")
-                add(false,notes[careIndex++ % notes.size]); lastCare=now
+                add(false,notes[careIndex++ % notes.size]); reaction("caring"); lastCare=now
             }
             handler.postDelayed(this,60000L)
         }
@@ -78,12 +101,12 @@ internal class YukiOverlay(
         if(changed) { if(value=="idle") later(6500) else pause() }
     }
     fun talk(on:Boolean) = phase(if(on) "speaking" else "idle")
-    fun reaction(value:String) {
-        if(closed || value !in listOf("neutral","happy","sad","angry","love","sleepy","sleep","surprised","laugh","cry","confused","shy","scared","thinking","bored","excited","dance","greeting","goodbye")) return
+    fun reaction(value:String,intensity:Double=.75) {
+        if(closed || value !in listOf("neutral","happy","sad","angry","love","caring","sleepy","sleep","surprised","laugh","cry","confused","shy","scared","thinking","bored","excited","dance","greeting","goodbye")) return
         pause()
         val duration = when(value) { "dance" -> 16000L; "sleep" -> 18000L; "sleepy","cry","sad" -> 8000L; "neutral" -> 0L; else -> 6000L }
         reactionUntil = android.os.SystemClock.elapsedRealtime()+duration
-        js("window.yukiReaction?.('$value')")
+        js("window.yukiReaction?.('$value',${intensity.takeIf{it.isFinite()}?.coerceIn(0.0,1.0)?:.75})")
         if(phaseName=="idle") later(6500)
     }
     private fun label(value: String, size: Float) = TextView(ctx).apply {
@@ -200,28 +223,38 @@ internal class YukiOverlay(
         val care=pill(if(careEnabled) "Care: ON" else "Care: OFF") {}
         care.setOnClickListener { careEnabled=!careEnabled; prefs.edit().putBoolean("care/$scope",careEnabled).apply(); care.text=if(careEnabled) "Care: ON" else "Care: OFF"; scheduleCare() }
         careBar.addView(care)
-        careBar.addView(pill("Clear chat") { entries.clear(); column?.removeAllViews() })
+        val memory=pill(if(rememberChat) "Memory ON" else "Memory OFF") {}
+        memory.setOnClickListener {
+            rememberChat=!rememberChat
+            prefs.edit().putBoolean("remember/$scope",rememberChat).apply()
+            if(rememberChat) persistHistory() else prefs.edit().remove("history/$scope").apply()
+            memory.text=if(rememberChat) "Memory ON" else "Memory OFF"
+            focusComposer()
+        }
+        careBar.addView(memory)
+        careBar.addView(pill("Clear chat") { entries.clear(); prefs.edit().remove("history/$scope").apply(); column?.removeAllViews(); focusComposer() })
         scheduleCare()
         panel.addView(avatar,LinearLayout.LayoutParams(-1,dp(174)))
         panel.addView(indicator,LinearLayout.LayoutParams(-1,-2))
         val list=LinearLayout(ctx).apply { orientation=LinearLayout.VERTICAL }
-        val feed=ScrollView(ctx).apply { addView(list) }; column=list; scroll=feed
+        val feed=ScrollView(ctx).apply { isFocusable=false; isFocusableInTouchMode=false; descendantFocusability=ViewGroup.FOCUS_BLOCK_DESCENDANTS; addView(list) }; column=list; scroll=feed
         panel.addView(feed,LinearLayout.LayoutParams(-1,0,1f))
         entries.forEach { draw(it.first,it.second) }
         if(entries.isEmpty()) draw(false,"Hey! मैं $name हूँ 😊 आज तुम्हारा दिन कैसा रहा?")
         val input=EditText(ctx).apply {
             hint="$name से बात करें"; setTextColor(Color.WHITE); setHintTextColor(0xffb7aabd.toInt())
             background=bg("#32293B",20); setPadding(dp(12),dp(8),dp(12),dp(8))
-            setSingleLine(); imeOptions=EditorInfo.IME_ACTION_SEND
-            filters=arrayOf(android.text.InputFilter.LengthFilter(600))
+            setSingleLine(false); maxLines=4; inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; imeOptions=EditorInfo.IME_ACTION_SEND
+            filters=arrayOf(android.text.InputFilter.LengthFilter(4000))
         }
         val compose=LinearLayout(ctx).apply { gravity=Gravity.CENTER_VERTICAL }
         panel.addView(compose); compose.addView(input,LinearLayout.LayoutParams(0,-2,1f))
-        fun send(){ val message=input.text.toString().trim(); if(message.isNotEmpty()){ input.setText(""); add(true,message); onSend(message) } }
+        chatInput=input
+        fun send(){ val message=input.text.toString().trim(); if(message.isNotEmpty()){ if(onSend(message)) input.setText("") else Toast.makeText(ctx,"Yuki is replying — your draft is kept.",Toast.LENGTH_SHORT).show(); focusComposer(true) } }
         compose.addView(pill("बोलें") { onTap() })
-        compose.addView(pill("भेजें") { send() })
+        compose.addView(pill("भेजें") { send() }.apply { isFocusable=false; isFocusableInTouchMode=false })
         input.setOnEditorActionListener { _,a,_ -> if(a==EditorInfo.IME_ACTION_SEND){send();true}else false }
-        root.isFocusableInTouchMode=true
+        root.isFocusableInTouchMode=false
         input.isFocusableInTouchMode=true
         input.requestFocus()
         input.postDelayed({
@@ -233,23 +266,23 @@ internal class YukiOverlay(
         },180)
         root.setOnKeyListener { _,key,e -> if(key==KeyEvent.KEYCODE_BACK && e.action==KeyEvent.ACTION_UP){collapse();true}else false }
     }
-    fun history() = entries.takeLast(10).toList()
+    fun history() = entries.takeLast(24).toList()
     fun forgetLastUser() { if(entries.lastOrNull()?.first == true) entries.removeAt(entries.lastIndex) }
     fun localReply(text:String) { if(expanded) draw(false,text) }
-    fun add(user:Boolean,text:String) { if(user) lastCare=android.os.SystemClock.elapsedRealtime(); entries.add(user to text); if(entries.size>60) entries.removeAt(0); if(expanded) draw(user,text) }
+    fun add(user:Boolean,text:String) { if(user) lastCare=android.os.SystemClock.elapsedRealtime(); entries.add(user to text); if(entries.size>60) entries.removeAt(0); if(!user) persistHistory(); if(expanded) draw(user,text) }
     private fun draw(user:Boolean,text:String){
         column?.addView(label(text,16f).apply {
             gravity=Gravity.START; background=bg(if(user) "#624875" else "#332D3F",13)
-            setPadding(dp(12),dp(9),dp(12),dp(9)); setTextIsSelectable(true)
+            setPadding(dp(12),dp(9),dp(12),dp(9)); setTextIsSelectable(false); isFocusable=false; isFocusableInTouchMode=false
         },LinearLayout.LayoutParams(-2,-2).apply { gravity=if(user) Gravity.END else Gravity.START; bottomMargin=dp(7) })
-        scroll?.post { scroll?.fullScroll(View.FOCUS_DOWN) }
+        scroll?.post { scroll?.let { feed -> feed.scrollTo(0,(column?.height?:0).coerceAtLeast(0)) } }
     }
     fun collapse() {
         if(!expanded) return
         handler.removeCallbacks(careCheck)
         root.findFocus()?.let { focused -> (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(focused.windowToken,0) }
         (avatar.parent as? ViewGroup)?.removeView(avatar)
-        root.removeAllViews(); root.setOnKeyListener(null); expanded=false; column=null; scroll=null
+        root.removeAllViews(); root.setOnKeyListener(null); expanded=false; column=null; scroll=null; chatInput=null
         params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         params.width=dp(132); params.height=dp(208); root.addView(avatar,FrameLayout.LayoutParams(-1,-1))
         (indicator.parent as? ViewGroup)?.removeView(indicator)
