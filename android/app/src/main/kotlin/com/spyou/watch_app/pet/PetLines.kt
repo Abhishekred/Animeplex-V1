@@ -15,5 +15,7 @@ internal class PetLines {
     fun dance()="Let's dance!"
     fun nap()="Nap time"
     fun name()="Hello!"
+    fun special()="Watch this!"
+    fun special2()="Ta-da!"
     fun bye()="Bye!"
 }
