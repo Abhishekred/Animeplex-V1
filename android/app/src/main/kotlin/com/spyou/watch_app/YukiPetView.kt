@@ -167,6 +167,10 @@ internal class YukiPetView(ctx:Context):View(ctx) {
         c.restore()
         removeCallbacks(wake)
         if(lively)postInvalidateDelayed(if(held||walking)16 else 33)
-        else postDelayed(wake,minOf(5000L,maxOf(140L,blinkAt-now),maxOf(140L,trickAt-now)))
+        else {
+            val nextTrick=if(!sleeping&&phase=="idle"&&trickAt>now)trickAt-now else 5000L
+            val nextBlink=if(now<blinkEnd)blinkEnd-now else blinkAt-now
+            postDelayed(wake,minOf(5000L,maxOf(140L,nextBlink),maxOf(140L,nextTrick)))
+        }
     }
 }

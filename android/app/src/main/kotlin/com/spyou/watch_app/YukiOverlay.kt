@@ -77,8 +77,14 @@ internal class YukiOverlay(
     private var lastIntensity=.75
     private var touchHandler: View.OnTouchListener?=null
     private var petFling: ValueAnimator?=null
+    private var characterDialog:android.app.AlertDialog?=null
+    private fun trackRaw(tracker:VelocityTracker?,e:MotionEvent) {
+        if(tracker==null)return
+        val raw=MotionEvent.obtain(e);raw.setLocation(e.rawX,e.rawY);tracker.addMovement(raw);raw.recycle()
+    }
     private fun js(code: String) { (avatar as? WebView)?.evaluateJavascript(code,null) }
     private fun chooseAvatar() {
+        if(closed || characterDialog?.isShowing==true)return
         val ids=listOf("vrm")+YukiPetView.kinds.keys
         val labels=ids.map { if(it=="vrm") "3D Yuki" else YukiPetView.kinds.getValue(it) }.toTypedArray()
         val menu=LinearLayout(ctx).apply { orientation=LinearLayout.VERTICAL }
@@ -90,7 +96,9 @@ internal class YukiOverlay(
         })
         if(petKind!="vrm") menu.addView(pill("Give treat") { pet.treat(); dialog.dismiss(); focusComposer() })
         dialog.window?.setType(if(Build.VERSION.SDK_INT>=26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE)
-        dialog.show()
+        characterDialog=dialog
+        dialog.setOnDismissListener { if(characterDialog===dialog)characterDialog=null }
+        runCatching { dialog.show() }.onFailure { characterDialog=null }
     }
     private fun switchAvatar(kind:String) {
         if(closed || kind==petKind)return
@@ -180,10 +188,10 @@ internal class YukiOverlay(
             if (expanded) return@OnTouchListener false
             when(e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    pause(); tracker?.recycle(); tracker=VelocityTracker.obtain().apply { addMovement(e) }; if(avatar===pet) pet.poke(); downX=e.rawX; downY=e.rawY; startX=x; startY=y; drag=false; taps.onTouchEvent(e)
+                    pause(); tracker?.recycle(); tracker=VelocityTracker.obtain(); trackRaw(tracker,e); if(avatar===pet) pet.poke(); downX=e.rawX; downY=e.rawY; startX=x; startY=y; drag=false; taps.onTouchEvent(e)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    tracker?.addMovement(e)
+                    trackRaw(tracker,e)
                     val dx=e.rawX-downX; val dy=e.rawY-downY
                     if (!drag && (abs(dx)>slop || abs(dy)>slop)) {
                         drag=true; hideChip(); js("window.yukiDrag?.(true,0,0)"); if(avatar===pet)pet.drag(true,0f,0f)
@@ -202,7 +210,7 @@ internal class YukiOverlay(
                         if(avatar===pet) {
                             pet.drag(false,0f,0f)
                             if(e.actionMasked==MotionEvent.ACTION_UP) {
-                                tracker?.addMovement(e); tracker?.computeCurrentVelocity(1000)
+                                trackRaw(tracker,e); tracker?.computeCurrentVelocity(1000)
                                 flingPet(tracker?.xVelocity?:0f,tracker?.yVelocity?:0f)
                             }
                         }
@@ -311,8 +319,8 @@ internal class YukiOverlay(
             focusComposer()
         }
         careBar.addView(memory)
-        careBar.addView(pill("Pet") { chooseAvatar() })
         careBar.addView(pill("Clear chat") { entries.clear(); prefs.edit().remove("history/$scope").apply(); column?.removeAllViews(); focusComposer() })
+        panel.addView(pill("Character: "+(YukiPetView.kinds[petKind]?:"3D Yuki")) { chooseAvatar() })
         scheduleCare()
         panel.addView(avatar,LinearLayout.LayoutParams(-1,dp(174)))
         panel.addView(indicator,LinearLayout.LayoutParams(-1,-2))
@@ -369,5 +377,5 @@ internal class YukiOverlay(
         root.addView(indicator,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         move(x,y); later(12000)
     }
-    fun close(){closed=true; pause(); handler.removeCallbacksAndMessages(null); wm.removeView(root); (avatar.parent as? ViewGroup)?.removeView(avatar); (originalAvatar as? WebView)?.destroy(); pet.stop()}
+    fun close(){closed=true; characterDialog?.dismiss();characterDialog=null; pause(); handler.removeCallbacksAndMessages(null); wm.removeView(root); (avatar.parent as? ViewGroup)?.removeView(avatar); (originalAvatar as? WebView)?.destroy(); pet.stop()}
 }

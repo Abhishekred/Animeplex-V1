@@ -1,0 +1,3 @@
+AnimePlex native 2D pet mode is an independent Canvas implementation inspired by the interactive pet architecture and character concepts of AntiGem by SantoshKurmi and contributors (GPL-3.0).
+Upstream: https://github.com/SantoshKurmi/antigem
+No upstream pet artwork or coding-agent implementation was copied. The AnimePlex source license remains GPL-3.0.
