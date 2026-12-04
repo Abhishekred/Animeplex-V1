@@ -19,7 +19,7 @@ import kotlin.random.Random
 
 /** One model surface moves between the floating companion and its chat header. */
 internal class YukiOverlay(
-    private val ctx: Context, private val avatar: View, private val name: String,
+    private val ctx: Context, private val originalAvatar: View, private val name: String,
     private val scope: String, private val onTap: () -> Unit,
     private val onSend: (String) -> Boolean
 ) {
@@ -70,7 +70,46 @@ internal class YukiOverlay(
         if(showKeyboard)(ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
     }
     private var closed = false
+    private val pet = YukiPetView(ctx)
+    private var petKind = prefs.getString("pet/$scope","vrm")?.takeIf { it=="vrm" || YukiPetView.kinds.containsKey(it) } ?: "vrm"
+    private var avatar: View = if(petKind=="vrm") originalAvatar else pet.apply { select(petKind) }
+    private var lastMood="neutral"
+    private var lastIntensity=.75
+    private var touchHandler: View.OnTouchListener?=null
+    private var petFling: ValueAnimator?=null
     private fun js(code: String) { (avatar as? WebView)?.evaluateJavascript(code,null) }
+    private fun chooseAvatar() {
+        val ids=listOf("vrm")+YukiPetView.kinds.keys
+        val labels=ids.map { if(it=="vrm") "3D Yuki" else YukiPetView.kinds.getValue(it) }.toTypedArray()
+        val menu=LinearLayout(ctx).apply { orientation=LinearLayout.VERTICAL }
+        val scroller=ScrollView(ctx).apply { addView(menu) }
+        val dialog=android.app.AlertDialog.Builder(ctx).setTitle("Assistant character").setView(scroller)
+            .setNegativeButton("Cancel",null).create()
+        for(i in ids.indices) menu.addView(pill((if(ids[i]==petKind) "✓ " else "")+labels[i]) {
+            switchAvatar(ids[i]); dialog.dismiss(); focusComposer()
+        })
+        if(petKind!="vrm") menu.addView(pill("Give treat") { pet.treat(); dialog.dismiss(); focusComposer() })
+        dialog.window?.setType(if(Build.VERSION.SDK_INT>=26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE)
+        dialog.show()
+    }
+    private fun switchAvatar(kind:String) {
+        if(closed || kind==petKind)return
+        pause()
+        val parent=avatar.parent as? ViewGroup ?: return
+        val index=parent.indexOfChild(avatar)
+        val lp=avatar.layoutParams
+        parent.removeView(avatar)
+        (avatar as? WebView)?.onPause()
+        petKind=kind
+        prefs.edit().putString("pet/$scope",kind).apply()
+        avatar=if(kind=="vrm") originalAvatar else pet.apply { select(kind) }
+        avatar.setOnTouchListener(touchHandler)
+        parent.addView(avatar,index,lp)
+        (avatar as? WebView)?.onResume()
+        if(avatar===pet) { pet.phase(phaseName); if(reactionUntil>android.os.SystemClock.elapsedRealtime()) pet.reaction(lastMood,lastIntensity) }
+        else { js("window.yukiPhase?.('$phaseName')"); if(reactionUntil>android.os.SystemClock.elapsedRealtime()) js("window.yukiReaction?.('$lastMood',$lastIntensity)") }
+        if(!expanded)later(12000)
+    }
     private var phaseName = "idle"
     private var careEnabled = prefs.getBoolean("care/$scope",true)
     private var lastCare = 0L
@@ -93,7 +132,7 @@ internal class YukiOverlay(
         if (closed || value !in listOf("idle","listening","thinking","speaking","searching")) return
         val changed = phaseName != value
         phaseName=value
-        if(changed) js("window.yukiPhase?.('$value')")
+        if(changed) { js("window.yukiPhase?.('$value')"); if(avatar===pet) pet.phase(value) }
         indicator.text=when(value){"listening"->"सुन रही हूँ";"thinking"->"सोच रही हूँ";"speaking"->"बोल रही हूँ";"searching"->"फ़िल्म ढूँढ रही हूँ…";else->""}
         indicator.visibility=if(value=="idle") View.GONE else View.VISIBLE
         // Idle recognition errors can repeat every few seconds. Do not keep
@@ -106,6 +145,8 @@ internal class YukiOverlay(
         pause()
         val duration = when(value) { "dance" -> 16000L; "sleep" -> 18000L; "sleepy","cry","sad" -> 8000L; "neutral" -> 0L; else -> 6000L }
         reactionUntil = android.os.SystemClock.elapsedRealtime()+duration
+        lastMood=value; lastIntensity=intensity.takeIf{it.isFinite()}?.coerceIn(0.0,1.0)?:.75
+        if(avatar===pet) pet.reaction(value,lastIntensity)
         js("window.yukiReaction?.('$value',${intensity.takeIf{it.isFinite()}?.coerceIn(0.0,1.0)?:.75})")
         if(phaseName=="idle") later(6500)
     }
@@ -131,35 +172,73 @@ internal class YukiOverlay(
                 if (!expanded && !closed) { onTap() }; return true
             }
             override fun onDoubleTap(e: MotionEvent): Boolean { if (!closed) bubble(); return true }
+            override fun onLongPress(e:MotionEvent) { if(!closed&&!expanded)chooseAvatar() }
         })
         var downX=0f; var downY=0f; var startX=0; var startY=0; var drag=false
-        avatar.setOnTouchListener { _,e ->
-            if (expanded) return@setOnTouchListener false
+        var tracker:VelocityTracker?=null
+        touchHandler = View.OnTouchListener { _,e ->
+            if (expanded) return@OnTouchListener false
             when(e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    pause(); downX=e.rawX; downY=e.rawY; startX=x; startY=y; drag=false; taps.onTouchEvent(e)
+                    pause(); tracker?.recycle(); tracker=VelocityTracker.obtain().apply { addMovement(e) }; if(avatar===pet) pet.poke(); downX=e.rawX; downY=e.rawY; startX=x; startY=y; drag=false; taps.onTouchEvent(e)
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    tracker?.addMovement(e)
                     val dx=e.rawX-downX; val dy=e.rawY-downY
                     if (!drag && (abs(dx)>slop || abs(dy)>slop)) {
-                        drag=true; hideChip(); js("window.yukiDrag?.(true,0,0)")
+                        drag=true; hideChip(); js("window.yukiDrag?.(true,0,0)"); if(avatar===pet)pet.drag(true,0f,0f)
                         val cancel=MotionEvent.obtain(e); cancel.action=MotionEvent.ACTION_CANCEL; taps.onTouchEvent(cancel); cancel.recycle()
                     }
                     if (drag) {
                         move(startX+dx.toInt(),startY+dy.toInt())
                         val leanX=(dx/dp(100).toFloat()).coerceIn(-1f,1f)
                         val leanY=(dy/dp(100).toFloat()).coerceIn(-1f,1f)
-                        js("window.yukiDrag?.(true,$leanX,$leanY)")
+                        js("window.yukiDrag?.(true,$leanX,$leanY)"); if(avatar===pet)pet.drag(true,leanX,leanY)
                     } else taps.onTouchEvent(e)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (drag) { js("window.yukiDrag?.(false,0,0)"); prefs.edit().putInt("x/$scope",x).putInt("y/$scope",y).apply() } else taps.onTouchEvent(e)
+                    if (drag) {
+                        js("window.yukiDrag?.(false,0,0)")
+                        if(avatar===pet) {
+                            pet.drag(false,0f,0f)
+                            if(e.actionMasked==MotionEvent.ACTION_UP) {
+                                tracker?.addMovement(e); tracker?.computeCurrentVelocity(1000)
+                                flingPet(tracker?.xVelocity?:0f,tracker?.yVelocity?:0f)
+                            }
+                        }
+                        prefs.edit().putInt("x/$scope",x).putInt("y/$scope",y).apply()
+                    } else taps.onTouchEvent(e)
+                    tracker?.recycle(); tracker=null
                     later(20000)
                 }
             }
             true
         }
+        avatar.setOnTouchListener(touchHandler)
+        if(avatar!==originalAvatar) (originalAvatar as? WebView)?.onPause()
         later(12000)
+    }
+    private fun flingPet(vx:Float,vy:Float) {
+        if(kotlin.math.hypot(vx,vy)<dp(650))return
+        val limit=dp(2500).toFloat()
+        var dx=vx.coerceIn(-limit,limit); var dy=vy.coerceIn(-limit,limit)
+        var px=x.toFloat(); var py=y.toFloat(); var last=0L
+        pet.reaction("excited",.8)
+        petFling?.cancel()
+        petFling=ValueAnimator.ofFloat(0f,1f).apply {
+            duration=850
+            interpolator=android.view.animation.LinearInterpolator()
+            addUpdateListener { a ->
+                val time=a.currentPlayTime; val dt=((time-last)/1000f).coerceIn(0f,.05f); last=time
+                px+=dx*dt;py+=dy*dt
+                val cx=clampX(px.roundToInt());val cy=clampY(py.roundToInt())
+                if(cx!=px.roundToInt()){dx=-dx*.58f;px=cx.toFloat();pet.bonk()}
+                if(cy!=py.roundToInt()){dy=-dy*.58f;py=cy.toFloat();pet.bonk()}
+                val friction=kotlin.math.exp(-4.5f*dt);dx*=friction;dy*=friction
+                if(!closed&&!expanded)move(cx,cy)
+                if(a.animatedFraction>=1f){prefs.edit().putInt("x/$scope",x).putInt("y/$scope",y).apply();petFling=null}
+            };start()
+        }
     }
     private fun move(nx:Int,ny:Int) {
         x=clampX(nx); y=clampY(ny); params.x=x; params.y=y; wm.updateViewLayout(root,params)
@@ -171,7 +250,7 @@ internal class YukiOverlay(
             handler.postDelayed(stroll,maxOf(delay,remaining+800L))
         }
     }
-    private fun pause() { handler.removeCallbacks(stroll); anim?.cancel(); anim=null; js("window.walk?.(false,0)") }
+    private fun pause() { handler.removeCallbacks(stroll); anim?.cancel(); anim=null; petFling?.cancel();petFling=null; js("window.walk?.(false,0)"); if(avatar===pet)pet.walk(false,0) }
     private fun walk() {
         if (closed || expanded || !roam || !root.isShown || phaseName!="idle") { later(12000); return }
         val fromX=x; val fromY=y
@@ -182,7 +261,7 @@ internal class YukiOverlay(
         val travelMs=(distanceDp/58.0*1000).toLong().coerceIn(950L,4500L)
         val speed=(distanceDp*1000/travelMs).roundToInt()
         val direction=if(toX>=x) 1 else -1
-        js("window.walk?.(true,$direction,$speed)")
+        js("window.walk?.(true,$direction,$speed)"); if(avatar===pet)pet.walk(true,direction)
         // Give the model time to turn before translating its overlay.
         anim=ValueAnimator.ofFloat(0f,1f).apply {
             startDelay=300L
@@ -191,7 +270,7 @@ internal class YukiOverlay(
             addUpdateListener {
                 val t=it.animatedValue as Float
                 move(fromX+((toX-fromX)*t).toInt(),fromY)
-                if(t>=1f){ js("window.walk?.(false,0)"); later(Random.nextLong(7500L,14500L)) }
+                if(t>=1f){ js("window.walk?.(false,0)"); if(avatar===pet)pet.walk(false,0); later(Random.nextLong(7500L,14500L)) }
             }; start()
         }
     }
@@ -232,6 +311,7 @@ internal class YukiOverlay(
             focusComposer()
         }
         careBar.addView(memory)
+        careBar.addView(pill("Pet") { chooseAvatar() })
         careBar.addView(pill("Clear chat") { entries.clear(); prefs.edit().remove("history/$scope").apply(); column?.removeAllViews(); focusComposer() })
         scheduleCare()
         panel.addView(avatar,LinearLayout.LayoutParams(-1,dp(174)))
@@ -289,5 +369,5 @@ internal class YukiOverlay(
         root.addView(indicator,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         move(x,y); later(12000)
     }
-    fun close(){closed=true; pause(); handler.removeCallbacksAndMessages(null); wm.removeView(root); (avatar.parent as? ViewGroup)?.removeView(avatar); (avatar as? WebView)?.destroy()}
+    fun close(){closed=true; pause(); handler.removeCallbacksAndMessages(null); wm.removeView(root); (avatar.parent as? ViewGroup)?.removeView(avatar); (originalAvatar as? WebView)?.destroy(); pet.stop()}
 }
