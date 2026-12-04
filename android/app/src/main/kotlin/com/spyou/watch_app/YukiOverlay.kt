@@ -94,7 +94,12 @@ internal class YukiOverlay(
         for(i in ids.indices) menu.addView(pill((if(ids[i]==petKind) "✓ " else "")+labels[i]) {
             switchAvatar(ids[i]); dialog.dismiss(); focusComposer()
         })
-        if(petKind!="vrm") menu.addView(pill("Give treat") { pet.treat(); dialog.dismiss(); focusComposer() })
+        if(petKind!="vrm") {
+            menu.addView(pill("Give treat") { pet.treat(); dialog.dismiss(); focusComposer() })
+            menu.addView(pill("Change color") { pet.recolor(); dialog.dismiss(); focusComposer() })
+            menu.addView(pill("Special move") { pet.special(); dialog.dismiss(); focusComposer() })
+            menu.addView(pill("Dance") { pet.dance(); dialog.dismiss(); focusComposer() })
+        }
         dialog.window?.setType(if(Build.VERSION.SDK_INT>=26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE)
         characterDialog=dialog
         dialog.setOnDismissListener { if(characterDialog===dialog)characterDialog=null }
