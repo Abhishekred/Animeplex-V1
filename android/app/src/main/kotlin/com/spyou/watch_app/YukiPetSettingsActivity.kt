@@ -17,6 +17,7 @@ import com.spyou.watch_app.pet.pack.PackInfo
 import com.spyou.watch_app.pet.pack.PetPacks
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Ordinary Android window so the document picker, keyboard and accessibility work normally. */
 class YukiPetSettingsActivity : Activity() {
@@ -27,6 +28,7 @@ class YukiPetSettingsActivity : Activity() {
     private var id="vrm"
     private var busy=false
     private var exportId:String?=null
+    private var pickerOpen=false
     private val accent=0xffc39ce6.toInt()
     private fun dp(v:Int)=(v*resources.displayMetrics.density+.5f).toInt()
     override fun onCreate(state:Bundle?) {
@@ -35,6 +37,7 @@ class YukiPetSettingsActivity : Activity() {
         PetPacks.init(this)
         id=(state?.getString("editing") ?: store.selection()).takeIf { YukiPetPrefs.validId(it) } ?: "vrm"
         exportId=state?.getString("exportId")
+        pickerOpen=state?.getBoolean("pickerOpen") ?: false
         body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(14),dp(18),dp(28))
             setBackgroundColor(0xff181322.toInt())
@@ -49,11 +52,13 @@ class YukiPetSettingsActivity : Activity() {
         ui.launch { PetPacks.packs.collect { if(!busy && !isFinishing) render() } }
     }
     override fun onSaveInstanceState(outState:Bundle) {
-        outState.putString("editing",id);outState.putString("exportId",exportId);super.onSaveInstanceState(outState)
+        outState.putString("editing",id);outState.putString("exportId",exportId);outState.putBoolean("pickerOpen",pickerOpen);super.onSaveInstanceState(outState)
     }
+    override fun onStart(){super.onStart();onTop.value=true}
+    override fun onStop(){if(!pickerOpen)onTop.value=false;super.onStop()}
     override fun onPause(){preview?.stop();super.onPause()}
     override fun onResume(){super.onResume();if(!busy)render()}
-    override fun onDestroy(){preview?.stop();ui.cancel();super.onDestroy()}
+    override fun onDestroy(){if(!isChangingConfigurations)onTop.value=false;preview?.stop();ui.cancel();super.onDestroy()}
     private fun line(text:String,size:Float=16f):TextView=TextView(this).apply{
         this.text=text;textSize=size;setTextColor(Color.WHITE);setPadding(dp(4),dp(8),dp(4),dp(4))
     }
@@ -188,8 +193,9 @@ class YukiPetSettingsActivity : Activity() {
     })
     @Suppress("DEPRECATION")
     private fun pick(request:Int,intent:Intent){
+        pickerOpen=true
         try{startActivityForResult(intent,request)}
-        catch(_:android.content.ActivityNotFoundException){message("No file picker is installed.")}
+        catch(_:android.content.ActivityNotFoundException){pickerOpen=false;message("No file picker is installed.")}
     }
     private fun message(value:String)=Toast.makeText(this,value,Toast.LENGTH_LONG).show()
     private fun confirmRemove(info:PackInfo){
@@ -216,6 +222,7 @@ class YukiPetSettingsActivity : Activity() {
     @Deprecated("Uses a native document picker; Activity is not a ComponentActivity")
     override fun onActivityResult(request:Int,result:Int,data:Intent?){
         super.onActivityResult(request,result,data)
+        pickerOpen=false
         val uri=data?.data?.takeIf { it.scheme=="content" || it.scheme=="file" } ?: return
         if(result!=RESULT_OK)return
         if(request==EXPORT){
@@ -245,6 +252,7 @@ class YukiPetSettingsActivity : Activity() {
     }
     companion object {
         internal const val PROFILE="petProfile"
+        internal val onTop=MutableStateFlow(false)
         private const val ZIP=201
         private const val GIF=202
         private const val EXPORT=203

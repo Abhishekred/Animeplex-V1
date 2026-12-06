@@ -112,6 +112,17 @@ internal class YukiOverlay(
         }
         characterChip?.text="Character: "+petName(petKind)
     }
+    private fun applySettingsVisibility(open:Boolean) {
+        if(closed)return
+        // A full-screen overlay would otherwise cover the native settings Activity
+        // and picker. Keep the view tree intact so the composer draft survives.
+        val normal=WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        params.flags=normal or (if(open || !expanded) WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE else 0) or
+            (if(open) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
+        root.visibility=if(open) View.INVISIBLE else View.VISIBLE
+        runCatching { wm.updateViewLayout(root,params) }
+        if(open)pause() else if(!expanded)later(12000)
+    }
     private fun openPetSettings() {
         val intent=Intent(ctx,YukiPetSettingsActivity::class.java)
             .putExtra(YukiPetSettingsActivity.PROFILE,scope)
@@ -222,6 +233,7 @@ internal class YukiOverlay(
         root.addView(indicator,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         params.x=x; params.y=y; wm.addView(root,params)
         prefs.registerOnSharedPreferenceChangeListener(petListener)
+        petUi.launch { YukiPetSettingsActivity.onTop.collect(::applySettingsVisibility) }
         petUi.launch {
             PetPacks.version.drop(1).collect {
                 val id=petKind.removePrefix(YukiPetPrefs.PACK)
@@ -308,7 +320,7 @@ internal class YukiOverlay(
     }
     private fun later(delay:Long) {
         handler.removeCallbacks(stroll)
-        if (roam && (avatar!==pet || petConfig.idleRoam) && !expanded && chip==null && !closed && phaseName=="idle") {
+        if (roam && !YukiPetSettingsActivity.onTop.value && (avatar!==pet || petConfig.idleRoam) && !expanded && chip==null && !closed && phaseName=="idle") {
             val remaining=(reactionUntil-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
             handler.postDelayed(stroll,maxOf(delay,remaining+800L))
         }
@@ -348,8 +360,7 @@ internal class YukiOverlay(
     private fun openChat() {
         hideChip(); pause(); expanded=true; root.removeAllViews()
         params.width=-1; params.height=-1; params.x=0; params.y=0
-        params.flags=WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        wm.updateViewLayout(root,params)
+        applySettingsVisibility(YukiPetSettingsActivity.onTop.value)
         val panel=LinearLayout(ctx).apply {
             orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(12))
             background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(0xff342445.toInt(),0xff14121b.toInt()))
@@ -428,7 +439,7 @@ internal class YukiOverlay(
         root.findFocus()?.let { focused -> (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(focused.windowToken,0) }
         (avatar.parent as? ViewGroup)?.removeView(avatar)
         root.removeAllViews(); root.setOnKeyListener(null); expanded=false; column=null; scroll=null; chatInput=null; characterChip=null
-        params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        applySettingsVisibility(YukiPetSettingsActivity.onTop.value)
         params.width=dp(132); params.height=dp(208); root.addView(avatar,FrameLayout.LayoutParams(-1,-1))
         (indicator.parent as? ViewGroup)?.removeView(indicator)
         root.addView(indicator,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
