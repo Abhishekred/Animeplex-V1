@@ -138,3 +138,9 @@ Connected services logos
   MangaBaka site icon: https://mangabaka.org/images/maomao/96x96.png
   Discord symbol: https://discord.com/branding
   The marks belong to their respective owners and identify integrations.
+
+### Floating pet artwork and local picture-pack support
+
+AnimePlex adapts GPL-3.0 pet artwork, simulation and local pack components from
+AntiGem via the [CodePlex snapshot](https://github.com/Abhishekred/Codeplex/tree/0490de2e9761bccd97d94af470a1d5d83099b7ed).
+See [the pet notice](android/app/src/main/assets/yuki/PET-NOTICE.txt) for source and scope.

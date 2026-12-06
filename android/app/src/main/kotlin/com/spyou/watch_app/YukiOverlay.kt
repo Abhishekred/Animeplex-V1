@@ -2,6 +2,8 @@ package com.spyou.watch_app
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -16,6 +18,10 @@ import android.widget.*
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import com.spyou.watch_app.pet.pack.PetPacks
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collect
 
 /** One model surface moves between the floating companion and its chat header. */
 internal class YukiOverlay(
@@ -70,9 +76,19 @@ internal class YukiOverlay(
         if(showKeyboard)(ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
     }
     private var closed = false
+    private val petPrefs = YukiPetPrefs(ctx,scope).also { PetPacks.init(ctx) }
     private val pet = YukiPetView(ctx)
-    private var petKind = prefs.getString("pet/$scope","vrm")?.takeIf { it=="vrm" || YukiPetView.kinds.containsKey(it) } ?: "vrm"
-    private var avatar: View = if(petKind=="vrm") originalAvatar else pet.apply { select(petKind) }
+    private var petKind = petPrefs.selection()
+    private var petConfig = petPrefs.config(petKind)
+    private var avatar: View = if(petKind=="vrm") originalAvatar else pet.apply { select(petKind,petConfig) }
+    private val petUi = CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+    private var characterChip:TextView?=null
+    private val petListener = SharedPreferences.OnSharedPreferenceChangeListener { _,key ->
+        if(!closed) when {
+            key==petPrefs.selectionKey -> switchAvatar(petPrefs.selection())
+            petPrefs.isConfig(key,petKind) -> applyPetConfig()
+        }
+    }
     private var lastMood="neutral"
     private var lastIntensity=.75
     private var touchHandler: View.OnTouchListener?=null
@@ -83,10 +99,29 @@ internal class YukiOverlay(
         val raw=MotionEvent.obtain(e);raw.setLocation(e.rawX,e.rawY);tracker.addMovement(raw);raw.recycle()
     }
     private fun js(code: String) { (avatar as? WebView)?.evaluateJavascript(code,null) }
+    private fun petName(kind:String):String = if(kind=="vrm") "3D Yuki" else petPrefs.config(kind).nickname.ifBlank {
+        YukiPetView.kinds[kind] ?: PetPacks.info(kind.removePrefix(YukiPetPrefs.PACK))?.name ?: "Picture pet"
+    }
+    private fun applyPetConfig() {
+        petConfig=petPrefs.config(petKind)
+        if(avatar===pet) {
+            if(!petConfig.idleRoam)pause()
+            pet.select(petKind,petConfig)
+            if(reactionUntil>android.os.SystemClock.elapsedRealtime())pet.reaction(lastMood,lastIntensity)
+            if(!expanded && petConfig.idleRoam)later(12000)
+        }
+        characterChip?.text="Character: "+petName(petKind)
+    }
+    private fun openPetSettings() {
+        val intent=Intent(ctx,YukiPetSettingsActivity::class.java)
+            .putExtra(YukiPetSettingsActivity.PROFILE,scope)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching{ctx.startActivity(intent)}.onFailure { Toast.makeText(ctx,"Could not open Pet settings",Toast.LENGTH_SHORT).show() }
+    }
     private fun chooseAvatar() {
         if(closed || characterDialog?.isShowing==true)return
-        val ids=listOf("vrm")+YukiPetView.kinds.keys
-        val labels=ids.map { if(it=="vrm") "3D Yuki" else YukiPetView.kinds.getValue(it) }.toTypedArray()
+        val ids=listOf("vrm")+YukiPetView.kinds.keys+PetPacks.packs.value.map { YukiPetPrefs.PACK+it.id }
+        val labels=ids.map(::petName)
         val menu=LinearLayout(ctx).apply { orientation=LinearLayout.VERTICAL }
         val scroller=ScrollView(ctx).apply { addView(menu) }
         val dialog=android.app.AlertDialog.Builder(ctx).setTitle("Assistant character").setView(scroller)
@@ -96,17 +131,23 @@ internal class YukiOverlay(
         })
         if(petKind!="vrm") {
             menu.addView(pill("Give treat") { pet.treat(); dialog.dismiss(); focusComposer() })
-            menu.addView(pill("Change color") { pet.recolor(); dialog.dismiss(); focusComposer() })
+            menu.addView(pill("Change color") {
+                val count=if(petKind in YukiPetView.kinds) 4 else
+                    (PetPacks.info(petKind.removePrefix(YukiPetPrefs.PACK))?.looks?.size ?: 0)+1
+                petPrefs.put(petKind,petConfig.copy(palette=(petConfig.palette+1)%count))
+                dialog.dismiss();focusComposer()
+            })
             menu.addView(pill("Special move") { pet.special(); dialog.dismiss(); focusComposer() })
             menu.addView(pill("Dance") { pet.dance(); dialog.dismiss(); focusComposer() })
         }
+        menu.addView(pill("Pet settings & custom packs") { dialog.dismiss();openPetSettings() })
         dialog.window?.setType(if(Build.VERSION.SDK_INT>=26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE)
         characterDialog=dialog
         dialog.setOnDismissListener { if(characterDialog===dialog)characterDialog=null }
         runCatching { dialog.show() }.onFailure { characterDialog=null }
     }
     private fun switchAvatar(kind:String) {
-        if(closed || kind==petKind)return
+        if(closed || kind==petKind || !YukiPetPrefs.validId(kind))return
         pause()
         val parent=avatar.parent as? ViewGroup ?: return
         val index=parent.indexOfChild(avatar)
@@ -114,8 +155,10 @@ internal class YukiOverlay(
         parent.removeView(avatar)
         (avatar as? WebView)?.onPause()
         petKind=kind
-        prefs.edit().putString("pet/$scope",kind).apply()
-        avatar=if(kind=="vrm") originalAvatar else pet.apply { select(kind) }
+        petPrefs.selectPet(kind)
+        petConfig=petPrefs.config(kind)
+        avatar=if(kind=="vrm") originalAvatar else pet.apply { select(kind,petConfig) }
+        characterChip?.text="Character: "+petName(kind)
         avatar.setOnTouchListener(touchHandler)
         parent.addView(avatar,index,lp)
         (avatar as? WebView)?.onResume()
@@ -178,6 +221,13 @@ internal class YukiOverlay(
         root.addView(avatar, FrameLayout.LayoutParams(-1,-1))
         root.addView(indicator,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         params.x=x; params.y=y; wm.addView(root,params)
+        prefs.registerOnSharedPreferenceChangeListener(petListener)
+        petUi.launch {
+            PetPacks.version.drop(1).collect {
+                val id=petKind.removePrefix(YukiPetPrefs.PACK)
+                if(!closed && petKind.startsWith(YukiPetPrefs.PACK) && PetPacks.info(id)!=null) applyPetConfig()
+            }
+        }
         val slop = ViewConfiguration.get(ctx).scaledTouchSlop
         val taps = GestureDetector(ctx,object: GestureDetector.SimpleOnGestureListener(){
             override fun onDown(e: MotionEvent) = true
@@ -193,7 +243,7 @@ internal class YukiOverlay(
             if (expanded) return@OnTouchListener false
             when(e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    pause(); tracker?.recycle(); tracker=VelocityTracker.obtain(); trackRaw(tracker,e); if(avatar===pet) pet.poke(); downX=e.rawX; downY=e.rawY; startX=x; startY=y; drag=false; taps.onTouchEvent(e)
+                    pause(); tracker?.recycle(); tracker=VelocityTracker.obtain(); trackRaw(tracker,e); if(avatar===pet) pet.poke(e.x); downX=e.rawX; downY=e.rawY; startX=x; startY=y; drag=false; taps.onTouchEvent(e)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     trackRaw(tracker,e)
@@ -258,14 +308,14 @@ internal class YukiOverlay(
     }
     private fun later(delay:Long) {
         handler.removeCallbacks(stroll)
-        if (roam && !expanded && chip==null && !closed && phaseName=="idle") {
+        if (roam && (avatar!==pet || petConfig.idleRoam) && !expanded && chip==null && !closed && phaseName=="idle") {
             val remaining=(reactionUntil-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
             handler.postDelayed(stroll,maxOf(delay,remaining+800L))
         }
     }
     private fun pause() { handler.removeCallbacks(stroll); anim?.cancel(); anim=null; petFling?.cancel();petFling=null; js("window.walk?.(false,0)"); if(avatar===pet)pet.walk(false,0) }
     private fun walk() {
-        if (closed || expanded || !roam || !root.isShown || phaseName!="idle") { later(12000); return }
+        if (closed || expanded || !roam || (avatar===pet && !petConfig.idleRoam) || !root.isShown || phaseName!="idle") { later(12000); return }
         val fromX=x; val fromY=y
         val toX=clampX(x + (if (x<w/2) 1 else -1)*dp(Random.nextInt(55,145)))
         val toY=fromY
@@ -325,7 +375,9 @@ internal class YukiOverlay(
         }
         careBar.addView(memory)
         careBar.addView(pill("Clear chat") { entries.clear(); prefs.edit().remove("history/$scope").apply(); column?.removeAllViews(); focusComposer() })
-        panel.addView(pill("Character: "+(YukiPetView.kinds[petKind]?:"3D Yuki")) { chooseAvatar() })
+        val character=pill("Character: "+petName(petKind)) { chooseAvatar() }
+        characterChip=character
+        panel.addView(character)
         scheduleCare()
         panel.addView(avatar,LinearLayout.LayoutParams(-1,dp(174)))
         panel.addView(indicator,LinearLayout.LayoutParams(-1,-2))
@@ -375,12 +427,12 @@ internal class YukiOverlay(
         handler.removeCallbacks(careCheck)
         root.findFocus()?.let { focused -> (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(focused.windowToken,0) }
         (avatar.parent as? ViewGroup)?.removeView(avatar)
-        root.removeAllViews(); root.setOnKeyListener(null); expanded=false; column=null; scroll=null; chatInput=null
+        root.removeAllViews(); root.setOnKeyListener(null); expanded=false; column=null; scroll=null; chatInput=null; characterChip=null
         params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         params.width=dp(132); params.height=dp(208); root.addView(avatar,FrameLayout.LayoutParams(-1,-1))
         (indicator.parent as? ViewGroup)?.removeView(indicator)
         root.addView(indicator,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         move(x,y); later(12000)
     }
-    fun close(){closed=true; characterDialog?.dismiss();characterDialog=null; pause(); handler.removeCallbacksAndMessages(null); wm.removeView(root); (avatar.parent as? ViewGroup)?.removeView(avatar); (originalAvatar as? WebView)?.destroy(); pet.stop()}
+    fun close(){closed=true; prefs.unregisterOnSharedPreferenceChangeListener(petListener); petUi.cancel(); characterChip=null; characterDialog?.dismiss();characterDialog=null; pause(); handler.removeCallbacksAndMessages(null); wm.removeView(root); (avatar.parent as? ViewGroup)?.removeView(avatar); (originalAvatar as? WebView)?.destroy(); pet.stop()}
 }
