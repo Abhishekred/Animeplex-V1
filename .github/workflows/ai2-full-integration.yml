@@ -1,0 +1,90 @@
+name: Ai2 full upstream integration
+on:
+  push:
+    branches: [Ai2]
+    paths:
+      - '.github/workflows/ai2-full-integration.yml'
+      - '.github/scripts/ai2-full-integration.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ai2-full-integration
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: github.ref == 'refs/heads/Ai2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ZANGETSU_NO_DISCORD: "1"
+      ZANGETSU_UNSIGNED_APK: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve full filtered upstream integration
+        run: python3 .github/scripts/ai2-full-integration.py
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.7"
+          channel: stable
+          cache: true
+      - name: Resolve Flutter dependencies
+        run: flutter pub get
+      - name: Check application compilation
+        run: flutter build apk --debug
+      - name: Verify protected code and selected integration
+        run: |
+          git diff --exit-code HEAD -- lib/core/profiles lib/features/profiles lib/features/auth lib/features/onboarding lib/core/notify lib/features/notify supabase server/sync
+          flutter test test/features/assistant/yuki_title_test.dart
+      - name: Export validated candidate
+        run: |
+          git bundle create "${RUNNER_TEMP}/ai2-candidate.bundle" refs/heads/ai2-candidate
+          git rev-parse refs/heads/ai2-candidate > "${RUNNER_TEMP}/candidate.sha"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: validated-ai2-candidate
+          path: |
+            ${{ runner.temp }}/ai2-candidate.bundle
+            ${{ runner.temp }}/candidate.sha
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ai2-integration-report
+          path: ${{ runner.temp }}/ai2-integration-report/
+          if-no-files-found: warn
+  publish:
+    needs: integrate
+    if: github.ref == 'refs/heads/Ai2'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: Ai2
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: validated-ai2-candidate
+          path: candidate
+      - name: Publish validated candidate by fast-forward only
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git fetch ./candidate/ai2-candidate.bundle refs/heads/ai2-candidate:refs/heads/ai2-candidate
+          candidate=$(cat candidate/candidate.sha)
+          test "$(git rev-parse ai2-candidate)" = "$candidate"
+          test "$(git rev-parse "$candidate^")" = "$EXPECTED_HEAD"
+          git push origin "$candidate:refs/heads/Ai2"

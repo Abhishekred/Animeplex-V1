@@ -1,0 +1,137 @@
+"""Integrate the requested upstream delta without changing protected account code."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+
+BASE = "38104196e811847549d3ec63339bbf0814e1b855"
+UPSTREAM = "717a99f0e7c443a271289b6c13576755b5090958"
+ORIGINAL = "70c251a4f6369816c05956496f80b6e8e9dd9295"
+REPORT = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "ai2-integration-report"
+REPORT.mkdir(exist_ok=True)
+SKIP = {
+    "0277e5f", "2231e80", "2cb8c39", "0c0c7ca", "722f05e",
+    "ba4cf3f", "ff94bf9", "db88177", "a3e4966", "3a38053",
+    "14a4c7f", "9c43c52", # Profile, account, notification and library changes.
+    "871e989", "785bdcf", "66e92f3", "15dfc76", "8944841",
+    "ba425cf", "c6c3398", "8e37503", "a2b8adf", # Upstream branding/release/defaults.
+}
+PROTECTED = [
+    "lib/core/profiles", "lib/features/profiles", "lib/features/auth",
+    "lib/features/onboarding", "lib/core/notify", "lib/features/notify",
+    "lib/core/supabase", "supabase", "server/sync",
+    "lib/core/admin", "lib/features/admin", "lib/features/assistant",
+    "android/app/src/main/assets/yuki", "test/core/profiles",
+    "test/features/profiles", "test/features/auth",
+    "test/features/settings/settings_account_card_test.dart",
+    "test/features/settings/settings_tv_remote_entry_test.dart",
+    ".github", "README.md", "assets/brand",
+    "lib/core/update/update_service.dart", "lib/features/update/update_dialog.dart",
+    "lib/core/announce/announcement.dart", "lib/features/backup/backup_screen.dart",
+]
+ROOT = Path.cwd()
+def git(*args, cwd=ROOT, data=None, check=True):
+    p = subprocess.run(["git", *args], cwd=cwd, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if check and p.returncode:
+        raise RuntimeError(p.stderr.decode(errors="replace") + p.stdout.decode(errors="replace"))
+    return p
+def out(*args, cwd=ROOT):
+    return git(*args, cwd=cwd).stdout.decode().strip()
+def is_protected(path):
+    return any(path == p or path.startswith(p + "/") for p in PROTECTED) or any(
+        s in path.lower() for s in ("/yuki", "/floatingpet", "/floating_pet")
+    )
+def fail(stage, cwd, error):
+    (REPORT / "failure.txt").write_text(stage + "\n" + str(error) + "\n")
+    (REPORT / "status.txt").write_bytes(git("status", "--short", cwd=cwd, check=False).stdout)
+    (REPORT / "conflicts.txt").write_bytes(git("diff", "--name-only", "--diff-filter=U", cwd=cwd, check=False).stdout)
+    (REPORT / "conflict-diff.txt").write_bytes(git("diff", "--cc", cwd=cwd, check=False).stdout)
+    raise SystemExit(stage + ": " + str(error))
+def restore_path(ref, path, cwd):
+    if git("cat-file", "-e", ref + ":" + path, cwd=cwd, check=False).returncode == 0:
+        git("restore", "--source", ref, "--staged", "--worktree", "--", path, cwd=cwd)
+    else:
+        git("rm", "-f", "--ignore-unmatch", "--", path, cwd=cwd)
+def restore_protected(ref, cwd):
+    paths = set(git("diff", "--cached", "--name-only", "-z", ref, cwd=cwd).stdout.decode().split("\0"))
+    paths |= set(git("diff", "--name-only", "--diff-filter=U", "-z", cwd=cwd).stdout.decode().split("\0"))
+    for path in sorted(p for p in paths if p and is_protected(p)):
+        restore_path(ref, path, cwd)
+def commit_tree(tree, parent, message):
+    return out("commit-tree", tree, "-p", parent, "-m", message)
+
+git("config", "user.name", "AnimePlex integration")
+git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
+head = out("rev-parse", "HEAD")
+if out("branch", "--show-current") not in ("Ai2", ""):
+    raise SystemExit("Only Ai2 integration is authorized")
+# First-parent commits represent the merged PR changes once, not duplicate side commits.
+commits = out("rev-list", "--first-parent", "--reverse", BASE + ".." + UPSTREAM).splitlines()
+if out("rev-parse", commits[0] + "^1") != BASE:
+    raise SystemExit("Pinned baseline is not on upstream first-parent history")
+filtered = Path(tempfile.mkdtemp(prefix="ai2-filtered-"))
+git("worktree", "add", "--detach", str(filtered), BASE)
+log = []
+for sha in commits:
+    message = out("show", "-s", "--format=%s", sha)
+    if sha[:7] in SKIP:
+        log.append("DEFER " + sha + " " + message)
+        continue
+    before = out("rev-parse", "HEAD", cwd=filtered)
+    args = ["cherry-pick", "--no-commit"]
+    if len(out("show", "-s", "--format=%P", sha).split()) > 1:
+        args += ["-m", "1"]
+    result = git(*args, sha, cwd=filtered, check=False)
+    restore_protected(before, filtered)
+    conflicts = out("diff", "--name-only", "--diff-filter=U", cwd=filtered)
+    if conflicts:
+        (REPORT / "replay.txt").write_text("\n".join(log))
+        fail("Upstream replay conflict at " + sha, filtered, result.stderr.decode(errors="replace"))
+    if result.returncode and not out("diff", "--cached", "--name-only", cwd=filtered):
+        # A wholly protected or already-applied change has no remaining delta.
+        log.append("NO DELTA " + sha + " " + message)
+    else:
+        git("commit", "--allow-empty", "-m", message, cwd=filtered)
+        log.append("INCLUDE " + sha + " " + message)
+    git("cherry-pick", "--quit", cwd=filtered, check=False)
+    (REPORT / "replay.txt").write_text("\n".join(log) + "\n")
+
+# Compare the complete filtered upstream tree with the original Ai snapshot
+# using the pinned old main as the explicit common base. This avoids overwriting
+# local additions and avoids replaying earlier partial ports twice.
+ours = commit_tree(out("rev-parse", ORIGINAL + "^{tree}"), BASE, "Original Ai overlay")
+candidate = Path(tempfile.mkdtemp(prefix="ai2-candidate-"))
+git("worktree", "add", "--detach", str(candidate), ours)
+result = git("merge", "--no-commit", "--no-ff", out("rev-parse", "HEAD", cwd=filtered), cwd=candidate, check=False)
+restore_protected(ORIGINAL, candidate)
+if out("diff", "--name-only", "--diff-filter=U", cwd=candidate):
+    fail("Full three-way integration requires conflict resolution", candidate, result.stderr.decode(errors="replace"))
+if result.returncode:
+    print(result.stderr.decode(errors="replace"))
+# Keep original AnimePlex version; do not adopt an upstream release number.
+original_pubspec = out("show", ORIGINAL + ":pubspec.yaml")
+pubspec = candidate / "pubspec.yaml"
+import re
+version = re.search(r"^version: .+$", original_pubspec, re.M)
+if version:
+    pubspec.write_text(re.sub(r"^version: .+$", version.group(), pubspec.read_text(), flags=re.M))
+    git("add", "pubspec.yaml", cwd=candidate)
+# Place the TV remote outside the account section, preserving account layout.
+settings = candidate / "lib/features/settings/settings_screen.dart"
+content = settings.read_text()
+content = content.replace("section: SettingsSection.account,\n        icon: Icons.connected_tv_rounded,", "section: SettingsSection.playback,\n        icon: Icons.connected_tv_rounded,")
+settings.write_text(content)
+git("add", str(settings), cwd=candidate)
+# Preserve the integration workflow itself from the current Ai2 head.
+for path in out("ls-tree", "-r", "--name-only", head, "--", ".github").splitlines():
+    restore_path(head, path, candidate)
+for path in out("diff", "--cached", "--name-only", ORIGINAL, cwd=candidate).splitlines():
+    if is_protected(path) and not path.startswith(".github/"):
+        fail("Protected path changed", candidate, path)
+tree = out("write-tree", cwd=candidate)
+sha = commit_tree(tree, head, "Ai2: complete filtered upstream integration; Profile and Account deferred")
+git("update-ref", "refs/heads/ai2-candidate", sha)
+git("checkout", "--detach", sha)
+(REPORT / "candidate.txt").write_text(sha + "\n")
+print("Candidate:", sha)
