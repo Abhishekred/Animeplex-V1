@@ -39,6 +39,14 @@ jobs:
           cache: true
       - name: Resolve Flutter dependencies
         run: flutter pub get
+      - name: Regenerate localizations from merged translations
+        run: |
+          flutter gen-l10n
+          git add lib/l10n
+          if ! git diff --cached --quiet; then
+            git commit --amend --no-edit
+            git update-ref refs/heads/ai2-candidate HEAD
+          fi
       - name: Check application compilation
         run: flutter build apk --debug
       - name: Verify protected code and selected integration

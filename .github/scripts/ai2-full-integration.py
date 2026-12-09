@@ -164,6 +164,33 @@ for sha in commits:
         # Keep the existing manager unscoped, adding only HTTP capability.
         resolve_exact("lib/core/di/injector.dart", filtered,
                       lambda left, right: "  // Plain-http addons are allowed, same as http streams.\n  final stremioManager = StremioManager(allowHttp: true);\n" if left.strip() == "final stremioManager = StremioManager();" and "allowHttp: true" in right and "ProfileSources" in right else None)
+    if sha.startswith("65f933f"):
+        # TV gets the new list and focus layout, but the account/library tab
+        # reordering behavior is held back and uses the existing default order.
+        import re
+        p = "lib/features/home/my_list_screen_tv.dart"
+        if p in out("diff", "--name-only", "--diff-filter=U", cwd=filtered).splitlines():
+            text = out("show", ":3:" + p, cwd=filtered) + "\n"
+            text = text.replace("import '../../core/profiles/profile_scope.dart';\n", "")
+            text = text.replace("import 'arrange_tabs_screen.dart';\n", "")
+            text, n = re.subn(r"  Future<void> _arrangeTabs\(List<ListCategory> categories\) async \{.*?\n  \}\n\n", "", text, flags=re.S)
+            assert n == 1
+            text, n = re.subn(r"    final orderedIds = isMyList.*?        : tabIds;\n    final selectedId =.*?        : _selectedFilterId;", "    final orderedIds = tabIds;\n    final selectedId = _selectedFilterId;", text, flags=re.S)
+            assert n == 1
+            text = text.replace("          onArrange: isMyList ? () => _arrangeTabs(categories) : null,", "          onArrange: null,")
+            (filtered / p).write_text(text)
+            git("add", p, cwd=filtered)
+        for provider in ("aniyomi", "cloudstream", "zangetsu"):
+            p = f"lib/features/sources/{provider}_sources_screen_tv.dart"
+            def tv_sources(left, right):
+                if "child: ListView(" in left and "child: _tab == 0" in right:
+                    return right
+                if "_ownsPkg" in right and "Hive.box" in left:
+                    return left
+                if not left.strip() and "bool _ownsPkg" in right:
+                    return left
+                return None
+            resolve_exact(p, filtered, tv_sources)
     resolve_localizations(filtered)
     conflicts = out("diff", "--name-only", "--diff-filter=U", cwd=filtered)
     if conflicts:
