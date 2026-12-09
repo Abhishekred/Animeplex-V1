@@ -60,6 +60,60 @@ def restore_protected(ref, cwd):
     paths |= set(git("diff", "--name-only", "--diff-filter=U", "-z", cwd=cwd).stdout.decode().split("\0"))
     for path in sorted(p for p in paths if p and is_protected(p)):
         restore_path(ref, path, cwd)
+
+def resolve_localizations(cwd):
+    import json
+    import re
+    for path in out("diff", "--name-only", "--diff-filter=U", cwd=cwd).splitlines():
+        if not path.startswith("lib/l10n/"):
+            continue
+        if path.endswith(".dart") and Path(path).name.startswith("app_localizations"):
+            # Derived files only; regenerate from merged ARBs after Flutter setup.
+            git("checkout", "--theirs", "--", path, cwd=cwd)
+            git("add", path, cwd=cwd)
+            continue
+        if not path.endswith((".arb", ".json", "untranslated.txt")):
+            continue
+        try:
+            base, ours, theirs = [json.loads(out("show", f":{i}:{path}", cwd=cwd)) for i in (1,2,3)]
+            missing = object()
+            def merge(b, o, t):
+                if o == t: return o
+                if o == b: return t
+                if t == b: return o
+                if isinstance(b, dict) and isinstance(o, dict) and isinstance(t, dict):
+                    result = {}
+                    for key in dict.fromkeys([*t.keys(), *o.keys(), *b.keys()]):
+                        val = merge(b.get(key, missing), o.get(key, missing), t.get(key, missing))
+                        if val is not missing: result[key] = val
+                    return result
+                if isinstance(b, list) and isinstance(o, list) and isinstance(t, list):
+                    # The untranslated report is a generated list of string keys.
+                    if all(isinstance(x, str) for x in [*b,*o,*t]):
+                        return [x for x in dict.fromkeys([*t,*o]) if x not in b or (x in o and x in t)]
+                if isinstance(b, str) and isinstance(o, str) and isinstance(t, str):
+                    if b.replace("Zangetsu","AnimePlex") == o:
+                        return t.replace("Zangetsu","AnimePlex")
+                raise ValueError("Nontrivial localization conflict")
+            merged = merge(base, ours, theirs)
+            (cwd / path).write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
+            git("add", path, cwd=cwd)
+        except (ValueError, RuntimeError, TypeError):
+            pass
+
+def resolve_exact(path, cwd, fn):
+    import re
+    target = cwd / path
+    if not target.exists():
+        return
+    text = target.read_text()
+    text = re.sub(r"^<<<<<<< HEAD\n(.*?)^=======\n(.*?)^>>>>>>> .*?\n",
+                  lambda m: fn(m.group(1), m.group(2)) if fn(m.group(1), m.group(2)) is not None else m.group(0),
+                  text, flags=re.M | re.S)
+    if "<<<<<<<" not in text:
+        target.write_text(text)
+        git("add", path, cwd=cwd)
+
 def commit_tree(tree, parent, message):
     return out("commit-tree", tree, "-p", parent, "-m", message)
 
@@ -102,6 +156,11 @@ for sha in commits:
         if "<<<<<<<" not in text:
             file.write_text(text)
             git("add", p, cwd=filtered)
+    if sha.startswith("4763508"):
+        # existed was consumed only by the deferred profile ownership claim.
+        resolve_exact("lib/core/provider/cloudstream_provider.dart", filtered,
+                      lambda left, right: left if not left.strip() and right.strip() == "final existed = csRepoUrlIsInstalled(_repos, url);" else None)
+    resolve_localizations(filtered)
     conflicts = out("diff", "--name-only", "--diff-filter=U", cwd=filtered)
     if conflicts:
         (REPORT / "replay.txt").write_text("\n".join(log))
@@ -123,6 +182,13 @@ candidate = Path(tempfile.mkdtemp(prefix="ai2-candidate-"))
 git("worktree", "add", "--detach", str(candidate), ours)
 result = git("merge", "--no-commit", "--no-ff", out("rev-parse", "HEAD", cwd=filtered), cwd=candidate, check=False)
 restore_protected(ORIGINAL, candidate)
+resolve_localizations(candidate)
+# The original app version is retained even if upstream's version conflicts.
+if "pubspec.yaml" in out("diff", "--name-only", "--diff-filter=U", cwd=candidate).splitlines():
+    import re
+    p = "pubspec.yaml"
+    original = out("show", ORIGINAL + ":" + p)
+    resolve_exact(p, candidate, lambda left, right: left if left.strip().startswith("version:") and right.strip().startswith("version:") and len(left.strip().splitlines()) == len(right.strip().splitlines()) == 1 else None)
 if out("diff", "--name-only", "--diff-filter=U", cwd=candidate):
     fail("Full three-way integration requires conflict resolution", candidate, result.stderr.decode(errors="replace"))
 if result.returncode:
