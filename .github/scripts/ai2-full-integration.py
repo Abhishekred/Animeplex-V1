@@ -47,6 +47,8 @@ def fail(stage, cwd, error):
     (REPORT / "status.txt").write_bytes(git("status", "--short", cwd=cwd, check=False).stdout)
     (REPORT / "conflicts.txt").write_bytes(git("diff", "--name-only", "--diff-filter=U", cwd=cwd, check=False).stdout)
     (REPORT / "conflict-diff.txt").write_bytes(git("diff", "--cc", cwd=cwd, check=False).stdout)
+    print((REPORT / "conflicts.txt").read_text())
+    print((REPORT / "conflict-diff.txt").read_text())
     raise SystemExit(stage + ": " + str(error))
 def restore_path(ref, path, cwd):
     if git("cat-file", "-e", ref + ":" + path, cwd=cwd, check=False).returncode == 0:
