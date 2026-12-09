@@ -228,6 +228,16 @@ def main_dart(l,r):
     return None
 resolve_exact("lib/main.dart", candidate, main_dart)
 
+# Profile ownership requires the new CloudStream imports.
+resolve_exact("lib/core/provider/cloudstream_provider.dart", candidate,
+    lambda l,r: r if not l.strip() and "profile_scope.dart" in r and "profile_sources.dart" in r else None)
+# AnimePlex intentionally replaced onboarding with its own splash/guest flow.
+# The new forgot-password dialog is in auth_screens.dart (the actual login).
+# Do not resurrect the unused upstream onboarding page.
+p = "lib/features/onboarding/onboarding_pages.dart"
+if p in out("diff", "--name-only", "--diff-filter=U", cwd=candidate).splitlines():
+    restore_path(ORIGINAL, p, candidate)
+
 if out("diff", "--name-only", "--diff-filter=U", cwd=candidate):
     fail("Full three-way integration requires conflict resolution", candidate, result.stderr.decode(errors="replace"))
 if result.returncode:
