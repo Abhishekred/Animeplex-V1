@@ -191,6 +191,10 @@ for sha in commits:
                     return left
                 return None
             resolve_exact(p, filtered, tv_sources)
+    if sha.startswith("bc29eb3"):
+        # Source warm-up ordering does not need the deferred profile registry.
+        resolve_exact("lib/core/provider/provider_registry.dart", filtered,
+                      lambda left, right: right.replace("getAllInstalled()", "getAll()") if "getAll()" in left and "preferredSourceId" in right and "getAllInstalled()" in right else None)
     resolve_localizations(filtered)
     conflicts = out("diff", "--name-only", "--diff-filter=U", cwd=filtered)
     if conflicts:
