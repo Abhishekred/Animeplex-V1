@@ -19,12 +19,11 @@ class _YukiViewerScreenState extends State<YukiViewerScreen> {
     if (_busy) return;
     setState(() { _busy = true; _error = null; });
     try {
-      final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom, allowedExtensions: ['vrm'], withData: true);
-      if (result == null || !mounted) return;
-      final file = result.files.single;
-      final bytes = file.bytes;
-      if (bytes == null || bytes.length < 12 || bytes.length > 100 * 1024 * 1024 ||
+      final file = await FilePicker.pickFile(
+        type: FileType.custom, allowedExtensions: ['vrm']);
+      if (file == null || !mounted) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.length < 12 || bytes.length > 100 * 1024 * 1024 ||
           ascii.decode(bytes.take(4).toList(), allowInvalid: true) != 'glTF') {
         throw const FormatException('Select a valid VRM file under 100 MB.');
       }
