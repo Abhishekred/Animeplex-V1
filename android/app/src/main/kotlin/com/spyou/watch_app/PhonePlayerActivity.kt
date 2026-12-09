@@ -433,12 +433,14 @@ class PhonePlayerActivity : Activity() {
         val previous = dockView ?: playerView
         dockView = view
         PlayerView.switchTargetView(activePlayer, previous, view)
+        scheduleSoftwareSurfaceRefresh()
     }
 
     internal fun detachDockView(view: PlayerView) {
         if (dockView !== view) return
         dockView = null
         player?.let { PlayerView.switchTargetView(it, view, playerView) }
+        scheduleSoftwareSurfaceRefresh()
     }
 
     internal fun dockCommand(command: String): Boolean {
@@ -872,8 +874,12 @@ class PhonePlayerActivity : Activity() {
             // Force cues onto the user's vertical Position (0=top … 100=bottom).
             // Bottom padding alone can't do this: most VTT/SRT cues set their
             // own line and ignore it. Same helper the TV player uses.
-            override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
-                renderSubtitleCues(cueGroup.cues)
+            override fun onEvents(source: Player, events: Player.Events) {
+                // PlayerView writes the raw cues in onCues, including after a
+                // seek. Apply styling after all individual callbacks finish.
+                if (player === source && events.contains(Player.EVENT_CUES)) {
+                    renderSubtitleCues(source.currentCues.cues)
+                }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -1505,6 +1511,12 @@ class PhonePlayerActivity : Activity() {
         seekBar.layoutParams = seekParams
         seek.thumb = getDrawable(if (mini) R.drawable.phone_watch_seek_thumb else R.drawable.phone_player_seek_thumb)
         seek.progressDrawable = getDrawable(if (mini) R.drawable.phone_watch_seek_track else R.drawable.phone_player_seek_track)
+        // The buffered line, drawn rounded at both ends (the XML clip cut it flat).
+        (seek.progressDrawable.mutate() as? android.graphics.drawable.LayerDrawable)
+            ?.setDrawableByLayerId(
+                android.R.id.secondaryProgress,
+                RoundedLevelDrawable(getColor(R.color.phone_player_buffered), dp(if (mini) 3 else 6)),
+            )
         val radius = seek.thumb.intrinsicWidth / 2
         seek.setPadding(radius, dp(if (mini) 7 else 6), radius, dp(if (mini) 7 else 6))
         seek.thumbOffset = radius
@@ -3194,6 +3206,23 @@ class PhonePlayerActivity : Activity() {
         return true
     }
 
+    /**
+     * The FFmpeg (software) video renderer remembers its output surface by a JNI
+     * handle. After the surface is swapped (mini player, PiP, restore) the new one
+     * can carry the same handle, so it keeps drawing into the dead surface and the
+     * picture stays black with no error. A fresh player forgets the old surface.
+     * Hardware decode isn't affected. Waits a moment so the swap has settled.
+     */
+    private val refreshSoftwareSurface = Runnable {
+        if (isFinishing || isDestroyed) return@Runnable
+        if ((decoderOverride ?: defaultDecoderMode) == "sw") switchDecoder("sw")
+    }
+
+    private fun scheduleSoftwareSurfaceRefresh() {
+        handler.removeCallbacks(refreshSoftwareSurface)
+        handler.postDelayed(refreshSoftwareSurface, 400L)
+    }
+
     private fun replaceDecoderPlayer(mode: String): ExoPlayer {
         val previous = checkNotNull(player)
         val target = dockView ?: playerView
@@ -4276,6 +4305,9 @@ class PhonePlayerActivity : Activity() {
         if (d > 0) {
             val pos = p.currentPosition
             syncSkipSegments(p, pos, d)
+            // The lighter section of the bar: how far ahead of you is already
+            // downloaded, like the mpv player's buffered line.
+            seek.secondaryProgress = (p.bufferedPosition * 1000 / d).toInt().coerceIn(0, 1000)
             if (!scrubbing) {
                 // Keep the drawable at the current position when rotation replaces the track.
                 seek.progress = (pos * 1000 / d).toInt().coerceIn(0, 1000)
@@ -4529,6 +4561,7 @@ class PhonePlayerActivity : Activity() {
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        scheduleSoftwareSurfaceRefresh()
         // The app behind a PiP window is live and visible; it must not stay frozen.
         PhonePlayerBridge.channel?.invokeMethod(
             "playerPip",
