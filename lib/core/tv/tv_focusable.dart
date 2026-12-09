@@ -406,36 +406,47 @@ class _TvFocusableState extends State<TvFocusable> {
         focused: _focused,
         onTap: _activate,
         onLongPress: widget.onLongPress,
-        child: Focus(
-          focusNode: widget.focusNode,
-          autofocus: widget.autofocus,
-          onKeyEvent: _onKey,
-          onFocusChange: (f) {
-            setState(() => _focused = f);
-            if (f) {
-              Scrollable.ensureVisible(
-                context,
-                alignment: widget.focusScrollAlignment,
-                duration: const Duration(milliseconds: 200),
-              );
-            } else {
-              _okHeld = false;
-              _cancelLongPressTimer();
-            }
+        // Companion remote select uses the same deduplicated activation.
+        child: Actions(
+          actions: {
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                _activate();
+                return null;
+              },
+            ),
           },
-          // Touch support: some Android TVs / TV boxes have a touchscreen. A
-          // physical tap fires the same single, deduped action as the remote's
-          // OK/Enter (via [_activate]). Remote-only TVs never emit touch events,
-          // so this is completely inert there — the D-pad path is untouched. A
-          // scroll drag beats the tap in the gesture arena, so lists still
-          // scroll. excludeFromSemantics: the outer Semantics already exposes
-          // the tap to TalkBack, so this must not add a second, unlabeled node.
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            excludeFromSemantics: true,
-            onTap: _activate,
-            onLongPress: widget.onLongPress,
-            child: box,
+          child: Focus(
+            focusNode: widget.focusNode,
+            autofocus: widget.autofocus,
+            onKeyEvent: _onKey,
+            onFocusChange: (f) {
+              setState(() => _focused = f);
+              if (f) {
+                Scrollable.ensureVisible(
+                  context,
+                  alignment: widget.focusScrollAlignment,
+                  duration: const Duration(milliseconds: 200),
+                );
+              } else {
+                _okHeld = false;
+                _cancelLongPressTimer();
+              }
+            },
+            // Touch support: some Android TVs / TV boxes have a touchscreen. A
+            // physical tap fires the same single, deduped action as the remote's
+            // OK/Enter (via [_activate]). Remote-only TVs never emit touch events,
+            // so this is completely inert there — the D-pad path is untouched. A
+            // scroll drag beats the tap in the gesture arena, so lists still
+            // scroll. excludeFromSemantics: the outer Semantics already exposes
+            // the tap to TalkBack, so this must not add a second, unlabeled node.
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTap: _activate,
+              onLongPress: widget.onLongPress,
+              child: box,
+            ),
           ),
         ),
       ),
