@@ -224,6 +224,69 @@ if "pubspec.yaml" in out("diff", "--name-only", "--diff-filter=U", cwd=candidate
     p = "pubspec.yaml"
     original = out("show", ORIGINAL + ":" + p)
     resolve_exact(p, candidate, lambda left, right: left if left.strip().startswith("version:") and right.strip().startswith("version:") and len(left.strip().splitlines()) == len(right.strip().splitlines()) == 1 else None)
+
+# Reviewed overlapping hunks from the pinned original Ai and filtered upstream.
+# Keep app ID, admin selection and catalogue fallback, donation suppression,
+# and Yuki integration while adding the new remote and playback APIs.
+resolve_exact("android/app/build.gradle.kts", candidate,
+    lambda l,r: r.replace('applicationId = "com.spyou.watch_app"', 'applicationId = "com.animeplex_v1"') if 'applicationId = "com.animeplex_v1"' in l and "testInstrumentationRunner" in r else None)
+resolve_exact("android/app/src/main/AndroidManifest.xml", candidate,
+    lambda l,r: l+r if ("MODIFY_AUDIO_SETTINGS" in l and "BLUETOOTH_SCAN" in r) or ("YukiService" in l and "RemoteConnectionService" in r) else None)
+manifest = candidate / "android/app/src/main/AndroidManifest.xml"
+if "<<<<<<<" not in manifest.read_text():
+    text = manifest.read_text()
+    text = text.replace('        <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>\n', "")
+    manifest.write_text(text)
+    git("add", "android/app/src/main/AndroidManifest.xml", cwd=candidate)
+def main_activity(l,r):
+    if "ExtensionDonationDialogs.install" in l and "AudioServicePlugin.getFlutterEngine" in r:
+        return l+r
+    if "animeplex/yuki" in l and "configuredEngine" in r and "CompanionReceiver.channel" in r:
+        # The audio_service cached engine already registers generated plugins.
+        # Finish the companion handler, then keep the custom assistant channel.
+        return r+"        }\n"+l[l.index("        val assistant ="):]
+    return None
+resolve_exact("android/app/src/main/kotlin/com/spyou/watch_app/MainActivity.kt", candidate, main_activity)
+resolve_exact("android/app/src/main/kotlin/com/spyou/watch_app/PhonePlayerActivity.kt", candidate,
+    lambda l,r: l.replace("30_000L", "65_000L") if "EXTRA_CATALOGUE_FALLBACK" in l and "65_000L" in r else None)
+def tv_activity(l,r):
+    if "EXTRA_CATALOGUE_FALLBACK" in l and "65_000L" in r:
+        return l.replace("30_000L","65_000L")
+    if "EXTRA_CATALOGUE_FALLBACK" in l and "fun nextUntried()" in r and "fun settle(next: Int)" in r:
+        return r.replace("        handler.postDelayed(timeout, 30_000L)\n", l[:l.index("        fetchSources {")],1)
+    return None
+resolve_exact("android/app/src/main/kotlin/com/spyou/watch_app/TvPlayerActivity.kt", candidate, tv_activity)
+resolve_exact("android/app/src/main/kotlin/com/spyou/watch_app/cloudstream/PluginHost.kt", candidate,
+    lambda l,r: l[:l.index("            val registered =")]+r if "PhisherDonationBlocker.suppressManager" in l and "registeredCount" in r else None)
+resolve_exact("ios/Runner/Info.plist", candidate,
+    lambda l,r: l+r if "<string>animeplex</string>" in l and "<string>zangetsu-remote</string>" in r else None)
+def home_source(l,r):
+    if "UserRuntimeControls.maySelect" in l and "HomeCataloguePrefs.sourceIdFor(mode)" in r:
+        return l[:l.index("    if (sourceId == _sourceCatalogueSourceId)")]+r+"    // Keep the playback and Home source aligned on explicit selection.\n    sl<ActiveSourceCubit>().setSource(sourceId);\n"
+    return None
+resolve_exact("lib/features/home/home_screen.dart", candidate, home_source)
+resolve_exact("lib/features/home/source_catalogue_home_content.dart", candidate,
+    lambda l,r: l if "final occurrences" in l and "final seen" in r else None)
+# The About page's upstream donation links remain disabled, as on AnimePlex.
+resolve_exact("lib/features/settings/settings_about.dart", candidate,
+    lambda l,r: l if not l.strip() and ("ContributorsScreen" in r or "DonateScreen" in r) else None)
+def shell(l,r):
+    if "_toggleAnimeMovieCatalogue" in l and "void _onTabSelected(DockTab tab, [BuildContext? originContext])" in r:
+        return l.replace("void _onTabSelected(DockTab tab) {","void _onTabSelected(DockTab tab, [BuildContext? originContext]) {")
+    if "movieToggleNext" in l and "profileTabKey" in r:
+        return l+r
+    if "ValueChanged<DockTab> onSelected" in l and "void Function(DockTab, [BuildContext? originContext]) onSelected" in r:
+        return r+"  final bool movieToggleNext;\n"
+    return None
+resolve_exact("lib/features/shell/root_shell.dart", candidate, shell)
+def main_dart(l,r):
+    if "AdminControlsSync.refresh()" in l and "_resumeWork = Timer" in r:
+        return r.replace("        _syncOnResume();\n","        _syncOnResume();\n        unawaited(AdminControlsSync.refresh());\n")
+    if "completeOnboardingSilently" in l and "CompanionCatalogue.bind()" in r:
+        return l+"    }\n"+r
+    return None
+resolve_exact("lib/main.dart", candidate, main_dart)
+
 if out("diff", "--name-only", "--diff-filter=U", cwd=candidate):
     fail("Full three-way integration requires conflict resolution", candidate, result.stderr.decode(errors="replace"))
 if result.returncode:
