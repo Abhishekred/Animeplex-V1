@@ -86,6 +86,22 @@ for sha in commits:
         args += ["-m", "1"]
     result = git(*args, sha, cwd=filtered, check=False)
     restore_protected(before, filtered)
+    if sha.startswith("306ccce"):
+        # The new Updates tab is independent of per-profile source ownership.
+        # Keep the old global install API instead of introducing the held claim flag.
+        p = "lib/features/sources/aniyomi_sources_screen_phone.dart"
+        file = filtered / p
+        import re
+        text = file.read_text()
+        def resolve_ani(match):
+            left, right = match.group(1), match.group(2)
+            if ".installFromRepo(update.entry, manager: sl<AniyomiManager>())" in left and "claim: false" in right:
+                return left
+            return match.group(0)
+        text = re.sub(r"^<<<<<<< HEAD\n(.*?)^=======\n(.*?)^>>>>>>> .*?\n", resolve_ani, text, flags=re.M | re.S)
+        if "<<<<<<<" not in text:
+            file.write_text(text)
+            git("add", p, cwd=filtered)
     conflicts = out("diff", "--name-only", "--diff-filter=U", cwd=filtered)
     if conflicts:
         (REPORT / "replay.txt").write_text("\n".join(log))
