@@ -256,6 +256,8 @@ for path in out("ls-tree", "-r", "--name-only", head, "--", ".github", "cloudfla
 for path in out("diff", "--cached", "--name-only", ORIGINAL, cwd=candidate).splitlines():
     if is_protected(path) and not path.startswith((".github/", "cloudflare/")):
         fail("Protected path changed", candidate, path)
+# Apply the AnimePlex-specific routing and regression fix to the merged source.
+git("apply", "--index", str(ROOT / ".github/scripts/ai2-account-sync.patch"), cwd=candidate)
 tree = out("write-tree", cwd=candidate)
 sha = commit_tree(tree, head, "Ai2: integrate Profile, Account, source ownership and notification sync using AnimePlex infrastructure")
 git("update-ref", "refs/heads/ai2-candidate", sha)

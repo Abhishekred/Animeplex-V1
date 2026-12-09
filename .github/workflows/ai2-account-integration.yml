@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/ai2-account-integration.yml'
       - '.github/scripts/ai2-account-integration.py'
+      - '.github/scripts/ai2-account-sync.patch'
   workflow_dispatch:
 permissions:
   contents: read

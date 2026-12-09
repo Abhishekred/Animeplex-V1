@@ -1,0 +1,167 @@
+diff --git a/lib/core/di/injector.dart b/lib/core/di/injector.dart
+index 78ce8828..19cf03d7 100644
+--- a/lib/core/di/injector.dart
++++ b/lib/core/di/injector.dart
+@@ -286,18 +286,10 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
+         )
+       : sl<SupabaseService>().currentUserId();
+ 
+-  // Supabase issues auth tokens; cloud data requests use our pinned Cloudflare Worker.
+-  final endpoint = Uri.tryParse(Environment.vpsSyncUrl);
+-  if (endpoint == null ||
+-      endpoint.scheme != 'https' ||
+-      endpoint.host.isEmpty ||
+-      endpoint.userInfo.isNotEmpty ||
+-      endpoint.hasQuery ||
+-      endpoint.hasFragment) {
+-    throw StateError('Cloudflare sync endpoint must be a valid HTTPS URL');
+-  }
+-  final vpsClient = PostgrestClient(
+-    endpoint.toString().replaceFirst(RegExp(r'/$'), ''),
++  // Account tables and RPCs share the same Supabase project as Auth and admin.
++  final accountDataClient = PostgrestClient(
++    '${Environment.supabaseUrl}/rest/v1',
++    headers: const {'apikey': Environment.supabaseAnonKey},
+   );
+   String? cloudAccessToken() =>
+       sl<SupabaseService>().client.auth.currentSession?.accessToken;
+@@ -308,7 +300,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
+     ViewerProfileStore(
+       remote: ViewerProfileRemote(
+         sl<SupabaseService>(),
+-        vpsClient: vpsClient,
++        vpsClient: accountDataClient,
+         accessToken: cloudAccessToken,
+       ),
+       currentUserId: currentUserId,
+@@ -329,14 +321,14 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
+   );
+   sl.registerSingleton<ProfileLockStore>(
+     SyncedProfileLockStore(
+-      remote: PostgrestProfileLockRemote(vpsClient, cloudAccessToken),
++      remote: PostgrestProfileLockRemote(accountDataClient, cloudAccessToken),
+       currentUserId: currentUserId,
+       isOffline: isOffline,
+       onGrantsChanged: (grants) {
+         if (grants.isEmpty) {
+-          vpsClient.headers.remove('x-profile-grants');
++          accountDataClient.headers.remove('x-profile-grants');
+         } else {
+-          vpsClient.headers['x-profile-grants'] = jsonEncode(grants);
++          accountDataClient.headers['x-profile-grants'] = jsonEncode(grants);
+         }
+       },
+       isolateGuestData: () => sl<ViewerProfileStore>().isolateGuestData(),
+@@ -369,7 +361,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
+       currentUserId,
+       remote: HistoryRemote(
+         sl<SupabaseService>(),
+-        vpsClient: vpsClient,
++        vpsClient: accountDataClient,
+         accessToken: cloudAccessToken,
+       ),
+       currentProfileId: currentProfileId,
+@@ -383,7 +375,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
+       currentUserId,
+       remote: ReadingHistoryRemote(
+         sl<SupabaseService>(),
+-        vpsClient: vpsClient,
++        vpsClient: accountDataClient,
+         accessToken: cloudAccessToken,
+       ),
+       currentProfileId: currentProfileId,
+@@ -411,7 +403,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
+     CategoryStore(
+       remote: CategoryRemote(
+         sl<SupabaseService>(),
+-        vpsClient: vpsClient,
++        vpsClient: accountDataClient,
+         accessToken: cloudAccessToken,
+       ),
+       currentUserId: currentUserId,
+@@ -427,7 +419,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
+     SeriesGroupStore(
+       remote: SeriesGroupRemote(
+         sl<SupabaseService>(),
+-        vpsClient: vpsClient,
++        vpsClient: accountDataClient,
+         accessToken: cloudAccessToken,
+       ),
+       currentUserId: currentUserId,
+@@ -440,7 +432,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
+       currentUserId,
+       remote: MyListRemote(
+         sl<SupabaseService>(),
+-        vpsClient: vpsClient,
++        vpsClient: accountDataClient,
+         accessToken: cloudAccessToken,
+       ),
+       currentProfileId: currentProfileId,
+@@ -455,7 +447,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
+       sl<SupabaseService>(),
+       remote: BackupRemote(
+         sl<SupabaseService>(),
+-        vpsClient: vpsClient,
++        vpsClient: accountDataClient,
+         accessToken: cloudAccessToken,
+       ),
+     ),
+@@ -1097,7 +1089,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
+   await stremioManager.ensureDefaultMetadata();
+   sl.registerSingleton<StremioManager>(stremioManager);
+   final stremioRemote = StremioRemote(
+-    endpoint: endpoint,
++    endpoint: Uri.parse(Environment.vpsSyncUrl),
+     accessToken: cloudAccessToken,
+     currentUserId: currentUserId,
+   );
+@@ -1197,7 +1189,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
+     NotifySync(
+       remote: CloudNotifyRemote(
+         sl<SupabaseService>(),
+-        vpsClient: vpsClient,
++        vpsClient: accountDataClient,
+         accessToken: cloudAccessToken,
+       ),
+       subscriptions: sl<SubscriptionStore>(),
+diff --git a/lib/main.dart b/lib/main.dart
+index e89d2157..1d2e39c6 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -238,7 +238,7 @@ Future<void> main() async {
+       // When the probe says offline, boot stays local-only; the retry loop,
+       // resume sync, and lock-status cache cover the reconnect.
+       final bootOffline = await probeBootOffline(
+-        host: Uri.tryParse(Environment.vpsSyncUrl)?.host ?? '',
++        host: Uri.parse(Environment.supabaseUrl).host,
+       );
+       final authDecision = await authRouteFuture;
+       AuthRoute.active = authDecision.route;
+diff --git a/test/core/notify/notify_sync_test.dart b/test/core/notify/notify_sync_test.dart
+index 8d3df3d6..bd345705 100644
+--- a/test/core/notify/notify_sync_test.dart
++++ b/test/core/notify/notify_sync_test.dart
+@@ -172,13 +172,21 @@ void main() {
+     });
+ 
+     test('another phone\'s unsubscribe removes it here', () async {
+-      await subs.add(sub('a', at: 1000));
++      // add() stamps the real time. Restore a known earlier subscription so
++      // the remote unsubscribe is later regardless of when this test runs.
++      await subs.put(sub('a', at: now.millisecondsSinceEpoch));
+       final sync = make();
+       await sync.reconcile();
+       cloud.subs.values.single['deleted_at'] = '2026-11-29T13:00:00.000Z';
+       await sync.reconcile();
+       expect(subs.all(), isEmpty);
+-      expect(subs.removedAt('ani:1', 'a'), isNotNull);
++      expect(
++        subs.removedAt('ani:1', 'a'),
++        DateTime.utc(2026, 11, 29, 13).millisecondsSinceEpoch,
++      );
++      await sync.reconcile();
++      expect(subs.all(), isEmpty);
++      expect(cloud.subs.values.single['deleted_at'], isNotNull);
+     });
+ 
+     test('subscribing AFTER the account\'s unsubscribe wins', () async {
