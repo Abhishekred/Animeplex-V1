@@ -6,6 +6,7 @@ const TABLES = new Set([
   'list_categories', 'profile_list_categories', 'mylist_categories',
   'profile_mylist_categories', 'mylist_sync_clock', 'mylist_sync_tombstones',
   'reading_history', 'profile_reading_history', 'viewer_profiles', 'backups',
+  'notifications', 'subscriptions', 'viewer_profile_deletions',
 ]);
 const JSON_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
@@ -92,6 +93,12 @@ async function forwardRest(request, env, url, path) {
   const isRpc = path === 'rpc/profile_lock';
   if (isRpc ? request.method !== 'POST' : !TABLES.has(path)) {
     throw new Problem(404, 'Not found');
+  }
+  if (path === 'viewer_profile_deletions' && !['GET','HEAD'].includes(request.method)) {
+    throw new Problem(405, 'Method not allowed');
+  }
+  if (['notifications','subscriptions'].includes(path) && request.method === 'DELETE') {
+    throw new Problem(405, 'Use soft deletion');
   }
   const endpoint = env.SUPABASE_URL + '/rest/v1/' + path + url.search;
   const upstream = await fetch(endpoint, {

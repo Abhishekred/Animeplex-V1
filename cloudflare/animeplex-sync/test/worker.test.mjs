@@ -147,3 +147,19 @@ test('KLIPY fails closed without rate limiter', async () => {
     assert.equal(res.status, 503);
   });
 });
+
+test('account sync routes preserve JWT and block hard deletions', async () => {
+  for (const table of ['notifications','subscriptions','viewer_profile_deletions']) {
+    await withFetch(async (url, options) => {
+      assert.equal(new URL(url).pathname, '/rest/v1/' + table);
+      assert.equal(options.headers.get('authorization'), 'Bearer ' + token);
+      return new Response('[]', {status:200});
+    }, async () => {
+      assert.equal((await call('/'+table)).status, 200);
+      assert.equal((await call('/'+table,'DELETE')).status,405);
+      const anonymous = await worker.fetch(new Request('https://staging.example/'+table), env);
+      assert.equal(anonymous.status,401);
+      if (table === 'viewer_profile_deletions') assert.equal((await call('/'+table,'POST',{})).status,405);
+    });
+  }
+});
