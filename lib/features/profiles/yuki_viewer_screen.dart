@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:path_provider/path_provider.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -15,6 +18,35 @@ class _YukiViewerScreenState extends State<YukiViewerScreen> {
   String? _error;
   String? _name;
 
+  @override
+  void initState() {
+    super.initState();
+    _restore();
+  }
+
+  Future<Directory> _storage() async {
+    final root = await getApplicationSupportDirectory();
+    return Directory('${root.path}/profile_yuki')..createSync(recursive: true);
+  }
+
+  Future<void> _restore() async {
+    setState(() => _busy = true);
+    try {
+      final dir = await _storage();
+      final model = File('${dir.path}/selected.vrm');
+      final name = File('${dir.path}/name.txt');
+      if (await model.exists()) {
+        final bytes = await model.readAsBytes();
+        final label = await name.exists() ? await name.readAsString() : 'selected.vrm';
+        if (mounted) await _load(bytes, label);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _pick() async {
     if (_busy) return;
     setState(() { _busy = true; _error = null; });
@@ -27,6 +59,20 @@ class _YukiViewerScreenState extends State<YukiViewerScreen> {
           ascii.decode(bytes.take(4).toList(), allowInvalid: true) != 'glTF') {
         throw const FormatException('Select a valid VRM file under 100 MB.');
       }
+      final dir = await _storage();
+      final pending = File('${dir.path}/selected.tmp');
+      await pending.writeAsBytes(bytes, flush: true);
+      await pending.rename('${dir.path}/selected.vrm');
+      await File('${dir.path}/name.txt').writeAsString(file.name);
+      if (mounted) await _load(bytes, file.name);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _load(Uint8List bytes, String name) async {
       final encoded = base64Encode(bytes);
       late final WebViewController controller;
       controller = WebViewController()
@@ -46,13 +92,8 @@ class _YukiViewerScreenState extends State<YukiViewerScreen> {
           } else { setState(() => _error = message.message == 'ready' ? null : message.message); }
         });
       if (!mounted) return;
-      setState(() { _controller = controller; _name = file.name; });
+      setState(() { _controller = controller; _name = name; });
       await controller.loadRequest(Uri.parse('file:///android_asset/yuki/viewer.html'));
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
   }
 
   @override
