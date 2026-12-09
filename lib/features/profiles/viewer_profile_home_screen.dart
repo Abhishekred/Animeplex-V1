@@ -18,6 +18,7 @@ import '../settings/settings_route.dart';
 import '../settings/settings_screen.dart';
 import 'viewer_profile_editor_screen.dart';
 import 'viewer_profiles_screen.dart';
+import 'yuki_viewer_screen.dart';
 
 class ViewerProfileHomeScreen extends StatelessWidget {
   const ViewerProfileHomeScreen({
@@ -421,10 +422,7 @@ class ViewerProfileHomeScreen extends StatelessWidget {
       hint: 'Open Yuki',
       onTap: () => Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
-          builder: (_) => Scaffold(
-            backgroundColor: AppColors.bg,
-            appBar: AppBar(title: const Text('Yuki')),
-          ),
+          builder: (_) => const YukiViewerScreen(),
         ),
       ),
     ),
