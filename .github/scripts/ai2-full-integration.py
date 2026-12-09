@@ -305,6 +305,27 @@ content = settings.read_text()
 content = content.replace("section: SettingsSection.account,\n        icon: Icons.connected_tv_rounded,", "section: SettingsSection.playback,\n        icon: Icons.connected_tv_rounded,")
 settings.write_text(content)
 git("add", str(settings), cwd=candidate)
+# Adapt the remaining profile-only calls diagnosed by Flutter compilation.
+injector = candidate / "lib/core/di/injector.dart"
+text = injector.read_text()
+assert "getAllInstalled()" in text
+injector.write_text(text.replace("getAllInstalled()", "getAll()"))
+git("add", str(injector), cwd=candidate)
+for provider in ("aniyomi", "cloudstream", "mangayomi", "zangetsu"):
+    path = candidate / f"lib/features/sources/{provider}_sources_screen_tv.dart"
+    text = path.read_text()
+    # These are the upstream per-profile banner slots only. Existing
+    # AnimePlex admin restrictions are not changed.
+    text = text.replace("const LockedSourcesBanner()", "const SizedBox.shrink()")
+    path.write_text(text)
+    git("add", str(path), cwd=candidate)
+lnreader = candidate / "lib/features/sources/lnreader_sources_screen.dart"
+text = lnreader.read_text()
+text = text.replace("sl<LnReaderManager>().installedMetas()", "sl<LnReaderExtensionService>().installed()")
+text = text.replace("sl<LnReaderManager>().install(n)", "sl<LnReaderExtensionService>().install(n)")
+lnreader.write_text(text)
+git("add", str(lnreader), cwd=candidate)
+
 # Preserve the integration workflow itself from the current Ai2 head.
 for path in out("ls-tree", "-r", "--name-only", head, "--", ".github").splitlines():
     restore_path(head, path, candidate)
