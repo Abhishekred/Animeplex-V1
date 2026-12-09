@@ -160,6 +160,10 @@ for sha in commits:
         # existed was consumed only by the deferred profile ownership claim.
         resolve_exact("lib/core/provider/cloudstream_provider.dart", filtered,
                       lambda left, right: left if not left.strip() and right.strip() == "final existed = csRepoUrlIsInstalled(_repos, url);" else None)
+    if sha.startswith("76da188"):
+        # Keep the existing manager unscoped, adding only HTTP capability.
+        resolve_exact("lib/core/di/injector.dart", filtered,
+                      lambda left, right: "  // Plain-http addons are allowed, same as http streams.\n  final stremioManager = StremioManager(allowHttp: true);\n" if left.strip() == "final stremioManager = StremioManager();" and "allowHttp: true" in right and "ProfileSources" in right else None)
     resolve_localizations(filtered)
     conflicts = out("diff", "--name-only", "--diff-filter=U", cwd=filtered)
     if conflicts:
