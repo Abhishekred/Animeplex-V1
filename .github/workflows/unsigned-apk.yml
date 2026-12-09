@@ -57,6 +57,8 @@ jobs:
           cp avatar.js "$temp_dir/avatar.js"
           npm install --prefix "$temp_dir" --no-audit --no-fund three@0.180.0 @pixiv/three-vrm@3.4.2 @pixiv/three-vrm-animation@3.4.2 esbuild@0.25.10
           "$temp_dir/node_modules/.bin/esbuild" "$temp_dir/avatar.js" --bundle --format=esm --minify --outfile=bundle.js
+          cp viewer.js "$temp_dir/viewer.js"
+          "$temp_dir/node_modules/.bin/esbuild" "$temp_dir/viewer.js" --bundle --format=iife --minify --outfile=viewer.bundle.js
 
       - name: Package verified offline Yuki motion clips
         working-directory: android/app/src/main/assets/yuki
