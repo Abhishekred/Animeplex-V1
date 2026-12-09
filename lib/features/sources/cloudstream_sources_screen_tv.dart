@@ -351,11 +351,11 @@ class _CsScreenTvInstalledListState extends State<_CsScreenTvInstalledList> {
         itemCount: lines.length + 1,
         itemBuilder: (context, i) {
           if (i == 0) {
-            if (lines.isNotEmpty) return const SizedBox.shrink();
+            if (lines.isNotEmpty) return const LockedSourcesBanner();
             final query = widget.query.trim();
             return Column(
               children: [
-                const SizedBox.shrink(),
+                const LockedSourcesBanner(),
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: EmptyState(
@@ -887,10 +887,10 @@ class _CsScreenTvReposListState extends State<_CsScreenTvReposList> {
         itemCount: lines.length + 1,
         itemBuilder: (context, i) {
           if (i == 0) {
-            if (lines.isNotEmpty) return const SizedBox.shrink();
+            if (lines.isNotEmpty) return const LockedSourcesBanner();
             return Column(
               children: [
-                const SizedBox.shrink(),
+                const LockedSourcesBanner(),
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: EmptyState(

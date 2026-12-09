@@ -1,6 +1,11 @@
+import 'package:watch_app/core/notify/notify_sync.dart';
+import 'package:watch_app/core/notify/cs_notify.dart';
+import 'package:watch_app/core/backup/notifications_backup.dart';
+import 'package:watch_app/core/notify/episode_alert_log.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:watch_app/core/profiles/profile_sources.dart';
 import 'package:watch_app/core/hive/safe_box.dart';
 import 'package:watch_app/core/hive/source_icon_store.dart';
 import 'package:watch_app/core/lnreader/novel_cloudflare.dart';
@@ -281,18 +286,10 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
         )
       : sl<SupabaseService>().currentUserId();
 
-  // Supabase issues auth tokens; cloud data requests use our pinned Cloudflare Worker.
-  final endpoint = Uri.tryParse(Environment.vpsSyncUrl);
-  if (endpoint == null ||
-      endpoint.scheme != 'https' ||
-      endpoint.host.isEmpty ||
-      endpoint.userInfo.isNotEmpty ||
-      endpoint.hasQuery ||
-      endpoint.hasFragment) {
-    throw StateError('Cloudflare sync endpoint must be a valid HTTPS URL');
-  }
-  final vpsClient = PostgrestClient(
-    endpoint.toString().replaceFirst(RegExp(r'/$'), ''),
+  // Account tables and RPCs share the same Supabase project as Auth and admin.
+  final accountDataClient = PostgrestClient(
+    '${Environment.supabaseUrl}/rest/v1',
+    headers: const {'apikey': Environment.supabaseAnonKey},
   );
   String? cloudAccessToken() =>
       sl<SupabaseService>().client.auth.currentSession?.accessToken;
@@ -303,12 +300,17 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     ViewerProfileStore(
       remote: ViewerProfileRemote(
         sl<SupabaseService>(),
-        vpsClient: vpsClient,
+        vpsClient: accountDataClient,
         accessToken: cloudAccessToken,
       ),
       currentUserId: currentUserId,
-      onProfileDataDeleted: (owner, id) =>
-          sl<ProfileLockStore>().forgetDeletedProfile(owner, id),
+      onProfileDataDeleted: (owner, id) async {
+        await sl<ProfileLockStore>().forgetDeletedProfile(owner, id);
+        // A deleted profile must stop counting as a source owner.
+        if (sl.isRegistered<ProfileSources>()) {
+          await sl<ProfileSources>().forgetProfile(id);
+        }
+      },
       deleteAvatar: (url) async {
         final token =
             sl<SupabaseService>().client.auth.currentSession?.accessToken;
@@ -319,20 +321,30 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   );
   sl.registerSingleton<ProfileLockStore>(
     SyncedProfileLockStore(
-      remote: PostgrestProfileLockRemote(vpsClient, cloudAccessToken),
+      remote: PostgrestProfileLockRemote(accountDataClient, cloudAccessToken),
       currentUserId: currentUserId,
       isOffline: isOffline,
       onGrantsChanged: (grants) {
         if (grants.isEmpty) {
-          vpsClient.headers.remove('x-profile-grants');
+          accountDataClient.headers.remove('x-profile-grants');
         } else {
-          vpsClient.headers['x-profile-grants'] = jsonEncode(grants);
+          accountDataClient.headers['x-profile-grants'] = jsonEncode(grants);
         }
       },
       isolateGuestData: () => sl<ViewerProfileStore>().isolateGuestData(),
     ),
   );
   String currentProfileId() => sl<ViewerProfileStore>().dataProfileId;
+
+  // Which profile has which source on. The files stay shared; this is only
+  // the per-profile list (see ProfileSources).
+  await ProfileSources.init();
+  final profileSources = ProfileSources(activeProfileId: currentProfileId);
+  sl.registerSingleton<ProfileSources>(profileSources);
+  // Switching profile changes which sources are on, so caches must rebuild.
+  sl<ViewerProfileStore>().contextRevision.addListener(
+    profileSources.profileChanged,
+  );
 
   await ResumeStore.init();
   sl.registerSingleton<ResumeStore>(
@@ -349,7 +361,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       currentUserId,
       remote: HistoryRemote(
         sl<SupabaseService>(),
-        vpsClient: vpsClient,
+        vpsClient: accountDataClient,
         accessToken: cloudAccessToken,
       ),
       currentProfileId: currentProfileId,
@@ -363,7 +375,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       currentUserId,
       remote: ReadingHistoryRemote(
         sl<SupabaseService>(),
-        vpsClient: vpsClient,
+        vpsClient: accountDataClient,
         accessToken: cloudAccessToken,
       ),
       currentProfileId: currentProfileId,
@@ -391,7 +403,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     CategoryStore(
       remote: CategoryRemote(
         sl<SupabaseService>(),
-        vpsClient: vpsClient,
+        vpsClient: accountDataClient,
         accessToken: cloudAccessToken,
       ),
       currentUserId: currentUserId,
@@ -407,7 +419,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     SeriesGroupStore(
       remote: SeriesGroupRemote(
         sl<SupabaseService>(),
-        vpsClient: vpsClient,
+        vpsClient: accountDataClient,
         accessToken: cloudAccessToken,
       ),
       currentUserId: currentUserId,
@@ -420,7 +432,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       currentUserId,
       remote: MyListRemote(
         sl<SupabaseService>(),
-        vpsClient: vpsClient,
+        vpsClient: accountDataClient,
         accessToken: cloudAccessToken,
       ),
       currentProfileId: currentProfileId,
@@ -435,7 +447,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       sl<SupabaseService>(),
       remote: BackupRemote(
         sl<SupabaseService>(),
-        vpsClient: vpsClient,
+        vpsClient: accountDataClient,
         accessToken: cloudAccessToken,
       ),
     ),
@@ -685,12 +697,12 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   // startup. Sources register a moment after launch; a saved `cs:` active
   // source is restored via reapplySaved + a Home reload.
   await CloudStreamManager.init();
-  final csManager = CloudStreamManager();
+  final csManager = CloudStreamManager(profiles: profileSources);
   sl.registerSingleton<CloudStreamManager>(csManager);
 
   // Aniyomi extension registry — empty on first launch; populated by the
   // guarded boot step below once the box and the channel are ready.
-  final aniyomiManager = AniyomiManager();
+  final aniyomiManager = AniyomiManager(profiles: profileSources);
   sl.registerSingleton<AniyomiManager>(aniyomiManager);
 
   // Mihon manga-extension registry — the manga twin of AniyomiManager above,
@@ -706,7 +718,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   // (MihonExtensionService.installFromRepo also constructs providers and is
   // deliberately NOT gated — like the anime path, its native call throws first
   // off-Android and its own try/catch degrades that to `[]`.)
-  final mihonManager = MihonManager();
+  final mihonManager = MihonManager(profiles: profileSources);
   sl.registerSingleton<MihonManager>(mihonManager);
 
   // LNReader novel-extension registry — the novel twin of MihonManager above.
@@ -727,6 +739,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     },
   );
   final lnrManager = LnReaderManager(
+    profiles: profileSources,
     service: lnrService,
     fetch: (url, init) async {
       // Send LNReader's own browser-like header block UNDER the plugin's
@@ -825,6 +838,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   // until the user opens or calls an installed source.
   final mangayomiManager = MangayomiManager(
     MangayomiExtensionService(await writableAppSubdir('mangayomi')),
+    profiles: profileSources,
   );
   await mangayomiManager.init();
   sl.registerSingleton<MangayomiManager>(mangayomiManager);
@@ -833,13 +847,13 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   await ProviderReposRegistry.init();
   await ProviderRegistry.init();
   await ProviderSettingsRepository.init();
-
-  final repos = ProviderReposRegistry(dio: dio);
+  final repos = ProviderReposRegistry(dio: dio, profiles: profileSources);
   final settings = ProviderSettingsRepository();
   final registry = ProviderRegistry(
     downloader: downloader,
     manager: manager,
     repos: repos,
+    profiles: profileSources,
   );
   sl.registerSingleton<ProviderReposRegistry>(repos);
   sl.registerSingleton<ProviderSettingsRepository>(settings);
@@ -857,6 +871,13 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       ),
       LibraryBackup(),
       SettingsBackup(),
+      notifications: NotificationsBackup(
+        subscriptions: () => sl<SubscriptionStore>(),
+        announcements: () => sl<AnnouncementStore>(),
+        // CloudStream alerts run in a native background job, which has to learn
+        // about restored subscriptions.
+        onSubscriptionsChanged: CsNotify.sync,
+      ),
       stremio: () => sl<StremioBackup>(),
       authorize: () => (sl<ProfileLockStore>() as SyncedProfileLockStore)
           .requireBackupAccess(),
@@ -1041,7 +1062,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       // reapplySaved as their extensions register.
       valid: {
         if (!isTv)
-          for (final entry in registry.getAll())
+          for (final entry in registry.getAllInstalled())
             if (entry.enabled) entry.name,
         ...csManager.all.map((p) => p.sourceId),
         ...lnrManager.installedSources.map((s) => s.id),
@@ -1059,13 +1080,16 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   );
 
   // Configured addon URLs stay in secure storage on this device.
-  // Plain-http addons are allowed, same as http streams.
-  final stremioManager = StremioManager(allowHttp: true);
+  // Plain-http addons (home server, LAN) are allowed, same as http streams.
+  final stremioManager = StremioManager(
+    profiles: sl.isRegistered<ProfileSources>() ? sl<ProfileSources>() : null,
+    allowHttp: true,
+  );
   await stremioManager.init();
   await stremioManager.ensureDefaultMetadata();
   sl.registerSingleton<StremioManager>(stremioManager);
   final stremioRemote = StremioRemote(
-    endpoint: endpoint,
+    endpoint: Uri.parse(Environment.vpsSyncUrl),
     accessToken: cloudAccessToken,
     currentUserId: currentUserId,
   );
@@ -1143,14 +1167,43 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   // launch/resume.
   await SubscriptionStore.init();
   sl.registerSingleton<SubscriptionStore>(SubscriptionStore());
+  // The alert log writes into the Notifications list. The store is only a
+  // wrapper over its Hive box, which is opened a few lines below, before any
+  // check can run.
+  sl.registerSingleton<EpisodeAlertLog>(EpisodeAlertLog(AnnouncementStore()));
   sl.registerSingleton<SubscriptionChecker>(
-    SubscriptionChecker(sl<CatalogueRepository>(), sl<SubscriptionStore>()),
+    SubscriptionChecker(
+      sl<CatalogueRepository>(),
+      sl<SubscriptionStore>(),
+      sl<EpisodeAlertLog>(),
+    ),
   );
 
   // Developer announcements: read a public JSON feed on launch and surface new
   // messages as a bottom sheet + a Notifications-screen history entry.
   await AnnouncementStore.init();
   sl.registerSingleton<AnnouncementStore>(AnnouncementStore());
+  // Subscribed shows and the Notifications list follow the account, so they come
+  // back after a reinstall. Needs both stores above.
+  sl.registerSingleton<NotifySync>(
+    NotifySync(
+      remote: CloudNotifyRemote(
+        sl<SupabaseService>(),
+        vpsClient: accountDataClient,
+        accessToken: cloudAccessToken,
+      ),
+      subscriptions: sl<SubscriptionStore>(),
+      announcements: sl<AnnouncementStore>(),
+      currentUserId: currentUserId,
+      // CloudStream's background job (native) has to learn about shows that
+      // arrived from the account.
+      onSubscriptionsChanged: CsNotify.sync,
+      sourceName: (id) {
+        final name = sl<CatalogueRepository>().displayName(id);
+        return name.isEmpty || name == id ? null : name;
+      },
+    )..start(),
+  );
   sl.registerSingleton<AnnouncementService>(
     AnnouncementService(sl<Dio>(), sl<AnnouncementStore>()),
   );

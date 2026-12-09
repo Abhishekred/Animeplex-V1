@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
 import 'package:watch_app/core/hive/safe_box.dart';
 
+import '../../core/profiles/profile_sources.dart';
+import '../../core/ui/global_messenger.dart';
 import '../../core/di/injector.dart';
 import '../../core/ui/source_icon_tile.dart';
 import '../../core/lnreader/lnreader_extension_service.dart';
@@ -12,6 +14,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/app_dialog.dart';
 import '../../core/ui/states.dart';
+import 'locked_sources_banner.dart';
 import 'sources_search_field.dart';
 import 'sources_ui.dart';
 import '../../core/update/update_service.dart';
@@ -157,7 +160,7 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
     if (!Hive.isBoxOpen(kLnReaderReposBoxName)) {
       await openBoxSafely<String>(kLnReaderReposBoxName);
     }
-    final urls = Hive.box<String>(kLnReaderReposBoxName).values.toList();
+    final urls = _visibleRepos(Hive.box<String>(kLnReaderReposBoxName));
     final service = sl<LnReaderExtensionService>();
     final fetched = await Future.wait(
       urls.map((url) async {
@@ -181,13 +184,35 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
     });
   }
 
+  /// The repos the ACTIVE profile has added (the list in the box is shared).
+  List<String> _visibleRepos(Box<String> box) =>
+      sl.isRegistered<ProfileSources>()
+      ? sl<ProfileSources>().ownedOf(ProfileSources.nsLnrRepo, box.values)
+      : box.values.toList();
+
   Future<void> _addRepo(String url) async {
     if (!Hive.isBoxOpen(kLnReaderReposBoxName)) {
       await openBoxSafely<String>(kLnReaderReposBoxName);
     }
     final box = Hive.box<String>(kLnReaderReposBoxName);
-    if (box.values.contains(url)) return;
-    await box.add(url);
+    final owners = sl.isRegistered<ProfileSources>()
+        ? sl<ProfileSources>()
+        : null;
+    if (owners != null && owners.isLocked) {
+      showGlobalSnack(SourcesLockedException.message);
+      return;
+    }
+    final existed = box.values.contains(url);
+    if (existed &&
+        (owners == null || owners.isVisible(ProfileSources.nsLnrRepo, url))) {
+      return;
+    }
+    if (!existed) await box.add(url);
+    await owners?.addOwner(
+      ProfileSources.nsLnrRepo,
+      url,
+      alreadyOnDevice: existed,
+    );
     await _load(refresh: true);
   }
 
@@ -200,10 +225,21 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
         .where((e) => e.value == url)
         .map((e) => e.key)
         .firstOrNull;
-    if (key != null) await box.delete(key);
+    final owners = sl.isRegistered<ProfileSources>()
+        ? sl<ProfileSources>()
+        : null;
+    if (owners != null && owners.isLocked) {
+      showGlobalSnack(SourcesLockedException.message);
+      return;
+    }
+    // Only this profile's copy goes; the repo is dropped when nobody has it.
+    final last =
+        owners == null ||
+        await owners.removeOwner(ProfileSources.nsLnrRepo, url);
+    if (key != null && last) await box.delete(key);
     if (mounted) {
       setState(() {
-        _repoUrls = box.values.toList();
+        _repoUrls = _visibleRepos(box);
         _catalogs.remove(url);
       });
     }
@@ -269,6 +305,7 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
                 hint: context.l10n.searchNovelSources,
               ),
             ),
+            const LockedSourcesBanner(),
             Expanded(
               child: TabBarView(
                 children: [_installedTab(), _repositoriesTab(), _updatesTab()],
@@ -287,7 +324,7 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
     final latest = {for (final m in _allCatalogEntries) m.id: m};
     return SourceUpdatesTab(
       items: [
-        for (final m in sl<LnReaderExtensionService>().installed())
+        for (final m in sl<LnReaderManager>().installedMetas())
           if (latest[m.id] case final n?
               when n.version.isNotEmpty &&
                   UpdateService.compareVersions(n.version, m.version) > 0)
@@ -296,7 +333,7 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
               name: m.name,
               detail: 'v${m.version} → v${n.version}',
               apply: () async {
-                await sl<LnReaderExtensionService>().install(n);
+                await sl<LnReaderManager>().install(n);
                 if (mounted) setState(() {});
               },
             ),
@@ -309,8 +346,8 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
   /// `_LnReaderSourceRow` — an installed entry always renders as a context.l10n.removeDownloadTooltip
   /// row, same as an installed catalog entry does today.
   Widget _installedTab() {
-    final installed = sl<LnReaderExtensionService>()
-        .installed()
+    final installed = sl<LnReaderManager>()
+        .installedMetas()
         .where((m) => sourceSearchMatches(_query, m.name, m.lang))
         .toList();
     if (installed.isEmpty) {
@@ -439,8 +476,8 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
   /// a context.l10n.removeDownloadTooltip row here too (via [installedIds]), it just isn't given its
   /// own section.
   Widget _repositoriesList() {
-    final installedIds = sl<LnReaderExtensionService>()
-        .installed()
+    final installedIds = sl<LnReaderManager>()
+        .installedMetas()
         .map((m) => m.id)
         .toSet();
     final enabled = _enabledLangs;
@@ -848,7 +885,7 @@ class _LnReaderSourceRowState extends State<_LnReaderSourceRow> {
       // `LnReaderExtensionService.install` always has — the last install of a
       // given id wins, whichever repo it came from. Acceptable: it just
       // overwrites the stored JS, never crashes.
-      await sl<LnReaderExtensionService>().install(widget.meta);
+      await sl<LnReaderManager>().install(widget.meta);
       widget.onChanged();
       messenger
         ..clearSnackBars()

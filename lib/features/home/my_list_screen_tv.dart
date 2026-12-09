@@ -13,11 +13,13 @@ import '../../core/models/provider_info.dart';
 import '../../core/models/watch_status.dart';
 import '../../core/playback/category_store.dart';
 import '../../core/playback/my_list.dart';
+import '../../core/profiles/profile_scope.dart';
 import '../../core/playback/playback_prefs.dart' show PosterCardLayout;
 import '../../core/playback/watch_history.dart';
 import '../../core/stremio/stremio_library_badge.dart';
 import '../../core/stremio/stremio_ref.dart';
 import '../../core/prefs/list_sort.dart';
+import 'arrange_tabs_screen.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/tracker/tracker_item_url.dart';
 import '../../l10n/l10n.dart';
@@ -342,6 +344,22 @@ class _MyListScreenTvState extends State<MyListScreenTv> {
     ListSortPrefs.save(next, _sortDesc);
   }
 
+  Future<void> _arrangeTabs(List<ListCategory> categories) async {
+    final profileId = _cats?.profileId ?? kDefaultProfileId;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ArrangeTabsScreen(
+          categories: categories,
+          profileId: profileId,
+          reading:
+              sl.isRegistered<ContentModeCubit>() &&
+              sl<ContentModeCubit>().state.isReading,
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
   void _toggleSortDir({required bool isMyList}) {
     setState(() => _sortDesc = !_sortDesc);
     ListSortPrefs.save(_sortFor(isMyList: isMyList), _sortDesc);
@@ -577,8 +595,17 @@ class _MyListScreenTvState extends State<MyListScreenTv> {
       for (final st in statuses) 'status:${st.name}',
       for (final c in categories) 'cat:${c.id}',
     ];
-    final orderedIds = tabIds;
-    final selectedId = _selectedFilterId;
+    final orderedIds = isMyList
+        ? orderLibraryTabs(
+            tabIds,
+            (id) => id,
+            profileId: _cats?.profileId ?? kDefaultProfileId,
+          )
+        : tabIds;
+    final selectedId =
+        isMyList && !_pickedFilter && widget.initialStatus == null
+        ? orderedIds.first
+        : _selectedFilterId;
     final statusFilter = selectedId.startsWith('status:')
         ? WatchStatus.values.byName(selectedId.substring(7))
         : null;
@@ -627,7 +654,7 @@ class _MyListScreenTvState extends State<MyListScreenTv> {
           // The first poster takes focus; with none, the first chip does.
           autofocusAll: shown.isEmpty,
           tabIds: orderedIds,
-          onArrange: null,
+          onArrange: isMyList ? () => _arrangeTabs(categories) : null,
           onSelect: _selectFilter,
           onCycleSort: () => _cycleSort(isMyList: isMyList),
           onToggleSortDir: () => _toggleSortDir(isMyList: isMyList),

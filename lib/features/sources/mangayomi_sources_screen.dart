@@ -1,3 +1,4 @@
+import 'locked_sources_banner.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/app_mode.dart';
@@ -547,6 +548,7 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
               onChanged: _onSearch,
             ),
           ),
+          const LockedSourcesBanner(),
           Expanded(
             child: TabBarView(
               controller: _tabs,

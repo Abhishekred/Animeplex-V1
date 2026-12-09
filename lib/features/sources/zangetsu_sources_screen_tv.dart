@@ -327,10 +327,10 @@ class _ZTvInstalledListState extends State<_ZTvInstalledList> {
           itemCount: lines.length + 1,
           itemBuilder: (context, i) {
             if (i == 0) {
-              if (lines.isNotEmpty) return const SizedBox.shrink();
+              if (lines.isNotEmpty) return const LockedSourcesBanner();
               return Column(
                 children: [
-                  const SizedBox.shrink(),
+                  const LockedSourcesBanner(),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     child: EmptyState(
@@ -748,10 +748,10 @@ class _ZTvReposListState extends State<_ZTvReposList> {
             itemCount: lines.length + 1,
             itemBuilder: (context, i) {
               if (i > 0) return lines[i - 1]();
-              if (repos.isNotEmpty) return const SizedBox.shrink();
+              if (repos.isNotEmpty) return const LockedSourcesBanner();
               return Column(
                 children: [
-                  const SizedBox.shrink(),
+                  const LockedSourcesBanner(),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     child: EmptyState(

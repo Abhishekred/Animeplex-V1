@@ -287,11 +287,11 @@ class _AniScreenTvInstalledList extends StatelessWidget {
                 key is ValueKey<String> ? indexOf[key.value] : null,
             itemBuilder: (context, i) {
               if (i == 0) {
-                if (sources.isNotEmpty) return const SizedBox.shrink();
+                if (sources.isNotEmpty) return const LockedSourcesBanner();
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const SizedBox.shrink(),
+                    const LockedSourcesBanner(),
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 16),
                       child: EmptyState(
@@ -637,21 +637,26 @@ class _AniScreenTvReposListState extends State<_AniScreenTvReposList> {
     try {
       if (Hive.isBoxOpen(AniyomiExtensionService.installedBoxName)) {
         _installedPkgs.addAll(
-          Hive.box<dynamic>(
-            AniyomiExtensionService.installedBoxName,
-          ).keys.cast<String>(),
+          Hive.box<dynamic>(AniyomiExtensionService.installedBoxName).keys
+              .cast<String>()
+              .where(_ownsPkg),
         );
       }
     } catch (_) {}
   }
 
+  /// Installed for the ACTIVE profile (the APK itself is shared).
+  bool _ownsPkg(String pkg) =>
+      !sl.isRegistered<AniyomiManager>() || sl<AniyomiManager>().owns(pkg);
+
+  /// Whether [pkg] is installed for the active profile.
   bool _isInstalled(String pkg) {
     if (_installedPkgs.contains(pkg)) return true;
     try {
       if (Hive.isBoxOpen(AniyomiExtensionService.installedBoxName)) {
-        return Hive.box<dynamic>(
-          AniyomiExtensionService.installedBoxName,
-        ).containsKey(pkg);
+        return Hive.box<dynamic>(AniyomiExtensionService.installedBoxName)
+                .containsKey(pkg) &&
+            _ownsPkg(pkg);
       }
     } catch (_) {}
     return false;
@@ -776,11 +781,11 @@ class _AniScreenTvReposListState extends State<_AniScreenTvReposList> {
           key is ValueKey<String> ? indexOf[key.value] : null,
       itemBuilder: (context, i) {
         if (i == 0) {
-          if (widget.repoUrls.isNotEmpty) return const SizedBox.shrink();
+          if (widget.repoUrls.isNotEmpty) return const LockedSourcesBanner();
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SizedBox.shrink(),
+              const LockedSourcesBanner(),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: EmptyState(
@@ -955,6 +960,11 @@ class _AniScreenTvExtensionRowState extends State<_AniScreenTvExtensionRow> {
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
+      // Another profile may still have it: then only this profile's copy goes.
+      if (!await sl<AniyomiManager>().releaseExtension(widget.entry.pkg)) {
+        widget.onUninstalled();
+        return;
+      }
       if (Hive.isBoxOpen(AniyomiExtensionService.installedBoxName)) {
         await Hive.box<dynamic>(AniyomiExtensionService.installedBoxName)
             .delete(widget.entry.pkg);

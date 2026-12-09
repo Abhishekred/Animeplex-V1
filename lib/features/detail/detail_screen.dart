@@ -1130,6 +1130,12 @@ class _DetailViewState extends State<_DetailView>
 
   /// Toggle new-episode (or new-chapter) alerts for this show. On subscribe we
   /// seed the baseline to the current count so only FUTURE ones alert.
+  /// The source's real name, or null when all we have is its id.
+  String? _knownSourceName(String sourceId) {
+    final name = sl<CatalogueRepository>().displayName(sourceId);
+    return name.isEmpty || name == sourceId ? null : name;
+  }
+
   Future<void> _toggleSubscribe(MediaDetail detail) async {
     final store = sl<SubscriptionStore>();
     final item = widget.item;
@@ -1150,6 +1156,8 @@ class _DetailViewState extends State<_DetailView>
           cover: item.cover,
           coverHeaders: item.coverHeaders,
           lastCount: detail.episodes.length,
+          // Kept so a restored show can name the source it needs.
+          sourceName: _knownSourceName(item.sourceId),
           mode: detail.type == ProviderType.novel
               ? ContentMode.novel
               : detail.type == ProviderType.manga

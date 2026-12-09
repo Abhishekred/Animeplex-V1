@@ -2841,6 +2841,31 @@ class AppLocalizationsAr extends AppLocalizations {
   String get clearAll => 'مسح الكل';
 
   @override
+  String get undo => 'Undo';
+
+  @override
+  String get notificationDeleted => 'Notification deleted';
+
+  @override
+  String get notificationsCleared => 'Notifications cleared';
+
+  @override
+  String get clearAllNotificationsQuestion => 'Clear all notifications?';
+
+  @override
+  String get clearAllNotificationsMessage =>
+      'This removes every notification from this list for good. The shows you subscribed to stay.';
+
+  @override
+  String installSourceForAlerts(String source) {
+    return 'Install $source to get alerts';
+  }
+
+  @override
+  String get installShowSourceForAlerts =>
+      'Install this show\'s source to get alerts';
+
+  @override
   String get nothingWatchedYet => 'لم تشاهد شيئًا بعد';
 
   @override
@@ -4175,6 +4200,13 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get appSettingsBundle => 'إعدادات التطبيق';
+
+  @override
+  String get notificationsBundle => 'Notifications';
+
+  @override
+  String get subscribedShowsAndNotifications =>
+      'Subscribed shows and your notifications list';
 
   @override
   String get playerSubtitlesQualityPreferences =>

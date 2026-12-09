@@ -5404,6 +5404,48 @@ abstract class AppLocalizations {
   /// **'Clear all'**
   String get clearAll;
 
+  /// No description provided for @undo.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get undo;
+
+  /// No description provided for @notificationDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Notification deleted'**
+  String get notificationDeleted;
+
+  /// No description provided for @notificationsCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications cleared'**
+  String get notificationsCleared;
+
+  /// No description provided for @clearAllNotificationsQuestion.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear all notifications?'**
+  String get clearAllNotificationsQuestion;
+
+  /// No description provided for @clearAllNotificationsMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This removes every notification from this list for good. The shows you subscribed to stay.'**
+  String get clearAllNotificationsMessage;
+
+  /// No description provided for @installSourceForAlerts.
+  ///
+  /// In en, this message translates to:
+  /// **'Install {source} to get alerts'**
+  String installSourceForAlerts(String source);
+
+  /// No description provided for @installShowSourceForAlerts.
+  ///
+  /// In en, this message translates to:
+  /// **'Install this show\'s source to get alerts'**
+  String get installShowSourceForAlerts;
+
   /// No description provided for @nothingWatchedYet.
   ///
   /// In en, this message translates to:
@@ -7497,6 +7539,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'App settings'**
   String get appSettingsBundle;
+
+  /// No description provided for @notificationsBundle.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications'**
+  String get notificationsBundle;
+
+  /// No description provided for @subscribedShowsAndNotifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Subscribed shows and your notifications list'**
+  String get subscribedShowsAndNotifications;
 
   /// No description provided for @playerSubtitlesQualityPreferences.
   ///

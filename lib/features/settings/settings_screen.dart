@@ -975,7 +975,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (SettingsScreen.debugShowTvRemoteEntry ??
         (Platform.isAndroid || Platform.isIOS))
       _SettingsEntry(
-        section: SettingsSection.playback,
+        section: SettingsSection.account,
         icon: Icons.connected_tv_rounded,
         title: 'TV remote',
         subtitle: _isTv

@@ -197,10 +197,10 @@ class _MangayomiTvViewState extends State<_MangayomiTvView> {
         itemCount: lines.length + 1,
         itemBuilder: (context, i) {
           if (i == 0) {
-            if (lines.isNotEmpty) return const SizedBox.shrink();
+            if (lines.isNotEmpty) return const LockedSourcesBanner();
             return Column(
               children: [
-                const SizedBox.shrink(),
+                const LockedSourcesBanner(),
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: EmptyState(
@@ -418,10 +418,10 @@ class _MangayomiTvViewState extends State<_MangayomiTvView> {
         itemCount: lines.length + 1,
         itemBuilder: (context, i) {
           if (i == 0) {
-            if (lines.isNotEmpty) return const SizedBox.shrink();
+            if (lines.isNotEmpty) return const LockedSourcesBanner();
             return Column(
               children: [
-                const SizedBox.shrink(),
+                const LockedSourcesBanner(),
                 if (host._refreshing)
                   const Padding(
                     padding: EdgeInsets.all(48),
