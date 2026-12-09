@@ -7,14 +7,13 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cue/cue.dart';
 import 'package:flutter/cupertino.dart' show CupertinoPicker;
 import 'package:flutter/foundation.dart'
-    show ValueListenable, defaultTargetPlatform, TargetPlatform;
+    show ValueListenable, defaultTargetPlatform, TargetPlatform, listEquals;
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:video_player/video_player.dart' as preview;
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
+import '../player/engine/z_types.dart' show Media;
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -29,6 +28,8 @@ import '../../core/ui/image_fade.dart';
 import '../../core/ui/detail_prefs.dart';
 import '../../core/ui/poster_palette.dart';
 import '../../core/ui/mobile_hero_art.dart';
+import '../player/engine/z_player.dart';
+import '../player/engine/z_player_factory.dart';
 import '../../core/ui/tmdb_hero_banner.dart';
 import '../../core/metadata/synopsis.dart';
 import '../../core/models/film.dart';
@@ -77,7 +78,6 @@ import '../../core/models/episode.dart';
 import '../../core/models/episode_title.dart';
 import '../../core/models/media_detail.dart';
 import 'chapter_meta.dart';
-import '../../core/tv/tv_episode_range_chips.dart';
 import 'episode_filter.dart';
 import '../player/player_lifecycle.dart';
 import 'trailer_route_lifecycle.dart';
@@ -124,8 +124,9 @@ import '../../core/repository/source_repository.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/trailer/trailer_service.dart';
-import '../../core/tv/tv_back_button.dart';
+import '../../core/tv/tv_art.dart';
 import '../../core/tv/tv_focusable.dart';
+import '../../core/tv/tv_smooth_scroll.dart';
 import '../../core/tv/tv_list_focusable.dart';
 import '../../core/zmode/metadata_repository.dart';
 import '../../core/zmode/source_matcher.dart';
@@ -158,6 +159,7 @@ part 'detail_tabs.dart';
 part 'detail_skeleton.dart';
 
 part 'detail_screen_tv.dart';
+part 'detail_screen_tv_layout.dart';
 
 Future<void> _changeEpisodeVersion(
   BuildContext context,
@@ -713,8 +715,13 @@ class _DetailViewState extends State<_DetailView>
     super.initState();
     _tint.addListener(_onTintChanged);
     ThemeController.revision.addListener(_onThemeRevision);
-    _loadLogo();
-    _loadTmdbBanner();
+    // The TV page looks up its own logo and a screen-sized backdrop. Running
+    // these too made a TV decode the 4K TMDB original it never shows: about
+    // two seconds of stalled frames and 33 MB of memory per title.
+    if (!sl<AppMode>().isTv) {
+      _loadLogo();
+      _loadTmdbBanner();
+    }
     _schedulePlayerWarmup();
     // Discord Rich Presence: "Looking at <title>" while this detail is open.
     // Phone remote: tell the paired TV which title the phone is looking at,
@@ -1174,43 +1181,6 @@ class _DetailViewState extends State<_DetailView>
 
   // ── Cross-source player launch — PRESERVED EXACTLY ────────────────────────
 
-  /// Resolve every mirror for an episode, behind a blocking spinner.
-  ///
-  /// Deliberately not the fast path. Fast returns on the first usable link and
-  /// leaves the rest resolving in the background, so a chooser built from it
-  /// often shows one server out of several — you'd be picking from a list that
-  /// isn't finished. Waiting costs a few seconds and shows the real choice.
-  Future<List<VideoSource>> _resolveWithProgress(
-    Episode ep, {
-    bool fast = false,
-  }) async {
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const Center(child: CircularProgressIndicator()),
-    );
-    try {
-      // Through the router, like every other playback path on this screen.
-      // Asking SourceRepository directly worked on a source page and could
-      // never work on a metadata one: `zm` is a pseudo source with nothing to
-      // resolve, so Play mirror always reported "no sources" for a title that
-      // played perfectly from the same row. The router hands a zm:// url to
-      // MetadataRepository, which resolves it to the real source's episode
-      // first — exactly what Play already does.
-      return await sl<CatalogueRepository>().sources(
-        ep.url,
-        sourceId: widget.item.sourceId,
-        fast: fast,
-      );
-    } catch (_) {
-      // A dead source shouldn't leave a spinner on screen; the caller reports
-      // the empty result as "no sources found".
-      return const [];
-    } finally {
-      if (mounted) Navigator.of(context, rootNavigator: true).pop();
-    }
-  }
-
   /// Feeds late mirrors into an open Play-mirror sheet. CloudStream keeps
   /// resolving after the first link; everything else reports done at once, so
   /// this ends on the first poll for them. Capped so it can never spin.
@@ -1358,6 +1328,9 @@ class _DetailViewState extends State<_DetailView>
                       ? context.l10n.external
                       : prefs.externalPlayerLabel)),
       isWatched: markedDone(ep),
+      chapterBookmarked: detail.type == ProviderType.manga
+          ? read.isBookmarked(readSource, readShowId, ep.id)
+          : null,
       tracksToServices: hub.anyConnected,
       // Metadata titles only, and only when there is something to survey: a
       // source-backed title already IS one source, and a row that opens an
@@ -1369,6 +1342,14 @@ class _DetailViewState extends State<_DetailView>
     if (action == null || !mounted) return;
 
     switch (action) {
+      case EpisodeAction.toggleBookmark:
+        await read.setBookmarked(
+          readSource,
+          readShowId,
+          ep.id,
+          bookmarked: !read.isBookmarked(readSource, readShowId, ep.id),
+        );
+        if (mounted) setState(() {});
       case EpisodeAction.pickPlayer:
         final choice = await showEpisodePlayerSheet(
           context,
@@ -1409,33 +1390,22 @@ class _DetailViewState extends State<_DetailView>
 
       case EpisodeAction.playMirror:
         if (usesStremioLinks(widget.item.sourceId)) {
-          await _openPlayer(episodes, index, detail, category);
+          // Always the sheet here, even when a link is remembered: this is
+          // how you choose again.
+          final stremioPick = await _pickStremioSource(episodes, index, detail);
+          if (!mounted || stremioPick == null) return;
+          await _openPlayer(
+            episodes,
+            index,
+            detail,
+            category,
+            initialSource: stremioPick,
+          );
           return;
         }
-        // Fast resolve: cached/prefetched links are instant, a cold one returns
-        // on the first usable link. The sheet opens with that and the rest of
-        // the mirrors are added as they land (see _pollMoreMirrors).
-        final sources = await _resolveWithProgress(ep, fast: true);
-        if (!mounted) return;
-        if (sources.isEmpty) {
-          showAppToast(context, context.l10n.noSourcesFoundForThisEpisode);
-          return;
-        }
-        final live = ValueNotifier<List<VideoSource>>(sources);
-        final loadingMore = ValueNotifier<bool>(true);
-        var closed = false;
-        unawaited(_pollMoreMirrors(ep, live, loadingMore, () => closed));
-        final picked = await showMirrorSheet(
-          context,
-          episodeLabel: label,
-          sources: sources,
-          live: live,
-          loadingMore: loadingMore,
-        );
-        closed = true;
-        live.dispose();
-        loadingMore.dispose();
+        final picked = await _pickMirror(ep, label);
         if (picked == null || !mounted) return;
+        _rememberPick(picked);
         // The pick applies to this episode and nothing else — no label saved.
         // Remembering it meant re-finding the mirror by label on the next
         // open, and when that list came back without it the language fallback
@@ -1597,6 +1567,90 @@ class _DetailViewState extends State<_DetailView>
     }
   }
 
+  /// With "choose link before playing" on, a pick is also this title's
+  /// remembered server, so the next play (and auto-next) re-picks it without
+  /// asking. Same store the player's Sources sheet writes. Stremio does this
+  /// itself in the player.
+  void _rememberPick(VideoSource picked) {
+    final label = picked.label?.trim();
+    if (!sl<PlaybackPrefs>().chooseLinkFirst ||
+        label == null ||
+        label.isEmpty ||
+        IncognitoMode.on) {
+      return;
+    }
+    unawaited(
+      sl<TitlePrefsStore>()
+          .setSourceLabel(widget.item.sourceId, widget.item.url, label)
+          .catchError((_) {}),
+    );
+  }
+
+  /// Resolves [ep]'s links and lets the viewer pick one. Null when there are
+  /// none, or the sheet was dismissed. Shared by Play mirror and the
+  /// "choose link before playing" setting.
+  Future<VideoSource?> _pickMirror(Episode ep, String label) async {
+    // The sheet opens at once and fills in: a fast resolve first (cached or
+    // prefetched links are instant), then the rest as they land (see
+    // _pollMoreMirrors). Retry restarts the same load without closing it.
+    final live = ValueNotifier<List<VideoSource>>(const []);
+    final loadingMore = ValueNotifier<bool>(true);
+    var closed = false;
+    var run = 0;
+    Future<void> load() async {
+      final mine = ++run;
+      bool stale() => closed || mine != run;
+      live.value = const [];
+      loadingMore.value = true;
+      try {
+        // Through the router, like every other playback path on this screen
+        // (a zm:// url only resolves there).
+        final first = await sl<CatalogueRepository>().sources(
+          ep.url,
+          sourceId: widget.item.sourceId,
+          fast: true,
+        );
+        if (stale()) return;
+        live.value = first;
+      } catch (_) {
+        // A dead source just leaves the list empty; the sheet says so.
+      }
+      if (stale()) return;
+      await _pollMoreMirrors(ep, live, loadingMore, stale);
+    }
+
+    unawaited(load());
+    final picked = await showMirrorSheet(
+      context,
+      episodeLabel: label,
+      live: live,
+      loadingMore: loadingMore,
+      lastUsedLabel: sl<TitlePrefsStore>().sourceLabel(
+        widget.item.sourceId,
+        widget.item.url,
+      ),
+      onRetry: () => unawaited(load()),
+    );
+    closed = true;
+    live.dispose();
+    loadingMore.dispose();
+    return mounted ? picked : null;
+  }
+
+  /// Whether this play will be sent to the connected TV by [PlayerScreen]'s
+  /// 'Play on TV' form, so the phone's link sheets (Stremio links, "choose
+  /// link before playing", the external player's pick) must not open: the TV
+  /// picks its own link. Evaluates [PlayerScreen.sendsToTv] with the same
+  /// inputs the pushed [PlayerScreen] gets, so the two always agree (no TV
+  /// connected, or a long-press player or mirror choice, keeps the phone);
+  /// downloads return earlier. Otherwise the sheets behave exactly as before.
+  bool _sendsToTv({PlayerChoice? playerOverride, VideoSource? initialSource}) =>
+      PlayerScreen.sendsToTv(
+        sourceId: widget.item.sourceId,
+        initialSource: initialSource,
+        playerOverride: playerOverride?.package,
+      );
+
   Future<void> _openPlayer(
     List<Episode> episodes,
     int index,
@@ -1611,6 +1665,15 @@ class _DetailViewState extends State<_DetailView>
     /// adaptive default. One-shot — the cubit clears it after this episode.
     VideoSource? initialSource,
   }) async {
+    // Live channels always use the Android player: it decrypts DRM channels and
+    // has live controls, mpv has neither. iOS has no other player, so it stays
+    // on mpv. An explicit long-press choice still wins.
+    if (detail.isLive &&
+        playerOverride == null &&
+        Platform.isAndroid &&
+        !sl<AppMode>().isTv) {
+      playerOverride = (package: PlaybackPrefs.androidPlayerId, label: '');
+    }
     // A finished download of this exact episode plays from disk — no sweep,
     // no links, no waiting. Exact keys first, then the source episode URL,
     // then MAL id + number — so a file saved from a source page is still
@@ -1647,7 +1710,24 @@ class _DetailViewState extends State<_DetailView>
       }
     }
     if (!mounted) return;
-    if (usesStremioLinks(widget.item.sourceId, initialSource: initialSource)) {
+    // Play on TV: the TV resolves and picks its own link, so skip the sheets.
+    final toTv = _sendsToTv(
+      playerOverride: playerOverride,
+      initialSource: initialSource,
+    );
+    // A Stremio link played before (this episode, or the show's release group)
+    // is re-picked by the player itself, so the sheet only opens when there's
+    // nothing remembered. Play mirror (long-press) is how you choose again.
+    final stremioRemembered =
+        index >= 0 &&
+        index < episodes.length &&
+        sl<TitlePrefsStore>().hasStremioPreference(
+          episodes[index].url,
+          widget.item.url,
+        );
+    if (!toTv &&
+        !stremioRemembered &&
+        usesStremioLinks(widget.item.sourceId, initialSource: initialSource)) {
       final picked = await _pickStremioSource(episodes, index, detail);
       if (!mounted || picked == null) return;
       await _openPlayer(
@@ -1664,26 +1744,40 @@ class _DetailViewState extends State<_DetailView>
     // keep their automatic launch.
     final playerPackage =
         playerOverride?.package ?? sl<PlaybackPrefs>().externalPlayerPackage;
-    if (initialSource == null &&
+    // "Choose link before playing": same sheet, for the built-in players too.
+    // Live channels have no mirrors to choose between.
+    // Once a server is remembered for this title the sheet steps aside and the
+    // player re-picks it; Play mirror (long-press) is how you choose again.
+    // Chapters open in the reader: there are no links to choose between.
+    final reads =
+        detail.type == ProviderType.novel || detail.type == ProviderType.manga;
+    final askFirst =
+        sl<PlaybackPrefs>().chooseLinkFirst &&
+        !detail.isLive &&
+        !reads &&
+        sl<TitlePrefsStore>().sourceLabel(
+              widget.item.sourceId,
+              widget.item.url,
+            ) ==
+            null;
+    // Stremio has its own links sheet (above); a remembered Stremio link falls
+    // through here, and must go straight to the player, not this sheet.
+    if (!toTv &&
+        !reads &&
+        widget.item.sourceId != stremioSourceId &&
+        initialSource == null &&
         index >= 0 &&
         index < episodes.length &&
-        playerPackage.isNotEmpty &&
-        playerPackage != PlaybackPrefs.androidPlayerId) {
+        (askFirst ||
+            (playerPackage.isNotEmpty &&
+                playerPackage != PlaybackPrefs.androidPlayerId))) {
       final ep = episodes[index];
-      final sources = await _resolveWithProgress(ep);
-      if (!mounted) return;
-      if (sources.isEmpty) {
-        showAppToast(context, context.l10n.noSourcesFoundForThisEpisode);
-        return;
-      }
-      final picked = await showMirrorSheet(
-        context,
-        episodeLabel: ep.title.isEmpty
-            ? detail.title
-            : '${detail.title} · ${ep.title}',
-        sources: sources,
+      final picked = await _pickMirror(
+        ep,
+        ep.title.isEmpty ? detail.title : '${detail.title} · ${ep.title}',
       );
       if (picked == null || !mounted) return;
+      _rememberPick(picked);
       await _openPlayer(
         episodes,
         index,
@@ -2864,6 +2958,7 @@ class _DetailViewState extends State<_DetailView>
           // Only a catalogue title has another source to fall back on.
           onSwitchSource: ZmodeIds.isZ(item.url) ? _switchSource : null,
           isReading: isReading,
+          canBookmarkChapters: detail.type == ProviderType.manga,
           filmMeta: _filmMeta(detail),
           filmTitle: detail.title,
           hasScheduledVideos: detail.hasScheduledVideos,

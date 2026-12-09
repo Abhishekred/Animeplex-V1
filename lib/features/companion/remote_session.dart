@@ -1,11 +1,15 @@
 import 'apple_companion.dart';
+
 import 'dart:async';
 import 'dart:convert';
+
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../../core/playback/playback_prefs.dart';
 import '../../core/di/injector.dart';
-import 'remote_keyboard.dart';
 
 /// The phone side of the "phone as TV remote" feature: app-owned connection
 /// and playback state that survives disposal of individual remote pages.
@@ -31,6 +35,9 @@ class RemoteSession extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Human-readable Bluetooth status from native code, shown in settings.
   String bluetoothDetail = '';
+
+  /// Skip preferences waiting to be pushed to the TV on the next poll tick.
+  Map<String, dynamic>? _pendingSkip;
 
   /// Guards against overlapping poll ticks.
   bool _polling = false;
@@ -81,6 +88,19 @@ class RemoteSession extends ChangeNotifier with WidgetsBindingObserver {
   /// Earliest time the poller may try another automatic reconnect.
   DateTime _retryAfter = DateTime(0);
 
+  /// How long the app may sit in the background before the remote pauses.
+  static const backgroundPauseAfter = Duration(minutes: 5);
+
+  /// True while the app is not on screen; the poller skips its ticks then,
+  /// since the native side keeps the notification's play state fresh.
+  bool _inBackground = false;
+
+  /// Counts down [backgroundPauseAfter] while the app is in the background.
+  Timer? _pauseTimer;
+
+  /// True after [_pauseInBackground] closed the links; cleared on resume.
+  bool _paused = false;
+
   /// Starts one lifecycle observer and state poller; repeated calls reuse the session.
   ///
   /// Each tick pushes pending skip settings, asks the TV for `state`, or
@@ -89,7 +109,7 @@ class RemoteSession extends ChangeNotifier with WidgetsBindingObserver {
     if (_started) return;
     _started = true;
     WidgetsBinding.instance.addObserver(this);
-    RemoteKeyboardPrompter.start();
+    PlaybackPrefs.remoteSkipChanges.addListener(_skipChanged);
     await refreshConnection();
     // Phones that never paired a TV pay nothing: the poller only runs while a
     // TV is saved or connected, and [connect] starts it after pairing.
@@ -101,10 +121,11 @@ class RemoteSession extends ChangeNotifier with WidgetsBindingObserver {
   void _ensurePoller() {
     if (_timer != null) return;
     _timer = Timer.periodic(const Duration(seconds: 1), (_) async {
-      if (_working || reconnecting || _polling) return;
+      if (_inBackground || _working || reconnecting || _polling) return;
       _polling = true;
       await refreshConnection();
       if (companion) {
+        if (_pendingSkip != null) await _pushSkip(_pendingSkip!);
         try {
           await command('state');
         } catch (_) {}
@@ -119,16 +140,76 @@ class RemoteSession extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  /// Refreshes receiver availability when the phone returns to the foreground.
+  /// Starts the pause countdown when the app leaves the screen, and wakes the
+  /// remote and refreshes receiver availability when it comes back.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      if (_inBackground) return;
+      _inBackground = true;
+      _pauseTimer?.cancel();
+      _pauseTimer = Timer(backgroundPauseAfter, _pauseInBackground);
+      return;
+    }
     if (state != AppLifecycleState.resumed) return;
+    _inBackground = false;
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    final wasPaused = _paused;
+    _paused = false;
     // The cached `connected` predates suspension; the TV may have dropped the
     // idle link meanwhile, so read fresh state before deciding to reconnect.
+    // The Bluetooth remote alone counts as connected, so a missing command
+    // link is reconnected too.
     unawaited(() async {
+      if (wasPaused) {
+        try {
+          await channel.invokeMethod<void>('resume');
+        } catch (_) {}
+        if (saved) _ensurePoller();
+      }
       await refreshConnection();
-      if (saved && !connected) await reconnect();
+      if (saved && (!connected || !companion)) await reconnect();
     }());
+  }
+
+  /// Puts the remote to sleep after [backgroundPauseAfter] in the background:
+  /// stops the poller and closes the TV links and the Bluetooth remote
+  /// service, so the phone can reclaim the app's memory. Waits longer while
+  /// the TV is playing, so the notification controls keep working then.
+  Future<void> _pauseInBackground() async {
+    _pauseTimer = null;
+    if (!_inBackground || _paused || !saved) return;
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    // The poller skips its ticks in the background, so ask the TV first.
+    if (companion) {
+      try {
+        await command('state');
+      } catch (_) {}
+      if (!_inBackground || _paused) return;
+    }
+    if (playback.value['active'] == true && playback.value['playing'] == true) {
+      _pauseTimer = Timer(backgroundPauseAfter, _pauseInBackground);
+      return;
+    }
+    _paused = true;
+    _timer?.cancel();
+    _timer = null;
+    try {
+      await channel.invokeMethod<void>('pause');
+    } catch (_) {}
+    // Back in the app while the links closed: the resume path is already
+    // reconnecting, so clearing now would wipe its fresh state.
+    if (!_inBackground) return;
+    connected = false;
+    companion = false;
+    hid = false;
+    playback.value = {};
+    state = {};
+    _clearKeyboard();
+    PaintingBinding.instance.imageCache.clear();
+    notifyListeners();
   }
 
   /// Reads native transport status without treating a companion failure as HID disconnection.
@@ -182,6 +263,38 @@ class RemoteSession extends ChangeNotifier with WidgetsBindingObserver {
       error = userMessage(e);
       notifyListeners();
     }
+  }
+
+  /// Sends queued skip settings once without blocking the state poll.
+  ///
+  /// A TV that refuses them (an older build answers "Unknown command") drops
+  /// the values instead of retrying every tick, and the refusal never shows
+  /// as an error banner. A lost link keeps them for the next tick.
+  Future<void> _pushSkip(Map<String, dynamic> values) async {
+    final before = error;
+    try {
+      await command('skipSettings', values);
+      if (identical(values, _pendingSkip)) _pendingSkip = null;
+    } catch (e) {
+      if (e is! PlatformException &&
+          connected &&
+          identical(values, _pendingSkip)) {
+        _pendingSkip = null;
+      }
+      error = before;
+      notifyListeners();
+    }
+  }
+
+  /// Forwards shared skip preferences; the remote does not maintain separate skip settings.
+  void _skipChanged() {
+    if (!sl.isRegistered<PlaybackPrefs>()) return;
+    final p = sl<PlaybackPrefs>();
+    _pendingSkip = {
+      'skipIntro': p.skipIntro,
+      'megaSkip': p.megaSkip,
+      'megaSkipSeconds': p.megaSkipSeconds,
+    };
   }
 
   /// Dispatches touch controls; releases bypass queued commands to avoid stuck held keys.
@@ -390,7 +503,9 @@ class RemoteSession extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     _timer?.cancel();
+    _pauseTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    PlaybackPrefs.remoteSkipChanges.removeListener(_skipChanged);
     playback.dispose();
     keyboard.dispose();
     super.dispose();

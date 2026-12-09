@@ -156,6 +156,7 @@ class PhonePlayerActivity : Activity() {
     private val hideRunnable = Runnable { hideControls() }
     private var scrubbing = false
     private var controlsHiding = false
+    private var wavySeekbar = false
 
     // ── MPV-parity touch gestures ──────────────────────────────────────────
     // Same set as the MPV player: tap toggles chrome; double-tap sides seek
@@ -200,9 +201,12 @@ class PhonePlayerActivity : Activity() {
             hudPill.visibility = View.GONE
             seekBubble.visibility = View.GONE
         }
+    // Brightness / volume indicator: a bare vertical rail on the side opposite the
+    // swiping finger (brightness right, volume left), no background.
     private lateinit var hudPill: LinearLayout
-    private lateinit var hudBar: ProgressBar
+    private lateinit var hudBar: HudRailView
     private lateinit var hudLabel: TextView
+    private lateinit var hudIcon: android.widget.ImageView
     private lateinit var seekBubble: TextView
     private lateinit var holdSpeedBadge: TextView
     private lateinit var rotationPullHint: LinearLayout
@@ -264,6 +268,37 @@ class PhonePlayerActivity : Activity() {
     private var showSegmentButton = false
     private var skipsRequested = false
     private val autoSkipped = mutableSetOf<Long>()
+
+    // Up Next card: a countdown pill near the end of an episode.
+    private lateinit var nextUpTheme: PhoneNextUpTheme
+    private lateinit var nextUpStrings: PhoneNextUpStrings
+    private lateinit var nextUpImages: PhoneWatchImages
+    private lateinit var nextUpCard: ViewGroup
+    private lateinit var nextUpThumb: android.widget.ImageView
+    private lateinit var nextUpHeaderText: TextView
+    private lateinit var nextUpTitleText: TextView
+    private lateinit var nextUpPlayBtn: android.widget.ImageButton
+    private lateinit var nextUpCancelBtn: android.widget.ImageButton
+    private lateinit var nextUpProgressBar: View
+    private var nextUpVisible = false
+    private var nextUpTargetIndex = -1
+    private var nextUpDismissedForEpisode = false
+    /** The card was opened by tapping Next, not by the credits. */
+    private var nextUpManual = false
+    private var showNextPopup = true
+    private var nextCountdownSecs = 6
+    private var nextUpCountdownTotalMs = 6_000L
+    private var nextUpCountdownEndAtMs = 0L
+    private var episodeThumbs: Array<String> = emptyArray()
+    private var coverUrl = ""
+    private var nextUpLastTickMs = 0L
+    private var episodeNumbers: IntArray = IntArray(0)
+    private var episodeCleanTitles: Array<String> = emptyArray()
+    private val nextUpTick = object : Runnable {
+        override fun run() {
+            tickNextUpCountdown()
+        }
+    }
 
     private var currentIndex = 0
     // The selected episode can change while the previous stream is still loaded.
@@ -642,6 +677,7 @@ class PhonePlayerActivity : Activity() {
             marginEnd = dp(16)
             bottomMargin = dp(56)
         })
+        initNextUpCard(stage)
         loading = findViewById(R.id.loading)
         loadingOverlay = findViewById(R.id.loading_overlay)
         loadingBackdrop = findViewById(R.id.loading_backdrop)
@@ -679,29 +715,12 @@ class PhonePlayerActivity : Activity() {
             loadingTitle.visibility = View.GONE
         }
         controls = findViewById(R.id.controls)
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(controls) { view, insets ->
-            val cutout = insets.displayCutout
-            // The video can fill the window while controls avoid the camera edge.
-            val left = cutout?.safeInsetLeft ?: 0
-            val right = cutout?.safeInsetRight ?: 0
-            view.setPadding(left, 0, right, 0)
-            // A padded container also clips its children to the padding box by
-            // default, which cut the shadows off at the cutout edge.
-            (view as? ViewGroup)?.clipToPadding = false
-            // The shadows sit inside this padded box, so without this they stop
-            // at the cutout and leave a bright strip of video on that side. A
-            // negative margin lets them run out to the real screen edge.
-            for (id in intArrayOf(R.id.top_scrim, R.id.bottom_scrim)) {
-                val scrim = view.findViewById<View>(id) ?: continue
-                val lp = scrim.layoutParams as? FrameLayout.LayoutParams ?: continue
-                if (lp.leftMargin != -left || lp.rightMargin != -right) {
-                    lp.leftMargin = -left
-                    lp.rightMargin = -right
-                    scrim.layoutParams = lp
-                }
-            }
-            insets
-        }
+        // No horizontal cutout inset on the controls, same as the mpv player.
+        // The camera sits mid-edge, well clear of the top and bottom bars, and
+        // honouring its inset only shunted the whole control set sideways: a
+        // wide gap on the camera side, a thin one opposite, and the play button
+        // off the screen centre. The shadows and the controls now both run
+        // edge to edge with equal margins.
         quickActions = findViewById(R.id.quick_actions)
         btnPlay = findViewById(R.id.btn_play)
         seek = findViewById(R.id.seek)
@@ -723,7 +742,25 @@ class PhonePlayerActivity : Activity() {
         episodeCount = intent.getIntExtra(PhonePlayerIntent.EXTRA_EP_COUNT, 1)
         episodeLabels = intent.getStringArrayExtra(PhonePlayerIntent.EXTRA_EP_LABELS) ?: emptyArray()
         autoplayNext = intent.getBooleanExtra(PhonePlayerIntent.EXTRA_AUTOPLAY_NEXT, true)
+        showNextPopup = intent.getBooleanExtra(PhonePlayerIntent.EXTRA_SHOW_NEXT_POPUP, true)
+        nextCountdownSecs = intent.getIntExtra(PhonePlayerIntent.EXTRA_NEXT_COUNTDOWN_SECS, 6).coerceIn(3, 30)
+        episodeThumbs = intent.getStringArrayExtra(PhonePlayerIntent.EXTRA_EP_THUMBS) ?: emptyArray()
+        coverUrl = intent.getStringExtra(PhonePlayerIntent.EXTRA_COVER).orEmpty()
+        episodeNumbers = intent.getIntArrayExtra(PhonePlayerIntent.EXTRA_EP_NUMBERS) ?: IntArray(0)
+        episodeCleanTitles = intent.getStringArrayExtra(PhonePlayerIntent.EXTRA_EP_CLEAN_TITLES) ?: emptyArray()
+        nextUpTheme = PhoneNextUpTheme.fromIntent(
+            intent,
+            intent.getIntExtra(PhonePlayerIntent.EXTRA_ACCENT, getColor(R.color.phone_player_accent)),
+        )
+        nextUpStrings = PhoneNextUpStrings.fromIntent(intent)
+        nextUpImages = PhoneWatchImages(
+            this,
+            PhonePlayerIntent.headersFromArray(intent.getStringArrayExtra(PhonePlayerIntent.EXTRA_COVER_HEADERS)),
+        )
+        styleNextUpCard()
         ambientEnabled = intent.getBooleanExtra(PhonePlayerIntent.EXTRA_AMBIENT_ENABLED, true)
+        val seekbarStyleExtra = intent.getStringExtra(PhonePlayerIntent.EXTRA_SEEKBAR_STYLE)
+        wavySeekbar = seekbarStyleExtra == "wavy"
         seekMs = (intent.getIntExtra(PhonePlayerIntent.EXTRA_SEEK_SECONDS, 10) * 1000L)
             .coerceAtLeast(1_000L)
         subtitlePreference = intent.getStringExtra(PhonePlayerIntent.EXTRA_SUB_PREFERENCE).orEmpty()
@@ -752,7 +789,7 @@ class PhonePlayerActivity : Activity() {
         }
         findViewById<View>(R.id.btn_next).setOnClickListener {
             bumpControls()
-            loadEpisode(currentIndex + 1)
+            onNextTapped()
         }
         findViewById<View>(R.id.btn_more).setOnClickListener {
             bumpControls()
@@ -782,6 +819,7 @@ class PhonePlayerActivity : Activity() {
 
             override fun onStartTrackingTouch(sb: android.widget.SeekBar) {
                 scrubbing = true
+                (sb as? WavySeekBar)?.setScrubbing(true)
                 // Cancel the auto-hide: a slow scrub must not lose the bar.
                 restoreControls()
                 handler.removeCallbacks(hideRunnable)
@@ -794,6 +832,7 @@ class PhonePlayerActivity : Activity() {
 
             override fun onStopTrackingTouch(sb: android.widget.SeekBar) {
                 scrubbing = false
+                (sb as? WavySeekBar)?.setScrubbing(false)
                 seekPreview.hide()
                 val d = player?.duration ?: 0L
                 if (d > 0) player?.seekTo(d * sb.progress / 1000)
@@ -886,6 +925,8 @@ class PhonePlayerActivity : Activity() {
                 subs = subtitlesFromIntent(),
                 mime = intent.getStringExtra(PhonePlayerIntent.EXTRA_MIME),
                 positionMs = intent.getLongExtra(PhonePlayerIntent.EXTRA_POSITION, 0L),
+                drmKid = intent.getStringExtra(PhonePlayerIntent.EXTRA_DRM_KID),
+                drmKey = intent.getStringExtra(PhonePlayerIntent.EXTRA_DRM_KEY),
             )
         }
     }
@@ -899,6 +940,8 @@ class PhonePlayerActivity : Activity() {
                     intent.getIntExtra(PhonePlayerIntent.EXTRA_BUF_BYTES, 0),
                     intent.getIntExtra(PhonePlayerIntent.EXTRA_BUF_BACK_MS, 0),
                     maxHeapBytes = Runtime.getRuntime().maxMemory(),
+                    startBufferMs = intent.getIntExtra(PhonePlayerIntent.EXTRA_BUF_START_MS, 0),
+                    rebufferMs = intent.getIntExtra(PhonePlayerIntent.EXTRA_BUF_REBUFFER_MS, 0),
                 ),
             )
             .build()
@@ -930,6 +973,7 @@ class PhonePlayerActivity : Activity() {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
+                NextEpisodePrecache.setYield(state == Player.STATE_BUFFERING)
                 // Natural end: report it so the episode counts as watched even
                 // when the stream never told us its length.
                 if (state == Player.STATE_ENDED) sendProgress()
@@ -1011,6 +1055,7 @@ class PhonePlayerActivity : Activity() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                (seek as? WavySeekBar)?.setPlayingState(isPlaying)
                 sendDiscordPresence()
                 updateKeepScreenOn()
                 syncPlayIcon()
@@ -1285,6 +1330,9 @@ class PhonePlayerActivity : Activity() {
         if (locked) {
             restoreSpeedAfterHold()
             updateSegmentButton(null)
+            if (::nextUpCard.isInitialized) nextUpCard.visibility = View.GONE
+        } else if (::nextUpCard.isInitialized && nextUpVisible) {
+            nextUpCard.visibility = View.VISIBLE
         }
         controlsLocked = locked
         if (unlockControl == null) {
@@ -1373,6 +1421,249 @@ class PhonePlayerActivity : Activity() {
     /** dp→px for the appearance-only layout tweaks below. */
     private fun dp(value: Int) =
         (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun dpF(value: Float): Float = value * resources.displayMetrics.density
+
+    // ── Up Next card ───────────────────────────────────────────────────────
+
+    private fun initNextUpCard(stage: FrameLayout) {
+        val view = layoutInflater.inflate(R.layout.phone_next_up_popup, stage, false) as ViewGroup
+        nextUpCard = view
+        nextUpThumb = view.findViewById(R.id.next_up_thumb)
+        nextUpHeaderText = view.findViewById(R.id.next_up_header)
+        nextUpTitleText = view.findViewById(R.id.next_up_title)
+        nextUpPlayBtn = view.findViewById(R.id.next_up_play)
+        nextUpCancelBtn = view.findViewById(R.id.next_up_cancel)
+        nextUpProgressBar = view.findViewById(R.id.next_up_progress)
+
+        nextUpCard.clipToOutline = true
+        nextUpCard.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, v.width, v.height, v.height / 2f)
+            }
+        }
+        nextUpCard.elevation = dpF(6f)
+        nextUpThumb.clipToOutline = true
+        nextUpThumb.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: android.graphics.Outline) {
+                outline.setOval(0, 0, v.width, v.height)
+            }
+        }
+        nextUpProgressBar.pivotX = 0f
+
+        val playNow = View.OnClickListener {
+            val target = nextUpTargetIndex
+            if (uiAlive() && nextUpVisible && target >= 0) advanceFromNextUp(target)
+        }
+        nextUpPlayBtn.setOnClickListener(playNow)
+        nextUpCard.setOnClickListener(playNow)
+        nextUpCancelBtn.setOnClickListener {
+            // Cancelling a card Next opened must not silence the end-of-episode one.
+            if (uiAlive()) dismissNextUp(keepDismissed = !nextUpManual)
+        }
+
+        stage.addView(
+            nextUpCard,
+            stage.indexOfChild(findViewById<View>(R.id.loading)),
+            FrameLayout.LayoutParams(dp(256), dp(60), Gravity.BOTTOM or Gravity.START).apply {
+                marginStart = dp(44)
+                bottomMargin = dp(24)
+            },
+        )
+    }
+
+    private fun styleNextUpCard() {
+        if (!::nextUpCard.isInitialized) return
+        nextUpCard.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dpF(999f)
+            setColor(nextUpTheme.surfaceContainerHigh)
+            setStroke(dp(1), nextUpTheme.outlineVariant)
+        }
+        nextUpThumb.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(nextUpTheme.surfaceContainerHighest)
+        }
+        nextUpHeaderText.setTextColor(nextUpTheme.primary)
+        nextUpTitleText.setTextColor(nextUpTheme.onSurface)
+        nextUpProgressBar.setBackgroundColor(nextUpTheme.primary)
+        nextUpPlayBtn.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(nextUpTheme.primary)
+        }
+        nextUpPlayBtn.imageTintList = ColorStateList.valueOf(android.graphics.Color.WHITE)
+        nextUpCancelBtn.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(nextUpTheme.surfaceContainerHighest)
+            setStroke(dp(1), nextUpTheme.outlineVariant)
+        }
+        nextUpCancelBtn.imageTintList = ColorStateList.valueOf(
+            androidx.core.graphics.ColorUtils.setAlphaComponent(nextUpTheme.onSurface, 210),
+        )
+    }
+
+    /** Sits above the controls when they are up, and in the corner when they are not. */
+    private fun updateNextUpPlacement(animate: Boolean) {
+        if (!::nextUpCard.isInitialized) return
+        val stage = findViewById<View>(R.id.player_root) ?: return
+        val mini = isPortraitCard()
+        val controlsUp = controls.visibility == View.VISIBLE && !controlsHiding
+        val targetWidth = if (mini) {
+            minOf(dp(256), (stage.width - dp(24)).coerceAtLeast(dp(180)))
+        } else {
+            dp(256)
+        }
+        val targetStart = dp(if (mini) 12 else 44)
+        var targetBottom = dp(if (mini) (if (controlsUp) 48 else 12) else (if (controlsUp) 120 else 24))
+        if (!mini && controlsUp && timeText.height > 0 && stage.height > 0) {
+            val timeLoc = IntArray(2)
+            val stageLoc = IntArray(2)
+            timeText.getLocationInWindow(timeLoc)
+            stage.getLocationInWindow(stageLoc)
+            val measured = stageLoc[1] + stage.height - timeLoc[1] + dp(8)
+            if (measured >= dp(88)) targetBottom = measured
+        }
+        val lp = nextUpCard.layoutParams as FrameLayout.LayoutParams
+        if (lp.width != targetWidth || lp.height != dp(60) || lp.marginStart != targetStart ||
+            lp.bottomMargin != targetBottom
+        ) {
+            lp.width = targetWidth
+            lp.height = dp(60)
+            lp.marginStart = targetStart
+            lp.bottomMargin = targetBottom
+            nextUpCard.layoutParams = lp
+        }
+        if (animate && nextUpVisible) {
+            nextUpCard.animate().cancel()
+            nextUpCard.translationY = 0f
+        }
+    }
+
+    /** Shows the card when the credits start (or near the end) and counts down. */
+    private fun syncNextUpTrigger(p: ExoPlayer, posMs: Long, durationMs: Long) {
+        if (isMovie || switching || !playbackStarted || p.playbackState != Player.STATE_READY ||
+            loadedEpisodeIndex != currentIndex || currentIndex + 1 >= episodeCount
+        ) {
+            return
+        }
+        val triggerMs = PhoneNextUpHelpers.resolveOutroTriggerMs(
+            skipSegments.filter { it.label == R.string.phone_player_skip_ending }.map { it.start },
+            durationMs,
+            nextCountdownSecs,
+        )
+        if (nextUpVisible) {
+            // Sought back before the credits: the card has no business being here.
+            if (!nextUpManual && triggerMs != null && posMs + 3_000L < triggerMs) {
+                dismissNextUp(keepDismissed = false)
+            }
+            return
+        }
+        if (!autoplayNext || !showNextPopup || sleepEndOfEpisode || nextUpDismissedForEpisode ||
+            controlsLocked || isInPictureInPictureMode || docked || !p.isPlaying
+        ) {
+            return
+        }
+        if (triggerMs != null && posMs >= triggerMs) startNextUpCountdown(currentIndex + 1)
+    }
+
+    /**
+     * Next button: with the Up Next card on, open the card first and play when
+     * its countdown ends (or Play is tapped). A second tap while a Next card is
+     * already counting does nothing; a card the credits opened plays at once.
+     */
+    private fun onNextTapped() {
+        val target = currentIndex + 1
+        if (nextUpVisible) {
+            if (!nextUpManual) loadEpisode(target)
+            return
+        }
+        if (!showNextPopup || isMovie || controlsLocked || sleepEndOfEpisode || docked ||
+            isInPictureInPictureMode || target >= episodeCount || switching
+        ) {
+            loadEpisode(target)
+            return
+        }
+        // Warm the next episode's links while the card counts down.
+        PhonePlayerBridge.channel?.invokeMethod("preheatNext", mapOf("index" to currentIndex))
+        startNextUpCountdown(target, manual = true)
+    }
+
+    private fun startNextUpCountdown(targetIndex: Int, manual: Boolean = false) {
+        if (targetIndex < 0 || targetIndex >= episodeCount || isMovie || switching) return
+        nextUpManual = manual
+        nextUpTargetIndex = targetIndex
+        nextUpVisible = true
+        nextUpCountdownTotalMs = nextCountdownSecs * 1000L
+        nextUpLastTickMs = android.os.SystemClock.elapsedRealtime()
+        nextUpCountdownEndAtMs = nextUpLastTickMs + nextUpCountdownTotalMs
+
+        val epNum = episodeNumbers.getOrNull(targetIndex) ?: (targetIndex + 1)
+        nextUpTitleText.text = PhoneNextUpHelpers.formatTitle(
+            epNumber = epNum,
+            cleanTitle = episodeCleanTitles.getOrNull(targetIndex),
+            fallbackLabel = episodeLabels.getOrNull(targetIndex),
+            showTitle = titleText.text?.toString(),
+            epPrefix = nextUpStrings.epPrefix(epNum),
+        )
+        val thumbUrl = episodeThumbs.getOrNull(targetIndex).orEmpty().ifEmpty { coverUrl }
+        if (thumbUrl.isNotEmpty()) nextUpImages.load(nextUpThumb, thumbUrl) else nextUpImages.clear(nextUpThumb)
+
+        updateNextUpPlacement(animate = false)
+        nextUpProgressBar.scaleX = 1f
+        nextUpCard.visibility = View.VISIBLE
+        nextUpCard.alpha = 0f
+        nextUpCard.animate().alpha(1f).setDuration(180L).start()
+        handler.removeCallbacks(nextUpTick)
+        handler.post(nextUpTick)
+    }
+
+    private fun tickNextUpCountdown() {
+        if (!uiAlive() || !nextUpVisible) return
+        // The card only makes sense while this episode is playing on its own.
+        if ((!autoplayNext && !nextUpManual) || sleepEndOfEpisode || docked ||
+            isInPictureInPictureMode || switching
+        ) {
+            hideNextUpCard()
+            return
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        // Paused, buffering or locked: the end-of-episode countdown waits instead
+        // of running out. A card Next opened runs straight through.
+        if (!nextUpManual && (player?.isPlaying != true || controlsLocked)) {
+            nextUpCountdownEndAtMs += now - nextUpLastTickMs
+        }
+        nextUpLastTickMs = now
+        val remainingMs = (nextUpCountdownEndAtMs - now).coerceAtLeast(0L)
+        nextUpHeaderText.text = nextUpStrings.header(((remainingMs + 999L) / 1000L).toInt())
+        nextUpProgressBar.scaleX = (remainingMs.toFloat() / nextUpCountdownTotalMs.toFloat()).coerceIn(0f, 1f)
+        if (remainingMs <= 0L) {
+            advanceFromNextUp(nextUpTargetIndex)
+            return
+        }
+        handler.postDelayed(nextUpTick, 50L)
+    }
+
+    /** Same switch as the end-of-episode autoplay: ask for the episode and play it. */
+    private fun advanceFromNextUp(target: Int) {
+        hideNextUpCard()
+        if (target == currentIndex + 1) loadEpisode(target)
+    }
+
+    private fun dismissNextUp(keepDismissed: Boolean = true) {
+        if (keepDismissed) nextUpDismissedForEpisode = true
+        hideNextUpCard()
+    }
+
+    private fun hideNextUpCard() {
+        handler.removeCallbacks(nextUpTick)
+        nextUpVisible = false
+        nextUpManual = false
+        nextUpTargetIndex = -1
+        if (::nextUpCard.isInitialized) {
+            nextUpCard.animate().cancel()
+            nextUpCard.visibility = View.GONE
+        }
+    }
 
     /** Mini-card layout: the portrait watch page fits top bar + transport +
      * single action row + time + seek with no overlap (the card is only as
@@ -1592,22 +1883,46 @@ class PhonePlayerActivity : Activity() {
         val seekParams = seekBar.layoutParams
         seekParams.height = dp(if (mini) 24 else 26)
         seekBar.layoutParams = seekParams
-        seek.thumb = getDrawable(if (mini) R.drawable.phone_watch_seek_thumb else R.drawable.phone_player_seek_thumb)
-        seek.progressDrawable = getDrawable(if (mini) R.drawable.phone_watch_seek_track else R.drawable.phone_player_seek_track)
-        // The buffered line, drawn rounded at both ends (the XML clip cut it flat).
-        (seek.progressDrawable.mutate() as? android.graphics.drawable.LayerDrawable)
-            ?.setDrawableByLayerId(
-                android.R.id.secondaryProgress,
-                RoundedLevelDrawable(getColor(R.color.phone_player_buffered), dp(if (mini) 3 else 6)),
-            )
-        val radius = seek.thumb.intrinsicWidth / 2
-        seek.setPadding(radius, dp(if (mini) 7 else 6), radius, dp(if (mini) 7 else 6))
-        seek.thumbOffset = radius
-        val accent = ColorStateList.valueOf(
-            intent.getIntExtra(PhonePlayerIntent.EXTRA_ACCENT, getColor(R.color.phone_player_accent)),
-        )
-        seek.thumbTintList = accent
-        seek.progressTintList = accent
+        val accentInt = intent.getIntExtra(PhonePlayerIntent.EXTRA_ACCENT, getColor(R.color.phone_player_accent))
+        val wavySeek = seek as? WavySeekBar
+        if (wavySeekbar && wavySeek != null) {
+            val haloDiameter = dp(20)
+            seek.thumb = android.graphics.drawable.ShapeDrawable(
+                android.graphics.drawable.shapes.OvalShape(),
+            ).apply {
+                intrinsicWidth = haloDiameter
+                intrinsicHeight = haloDiameter
+                alpha = 0
+            }
+            seek.progressDrawable = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
+            val radius = seek.thumb.intrinsicWidth / 2
+            seek.setPadding(radius, 0, radius, 0)
+            seek.thumbOffset = radius
+            seek.splitTrack = false
+            seek.thumbTintList = null
+            seek.progressTintList = null
+            wavySeek.setAccentColor(accentInt)
+            wavySeek.setWavyEnabled(true)
+            wavySeek.setPlayingState(player?.isPlaying == true)
+            wavySeek.setHudVisible(controls.visibility == View.VISIBLE && !controlsHiding)
+            wavySeek.setScrubbing(scrubbing)
+        } else {
+            wavySeek?.setWavyEnabled(false)
+            seek.thumb = getDrawable(if (mini) R.drawable.phone_watch_seek_thumb else R.drawable.phone_player_seek_thumb)
+            seek.progressDrawable = getDrawable(if (mini) R.drawable.phone_watch_seek_track else R.drawable.phone_player_seek_track)
+            // The buffered line, drawn rounded at both ends (the XML clip cut it flat).
+            (seek.progressDrawable.mutate() as? android.graphics.drawable.LayerDrawable)
+                ?.setDrawableByLayerId(
+                    android.R.id.secondaryProgress,
+                    RoundedLevelDrawable(getColor(R.color.phone_player_buffered), dp(if (mini) 3 else 6)),
+                )
+            val radius = seek.thumb.intrinsicWidth / 2
+            seek.setPadding(radius, dp(if (mini) 7 else 6), radius, dp(if (mini) 7 else 6))
+            seek.thumbOffset = radius
+            val accent = ColorStateList.valueOf(accentInt)
+            seek.thumbTintList = accent
+            seek.progressTintList = accent
+        }
         val timeRow = timeText.parent as ViewGroup
         val bar = bottomBar as ViewGroup
         bar.removeView(timeRow)
@@ -1653,6 +1968,7 @@ class PhonePlayerActivity : Activity() {
             applyGuideMargins()
             syncGuidePlacement(animate = false)
         }
+        if (::nextUpCard.isInitialized) updateNextUpPlacement(animate = false)
     }
 
     /** Late enrichment from Dart; session-checked in [PhonePlayerBridge]. */
@@ -2012,9 +2328,12 @@ class PhonePlayerActivity : Activity() {
         subs: List<MediaItem.SubtitleConfiguration>,
         mime: String?,
         positionMs: Long,
+        drmKid: String? = null,
+        drmKey: String? = null,
     ) {
         if (loadedEpisodeIndex != currentIndex) {
             autoSkipped.clear()
+            nextUpDismissedForEpisode = false
             if (decoderOverride != null) {
                 if (decoderOverride != defaultDecoderMode) replaceDecoderPlayer(defaultDecoderMode)
                 decoderOverride = null
@@ -2053,12 +2372,27 @@ class PhonePlayerActivity : Activity() {
                 } catch (_: Exception) { null }
             }
             val nativeMb = if (intent.getBooleanExtra(PhonePlayerIntent.EXTRA_NATIVE_CACHE, false)) {
-                minOf(intent.getIntExtra(PhonePlayerIntent.EXTRA_NATIVE_CACHE_MB, 128).coerceIn(32, 512),
-                    PhonePlaybackCache.nativeLimitMb(this))
+                // 0 means automatic: half of the safe limit. Custom buffer sends
+                // its own target, which still never goes past that limit.
+                val limit = PhonePlaybackCache.nativeLimitMb(this)
+                val asked = intent.getIntExtra(PhonePlayerIntent.EXTRA_NATIVE_CACHE_MB, 0)
+                if (asked > 0) minOf(asked.coerceIn(32, 2000), limit) else limit / 2
             } else 0
             dataSource = PhonePlaybackCache.factory(upstream, url, headers, playbackDiskCache, nativeMb * 1024 * 1024)
         }
+        dataSource = NextEpisodePrecache.wrap(this, url, dataSource)
         val sourceFactory = DefaultMediaSourceFactory(dataSource)
+        // ClearKey DRM (CENC/DASH live channels). Same setup the TV player uses;
+        // streams without keys skip this and play exactly as before.
+        if (!drmKid.isNullOrEmpty() && !drmKey.isNullOrEmpty()) {
+            val json = "{\"keys\":[{\"kty\":\"oct\",\"k\":\"$drmKey\",\"kid\":\"$drmKid\"}]," +
+                "\"type\":\"temporary\"}"
+            val drmManager = androidx.media3.exoplayer.drm.DefaultDrmSessionManager.Builder()
+                .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, androidx.media3.exoplayer.drm.FrameworkMediaDrm.DEFAULT_PROVIDER)
+                .setMultiSession(false)
+                .build(androidx.media3.exoplayer.drm.LocalMediaDrmCallback(json.toByteArray(Charsets.UTF_8)))
+            sourceFactory.setDrmSessionManagerProvider { drmManager }
+        }
         currentSourceFactory = sourceFactory
         p.setMediaSource(sourceFactory.createMediaSource(builder.build()))
         loadedEpisodeIndex = currentIndex
@@ -2101,6 +2435,7 @@ class PhonePlayerActivity : Activity() {
     /** Ask Dart for [index]'s stream, then play it. */
     private fun loadEpisode(index: Int) {
         if (index < 0 || index >= episodeCount || switching) return
+        hideNextUpCard()
         resetZoom()
         val generation = ++mediaGeneration
         attemptedUrls.clear()
@@ -2132,7 +2467,7 @@ class PhonePlayerActivity : Activity() {
         // Dart bounds each provider attempt. A single-source watchdog would
         // discard a later fallback's successful reply as a stale generation.
         if (!intent.getBooleanExtra(PhonePlayerIntent.EXTRA_CATALOGUE_FALLBACK, false)) {
-            handler.postDelayed(resolveTimeout, 30_000L)
+            handler.postDelayed(resolveTimeout, 65_000L)
         }
         ch.invokeMethod(
             "resolveEpisode",
@@ -2192,6 +2527,8 @@ class PhonePlayerActivity : Activity() {
             ),
             mime = m["mimeType"] as? String,
             positionMs = (m["positionMs"] as? Number)?.toLong() ?: 0L,
+            drmKid = m["drmKid"] as? String,
+            drmKey = m["drmKey"] as? String,
         )
         switching = false // the new media's buffering drives the spinner now
         bumpControls()
@@ -2412,6 +2749,8 @@ class PhonePlayerActivity : Activity() {
             ),
             mime = m["mimeType"] as? String,
             positionMs = keep,
+            drmKid = m["drmKid"] as? String,
+            drmKey = m["drmKey"] as? String,
         )
         if (loadingOverlay.visibility == View.VISIBLE) {
             setLoadingStatus(getString(R.string.phone_player_status_starting))
@@ -3414,7 +3753,7 @@ class PhonePlayerActivity : Activity() {
         val p = player ?: return
         // Not gated on duration: some streams never report one, and resume
         // still has to work for them.
-        if (!playbackStarted) return
+        if (!playbackStarted || liveStream) return
         PhonePlayerBridge.channel?.invokeMethod(
             "saveProgress",
             mapOf(
@@ -3495,43 +3834,42 @@ class PhonePlayerActivity : Activity() {
 
         hudPill =
             LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = pill()
-                setPadding(
-                    (14 * density).toInt(),
-                    (10 * density).toInt(),
-                    (14 * density).toInt(),
-                    (10 * density).toInt(),
-                )
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                // Same breathing room around the rail as the mpv player.
+                setPadding((12 * density).toInt(), (14 * density).toInt(), (12 * density).toInt(), (14 * density).toInt())
                 visibility = View.GONE
             }
         hudLabel =
             TextView(this).apply {
-                setTextColor(0xFFF9F4F5L.toInt())
-                textSize = 13f
-                typeface = android.graphics.Typeface.MONOSPACE
-                minWidth = (64 * density).toInt()
+                setTextColor(0xFFFFFFFFL.toInt())
+                textSize = 12.5f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setShadowLayer(8f * density, 0f, 0f, 0xCC000000L.toInt())
             }
         hudBar =
-            ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100
+            HudRailView(this, 0xFFFF4D57L.toInt()).apply {
                 layoutParams =
-                    LinearLayout.LayoutParams((110 * density).toInt(), (4 * density).toInt()).apply {
-                        marginStart = (10 * density).toInt()
+                    LinearLayout.LayoutParams((6 * density).toInt(), (118 * density).toInt()).apply {
+                        topMargin = (10 * density).toInt()
+                        bottomMargin = (10 * density).toInt()
                     }
-                progressTintList = ColorStateList.valueOf(0xFFFF4D57L.toInt())
-                progressBackgroundTintList = ColorStateList.valueOf(0x40FFFFFFL.toInt())
+            }
+        hudIcon =
+            android.widget.ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams((20 * density).toInt(), (20 * density).toInt())
+                setColorFilter(0xFFFFFFFFL.toInt())
             }
         hudPill.addView(hudLabel)
         hudPill.addView(hudBar)
+        hudPill.addView(hudIcon)
         root.addView(
             hudPill,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-            ).apply { topMargin = (72 * density).toInt() },
+                Gravity.CENTER_VERTICAL or Gravity.END,
+            ),
         )
 
         seekBubble =
@@ -3717,16 +4055,31 @@ class PhonePlayerActivity : Activity() {
                     val dx = ev.x - downX
                     val dy = ev.y - downY
                     val slop = 24f * resources.displayMetrics.density
-                    if (kotlin.math.max(kotlin.math.abs(dx), kotlin.math.abs(dy)) > slop) {
+                    val adx = kotlin.math.abs(dx)
+                    val ady = kotlin.math.abs(dy)
+                    // A swipe has to be clearly along one axis (and a vertical one
+                    // has to travel a little way) before it takes over, so a
+                    // sloppy diagonal thumb move does neither.
+                    val horizontal = adx > slop && adx > ady * PhoneGestureMath.DOMINANCE_RATIO
+                    val vertical = ady > kotlin.math.max(slop, vHeight() * PhoneGestureMath.VERTICAL_START_FRACTION) &&
+                        ady > adx * PhoneGestureMath.DOMINANCE_RATIO
+                    if (horizontal || vertical) {
                         gestureMode = when {
-                            kotlin.math.abs(dx) > kotlin.math.abs(dy) -> 1
+                            horizontal -> 1
                             singleFingerRotation &&
                                 resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
                                 downX >= v.width / 3f && downX <= v.width * 2 / 3f -> 3
                             else -> 2
                         }
-                        if (gestureMode == 1) startHSeek()
-                        if (gestureMode == 2) startVSlide(ev.x)
+                        if (gestureMode == 1 || gestureMode == 2) {
+                            // Count from where the swipe was recognised, not from the
+                            // touch-down: the slop travelled to get here would otherwise
+                            // show up as an instant jump in time, brightness or volume.
+                            val startX = downX
+                            downX = ev.x
+                            downY = ev.y
+                            if (gestureMode == 1) startHSeek() else startVSlide(startX)
+                        }
                     }
                 } else if (gestureMode == 1) {
                     updateHSeek(ev.x)
@@ -4034,10 +4387,10 @@ class PhonePlayerActivity : Activity() {
         handler.postDelayed(resetDbl, 800L)
     }
 
-    // ── Horizontal scrub: full width maps to the whole duration ────────────
+    // ── Horizontal scrub: full width maps to a minute or a few (PhoneGestureMath) ──
     private fun startHSeek() {
         val p = player ?: return
-        if (p.duration <= 0) {
+        if (p.duration <= 0 || liveStream) {
             gestureMode = 0
             return
         }
@@ -4051,8 +4404,7 @@ class PhonePlayerActivity : Activity() {
         val p = player ?: return
         val d = p.duration
         if (d <= 0) return
-        val perPx = d.toFloat() / vWidth()
-        hSeekTarget = (hSeekBase + (x - downX) * perPx).toLong().coerceIn(0L, d)
+        hSeekTarget = PhoneGestureMath.scrubTargetMs(hSeekBase, x - downX, vWidth(), d)
         updateSeekBubble()
     }
 
@@ -4077,6 +4429,21 @@ class PhonePlayerActivity : Activity() {
             return
         }
         vIsBrightness = x < w / 2f
+        // The rail goes on the side away from the finger: brightness (swiped on
+        // the left) shows on the right, volume (swiped on the right) on the left.
+        // Placed like the mpv player's rail: 88% of the way from the centre to the
+        // edge, which leaves 6% of the free width between the rail and the edge.
+        val hudLp = hudPill.layoutParams as FrameLayout.LayoutParams
+        hudLp.gravity = Gravity.CENTER_VERTICAL or (if (vIsBrightness) Gravity.END else Gravity.START)
+        val edge = (0.06f * (w - dp(62))).toInt().coerceAtLeast(dp(16))
+        hudLp.marginStart = edge
+        hudLp.marginEnd = edge
+        // Start/end margins only take effect once the params are set again (a
+        // plain requestLayout kept the first swipe at the edge), so set the left
+        // and right ones directly and hand the params back to the view.
+        hudLp.leftMargin = edge
+        hudLp.rightMargin = edge
+        hudPill.layoutParams = hudLp
         lastHudPct = -1
         vStart =
             if (vIsBrightness) {
@@ -4098,9 +4465,9 @@ class PhonePlayerActivity : Activity() {
     private fun updateVSlide(y: Float) {
         val h = vHeight()
         if (h <= 0) return
-        // Drag up (negative delta) raises the value; ~70% of the height spans
-        // the full range, same feel as the MPV player.
-        val v = (vStart + (downY - y) / (h * 0.7f)).coerceIn(0f, 1f)
+        // Drag up raises the value; the whole height spans the full range, so
+        // each step of the finger is a small, controllable change.
+        val v = PhoneGestureMath.slideValue(vStart, downY - y, h)
         if (vIsBrightness) {
             val lp = window.attributes
             lp.screenBrightness = v
@@ -4114,8 +4481,15 @@ class PhonePlayerActivity : Activity() {
             )
         }
         val pct = Math.round(v * 100)
-        hudLabel.text = (if (vIsBrightness) "☀ " else "♫ ") + "$pct%"
+        hudLabel.text = "$pct%"
         hudBar.progress = pct
+        hudIcon.setImageResource(
+            when {
+                vIsBrightness -> R.drawable.hud_brightness
+                pct == 0 -> R.drawable.hud_volume_off
+                else -> R.drawable.hud_volume
+            },
+        )
         hudPill.visibility = View.VISIBLE
         // Haptic tick on the landmarks, like the MPV player.
         val marks = if (vIsBrightness) intArrayOf(0, 50, 100) else intArrayOf(0, 100)
@@ -4409,12 +4783,28 @@ class PhonePlayerActivity : Activity() {
         } else null)
     }
 
+    // A live stream has no timeline: show LIVE instead of a position and hide
+    // the seek bar. Also read when saving progress so a live channel never
+    // leaves a resume point (which would start it mid-window next time).
+    private var liveStream = false
+
     private fun syncProgress() {
         val p = player ?: return
+        (seek as? WavySeekBar)?.setPlayingState(p.isPlaying)
+        val live = p.isCurrentMediaItemLive
+        if (live != liveStream) {
+            liveStream = live
+            seek.visibility = if (live) View.INVISIBLE else View.VISIBLE
+        }
+        if (live) {
+            if (!scrubbing) timeText.text = "● LIVE"
+            return
+        }
         val d = p.duration
         if (d > 0) {
             val pos = p.currentPosition
             syncSkipSegments(p, pos, d)
+            syncNextUpTrigger(p, pos, d)
             // The lighter section of the bar: how far ahead of you is already
             // downloaded, like the mpv player's buffered line.
             seek.secondaryProgress = (p.bufferedPosition * 1000 / d).toInt().coerceIn(0, 1000)
@@ -4431,6 +4821,7 @@ class PhonePlayerActivity : Activity() {
         controlsHiding = false
         controls.animate().cancel()
         controls.visibility = View.VISIBLE
+        (seek as? WavySeekBar)?.setHudVisible(true)
         controls.alpha = 1f
         controls.scaleX = 1f
         controls.scaleY = 1f
@@ -4470,6 +4861,7 @@ class PhonePlayerActivity : Activity() {
         controlsHiding = false
         controls.animate().cancel()
         controls.visibility = View.VISIBLE
+        (seek as? WavySeekBar)?.setHudVisible(true)
         if (controls.width > 0 && controls.height > 0) {
             controls.pivotX = controls.width / 2f
             controls.pivotY = controls.height / 2f
@@ -4480,6 +4872,7 @@ class PhonePlayerActivity : Activity() {
         controls.scaleX = 1f
         controls.scaleY = 1f
         syncGuidePlacement()
+        updateNextUpPlacement(animate = true)
         animateControlParts(show = true, durationMs = 260L)
         controls.animate()
             .alpha(1f)
@@ -4499,12 +4892,14 @@ class PhonePlayerActivity : Activity() {
     private fun hideControls() {
         if (scrubbing) return
         controlsHiding = true
+        (seek as? WavySeekBar)?.setHudVisible(false)
         controls.animate().cancel()
         if (controls.width > 0 && controls.height > 0) {
             controls.pivotX = controls.width / 2f
             controls.pivotY = controls.height / 2f
         }
         syncGuidePlacement()
+        updateNextUpPlacement(animate = true)
         animateControlParts(show = false, durationMs = 200L)
         controls.animate()
             .alpha(0f)
@@ -4629,7 +5024,7 @@ class PhonePlayerActivity : Activity() {
             "playerClosed",
             mapOf(
                 "sessionId" to sessionId,
-                PhonePlayerIntent.RESULT_POSITION to positionMs,
+                PhonePlayerIntent.RESULT_POSITION to if (liveStream) 0L else positionMs,
                 PhonePlayerIntent.RESULT_DURATION to durationMs,
                 "engineFallback" to engineFallbackRequested,
                 "ended" to (player?.playbackState == Player.STATE_ENDED),
@@ -4711,10 +5106,12 @@ class PhonePlayerActivity : Activity() {
             pip.applyParams()
             // Only the system window chrome should be visible in PiP.
             updateSegmentButton(null)
+            hideNextUpCard()
             parentalGuide.hideNow()
             controls.visibility = View.GONE
         } else {
             bumpControls()
+            updateNextUpPlacement(animate = false)
         }
     }
 
@@ -4730,9 +5127,12 @@ class PhonePlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        NextEpisodePrecache.cancel()
         sleepRunnable?.let(handler::removeCallbacks)
         guideShift?.cancel()
         handler.removeCallbacks(speedTick)
+        handler.removeCallbacks(nextUpTick)
+        if (::nextUpImages.isInitialized) nextUpImages.close()
         cancelDockHandoff()
         if (::seekPreview.isInitialized) seekPreview.close()
         segmentTimer.cancel()

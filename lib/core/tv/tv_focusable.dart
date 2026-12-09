@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
@@ -59,6 +60,9 @@ class TvFocusable extends StatefulWidget {
     this.isButton = true,
     this.borderRadius = 10,
     this.focusScrollAlignment = 0.5,
+    this.focusScrollCurve = Curves.ease,
+    this.focusScrollDuration = const Duration(milliseconds: 200),
+    this.focusScrollEdgeMargin,
   }) : assert(
          child != null || builder != null,
          'TvFocusable needs either child or builder',
@@ -118,6 +122,21 @@ class TvFocusable extends StatefulWidget {
 
   /// Where this control lands in its scroll viewport when focused.
   final double focusScrollAlignment;
+
+  /// Curve of the scroll that brings this control into view. A fast-start
+  /// curve (e.g. [Curves.easeOutCubic]) keeps quick repeated presses gliding
+  /// instead of easing in again on every step.
+  final Curve focusScrollCurve;
+
+  /// Duration of the scroll that brings this control into view.
+  final Duration focusScrollDuration;
+
+  /// When set, a horizontal row only scrolls once this control comes within
+  /// this many pixels of either edge (so focus walks across what is on
+  /// screen and the row slides at the edges), while vertical scroll views
+  /// still use [focusScrollAlignment]. Null keeps the plain reveal on both
+  /// axes.
+  final double? focusScrollEdgeMargin;
 
   @override
   State<TvFocusable> createState() => _TvFocusableState();
@@ -406,7 +425,8 @@ class _TvFocusableState extends State<TvFocusable> {
         focused: _focused,
         onTap: _activate,
         onLongPress: widget.onLongPress,
-        // Companion remote select uses the same deduplicated activation.
+        // ActivateIntent lets non-key callers (the companion remote's select)
+        // trigger the same deduped [_activate] as a remote OK press.
         child: Actions(
           actions: {
             ActivateIntent: CallbackAction<ActivateIntent>(
@@ -418,16 +438,35 @@ class _TvFocusableState extends State<TvFocusable> {
           },
           child: Focus(
             focusNode: widget.focusNode,
-            autofocus: widget.autofocus,
+            // Only autofocus on the top route. Flutter's autofocus checks only
+            // that the scope has no focused child, never whether a dialog or
+            // sheet sits on top, so a late-mounting Home button used to take
+            // D-pad focus away from a start-up prompt. isCurrentOf rebuilds
+            // this when the route becomes current again; Focus then applies
+            // the (still unused) autofocus.
+            autofocus:
+                widget.autofocus && (ModalRoute.isCurrentOf(context) ?? true),
             onKeyEvent: _onKey,
             onFocusChange: (f) {
               setState(() => _focused = f);
               if (f) {
-                Scrollable.ensureVisible(
-                  context,
-                  alignment: widget.focusScrollAlignment,
-                  duration: const Duration(milliseconds: 200),
-                );
+                final margin = widget.focusScrollEdgeMargin;
+                if (margin == null) {
+                  Scrollable.ensureVisible(
+                    context,
+                    alignment: widget.focusScrollAlignment,
+                    duration: widget.focusScrollDuration,
+                    curve: widget.focusScrollCurve,
+                  );
+                } else {
+                  tvRevealInRow(
+                    context,
+                    edgeMargin: margin,
+                    verticalAlignment: widget.focusScrollAlignment,
+                    duration: widget.focusScrollDuration,
+                    curve: widget.focusScrollCurve,
+                  );
+                }
               } else {
                 _okHeld = false;
                 _cancelLongPressTimer();
@@ -452,4 +491,47 @@ class _TvFocusableState extends State<TvFocusable> {
       ),
     );
   }
+}
+
+/// Brings [context] into view inside a horizontal row nested in a vertical
+/// page: the row scrolls only when the item is within [edgeMargin] pixels of
+/// either edge (or off screen), and the page scrolls to put the row at
+/// [verticalAlignment] (0 pins it to the top).
+///
+/// Used by TV rows whose focus should walk across the visible items instead
+/// of sliding the whole row on every press.
+void tvRevealInRow(
+  BuildContext context, {
+  required double edgeMargin,
+  double verticalAlignment = 0.5,
+  Duration duration = const Duration(milliseconds: 200),
+  Curve curve = Curves.ease,
+}) {
+  final object = context.findRenderObject();
+  if (object == null || !object.attached) return;
+  final row = Scrollable.maybeOf(context, axis: Axis.horizontal);
+  final viewport = RenderAbstractViewport.maybeOf(object);
+  if (row != null && viewport != null) {
+    final pos = row.position;
+    final atStart = viewport.getOffsetToReveal(object, 0).offset;
+    final atEnd = viewport.getOffsetToReveal(object, 1).offset;
+    var target = pos.pixels;
+    if (target > atStart - edgeMargin) target = atStart - edgeMargin;
+    if (target < atEnd + edgeMargin) target = atEnd + edgeMargin;
+    target = target.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if ((target - pos.pixels).abs() > 0.5) {
+      pos.animateTo(target, duration: duration, curve: curve);
+    }
+  }
+  // Reveal the ROW in the page, measured on the row's own box: measuring the
+  // item would resolve against the row's horizontal viewport and land the
+  // page at the wrong offset.
+  final page = Scrollable.maybeOf(context, axis: Axis.vertical);
+  final rowBox = row?.context.findRenderObject();
+  page?.position.ensureVisible(
+    rowBox != null && rowBox.attached ? rowBox : object,
+    alignment: verticalAlignment,
+    duration: duration,
+    curve: curve,
+  );
 }

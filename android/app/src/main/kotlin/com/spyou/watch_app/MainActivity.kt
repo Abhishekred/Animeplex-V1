@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
 import androidx.appcompat.app.AppCompatActivity
 import io.flutter.embedding.android.FlutterEngineConfigurator
 import io.flutter.embedding.android.FlutterFragment
-import io.flutter.embedding.engine.plugins.util.GeneratedPluginRegister
+import com.ryanheise.audioservice.AudioServicePlugin
 import java.util.concurrent.TimeUnit
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -222,6 +222,13 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
         // The manifest meta-data is unchanged; we just have to read it ourselves.
         switchLaunchThemeForNormalTheme()
         ExtensionDonationDialogs.install(supportFragmentManager)
+        // Create (or fetch) the cached engine BEFORE super.onCreate. After Android
+        // kills the app in the background, super.onCreate restores the saved
+        // FlutterFragment straight away, and that fragment asks FlutterEngineCache
+        // for "audio_service_engine". In a fresh process nothing has put it there
+        // yet, so the app crashed on reopen ("The requested cached FlutterEngine
+        // did not exist"). getFlutterEngine only needs the application context.
+        val engine = AudioServicePlugin.getFlutterEngine(this)
         super.onCreate(savedInstanceState)
         // Tracks which of our screens are resumed so the TV can tell a phone
         // remote whether the app / player is on screen.
@@ -232,7 +239,12 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
         // fragment would spin up a second FlutterEngine and run the app twice.
         val existing =
             supportFragmentManager.findFragmentByTag(TAG_FLUTTER) as? FlutterFragment
-        flutterFragment = existing ?: FlutterFragment.withNewEngine()
+        // The foreground media service and the fragment use the same engine
+        // (created above, before super.onCreate).
+        // A fragment only calls configureFlutterEngine for an engine it creates
+        // itself, never for a cached one — so run our channel setup by hand.
+        configureFlutterEngine(engine)
+        flutterFragment = existing ?: FlutterFragment.withCachedEngine(AudioServicePlugin.getFlutterEngineId())
             .shouldAttachEngineToActivity(true)
             // Flutter owns the back gesture, same as under FlutterActivity.
             .shouldAutomaticallyHandleOnBackPressed(true)
@@ -456,12 +468,13 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
     private var playerOrientationObserver: PhoneOrientationObserver? = null
     private var discordPresence: DiscordPresenceBridge? = null
 
+    private var configuredEngine: FlutterEngine? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        // FlutterActivity.configureFlutterEngine did this for us; FlutterFragment
-        // only forwards to the host, and FlutterEngine registers nothing on its
-        // own, so without this line NO plugin (shared_preferences, path_provider,
-        // media_kit …) would be attached and the app would come up dead.
-        GeneratedPluginRegister.registerGeneratedPlugins(flutterEngine)
+        // Idempotent: called by hand in onCreate, and again if the fragment ever
+        // does it too.
+        if (configuredEngine === flutterEngine) return
+        configuredEngine = flutterEngine
         // "zangetsu/companion": Dart <-> native for the phone remote. On the TV,
         // CompanionReceiver uses it to ask Dart for catalogue actions, and Dart
         // reports catalogue `playbackError`s here; every other call goes to the
@@ -535,6 +548,7 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                 }
             })
         discordPresence = DiscordPresenceBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        ContinueWidget.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
         // Bridge mega-repo plugins → our repo list: when a plugin's load() calls
         // RepositoryManager.addRepository(...), forward each URL to Dart so it
@@ -1036,14 +1050,20 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                     "listSources" -> {
                         csExecutor.execute {
                             try {
-                                host.loadAll(repo.cachedFiles())
+                                // Plugins with a cached source list stay dormant
+                                // and load on first use; only new, updated or
+                                // eager-only plugins load now (loading all of them
+                                // every launch got the TV app killed for memory).
+                                val files = repo.cachedFiles()
+                                host.prepareSources(files)
                                 // Retry any that hard-failed on the AppCompatActivity
                                 // cast against a real activity, so they survive a
-                                // restart (loadAll runs every launch).
+                                // restart.
                                 loadPluginsViaActivity(host.pendingActivityLoads())
                                 // Plugins that defer registerMainAPI to
                                 // afterPluginsLoadedEvent register now.
                                 host.firePluginsLoaded()
+                                host.saveApiCache(files)
                                 val apis = host.installedApis()
                                 runOnUiThread { result.success(apis) }
                             } catch (e: Exception) {
@@ -1428,15 +1448,10 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
         // channel throws or is missing, so a bad response here never breaks
         // a working source.
         // The novel client must present the device's real WebView UA — see
-        // NovelHttp.deviceUserAgent. Best-effort: this can throw while WebView
-        // is being updated, and a null just leaves the old behaviour.
-        if (NovelHttp.deviceUserAgent == null) {
-            NovelHttp.deviceUserAgent = runCatching {
-                android.webkit.WebSettings.getDefaultUserAgent(this)
-                    .replace("; wv", "")
-                    .takeIf { it.isNotBlank() }
-            }.getOrNull()
-        }
+        // NovelHttp.deviceUserAgent. It is read on the first novel request, not
+        // here: reading it starts Chromium, which cost ~1.5 s of the main
+        // thread at every app start.
+        NovelHttp.appContext = applicationContext
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "zangetsu/novel_http")
             .setMethodCallHandler { call, result ->
                 if (call.method != "request") {
@@ -1488,6 +1503,12 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                             result.error("native_library_missing",
                                 "libmpv.so missing from ${library.parent}; ABIs=${android.os.Build.SUPPORTED_ABIS.joinToString()}", null)
                         }
+                    }
+                    // Both landscape sides by sensor, even with Auto-rotate off. Flutter's
+                    // own landscape lock maps to USER_LANDSCAPE, which obeys that toggle.
+                    "sensorLandscape" -> {
+                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        result.success(null)
                     }
                     "isTv" -> {
                         val uiModeManager = getSystemService(android.content.Context.UI_MODE_SERVICE) as android.app.UiModeManager
@@ -1871,6 +1892,9 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                 artworkHeaders.orEmpty().flatMap { (key, value) -> listOf(key, value) }.toTypedArray(),
             )
             call.argument<String>("title")?.let { intent.putExtra(TvPlayerActivity.EXTRA_TITLE, it) }
+            call.argument<String>("synopsis")?.let { intent.putExtra(TvPlayerActivity.EXTRA_SYNOPSIS, it) }
+            call.argument<String>("year")?.let { intent.putExtra(TvPlayerActivity.EXTRA_YEAR, it) }
+            call.argument<List<String>>("cast")?.let { intent.putExtra(TvPlayerActivity.EXTRA_CAST, it.toTypedArray()) }
             call.argument<String>("episodeLabel")?.let { intent.putExtra(TvPlayerActivity.EXTRA_EP_LABEL, it) }
             call.argument<String>("mimeType")?.let { intent.putExtra(TvPlayerActivity.EXTRA_MIME, it) }
             call.argument<String>("drmKid")?.let { intent.putExtra(TvPlayerActivity.EXTRA_DRM_KID, it) }
@@ -1887,6 +1911,9 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
             call.argument<List<String>>("episodeLabels")?.let {
                 intent.putExtra(TvPlayerActivity.EXTRA_EP_LABELS, it.toTypedArray())
             }
+            call.argument<List<String>>("episodeThumbs")?.let {
+                intent.putExtra(TvPlayerActivity.EXTRA_EP_THUMBS, it.toTypedArray())
+            }
             call.argument<List<String>>("availableCategories")?.let {
                 intent.putExtra(TvPlayerActivity.EXTRA_AVAIL_CATS, it.toTypedArray())
             }
@@ -1898,6 +1925,8 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
             intent.putExtra(TvPlayerActivity.EXTRA_BUF_MAX_MS, (call.argument<Number>("maxBufferMs") ?: 0).toInt())
             intent.putExtra(TvPlayerActivity.EXTRA_BUF_BYTES, (call.argument<Number>("targetBufferBytes") ?: 0).toInt())
             intent.putExtra(TvPlayerActivity.EXTRA_BUF_BACK_MS, (call.argument<Number>("backBufferMs") ?: 0).toInt())
+            intent.putExtra(TvPlayerActivity.EXTRA_BUF_START_MS, (call.argument<Number>("startBufferMs") ?: 0).toInt())
+            intent.putExtra(TvPlayerActivity.EXTRA_BUF_REBUFFER_MS, (call.argument<Number>("rebufferMs") ?: 0).toInt())
             intent.putExtra(TvPlayerActivity.EXTRA_SUB_SCALE, (call.argument<Number>("subtitleScale") ?: 1.0).toFloat())
             // Subtitle style is pre-computed Dart-side (captionStyleFromPrefs) so
             // both TV players render identically — pass the finished values.

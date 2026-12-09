@@ -7,6 +7,7 @@ import '../../core/platform/apple_tv.dart';
 import '../../core/tv/tv_keyboard_bridge.dart';
 import '../../core/ui/global_messenger.dart';
 import 'companion_wire.dart';
+import 'tv_search_source_bridge.dart';
 
 /// Method channel the remote UI talks to on every platform.
 ///
@@ -88,6 +89,9 @@ class AppleCompanion {
   /// Commands that can take many seconds; presses are refused while one runs.
   // Catalogue requests can hold the wire for many seconds.
   static const _slowActions = {
+    'skipSettings',
+    'playerSettings',
+    'setPlayerSetting',
     'catalogues',
     'search',
     'detail',
@@ -947,6 +951,10 @@ class AppleCompanion {
         'keyboard': player['active'] == true || !_keyboardReachable
             ? null
             : TvKeyboardBridge.instance.snapshot(),
+        // Source of the open Search page, under the same conditions.
+        'searchSource': player['active'] == true || !_keyboardReachable
+            ? null
+            : TvSearchSourceBridge.instance.snapshot(),
       };
     }
     // The AVKit modal pauses Flutter's lifecycle, so skip the guard while it plays.
@@ -995,14 +1003,24 @@ class AppleCompanion {
       return {'ok': true};
     }
     if ([
+      'skipSettings',
       'catalogues',
       'search',
       'detail',
       'play',
       'browseStatus',
       'openFromPhone',
+      'searchSource',
+      'searchFilters',
+      'searchSources',
     ].contains(action)) {
       if (catalogue == null) throw StateError('Catalogue is not ready');
+      if ((action == 'searchSource' ||
+              action == 'searchFilters' ||
+              action == 'searchSources') &&
+          playerActive) {
+        throw StateError('Open Search on the TV first.');
+      }
       return catalogue!(c);
     }
     const playerActions = [

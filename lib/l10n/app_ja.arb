@@ -2862,5 +2862,17 @@
 	"shaderTierHighHeavy": "ハイエンドGPU - より重く、よりシャープ",
 	"closeConfirmDoubleBackLabel": "戻る — 戻るボタンを2回押して終了します",
 	"closeConfirmAskLabel": "最終確認 - 出発前に必ず確認してください",
-	"closeConfirmExitImmediatelyLabel": "すぐに閉じて、すぐに退出してください。"
+	"closeConfirmExitImmediatelyLabel": "すぐに閉じて、すぐに退出してください。",
+	"bufferSectionPrefetch": "先読みと事前キャッシュ",
+	"nextUpHeader": "次は · {seconds}秒",
+	"nextUpEpisodePrefix": "第{number}話",
+	"nextEpisodeCountdown": "次のエピソードのカウントダウン",
+	"showNextEpisodePopup": "次のエピソードポップアップを表示",
+	"remainingMinutesLeft": "残り{minutes}分",
+	"remainingHoursMinutesLeft": "残り{hours}時間{minutes}分",
+	"remainingHoursLeft": "残り{hours}時間",
+	"continueSeasonEpisode": "S{season} 第{episode}話",
+	"seekbarStyle": "シークバーのスタイル",
+	"seekbarStyleWavy": "ウェーブ",
+	"seekbarStyleNormal": "標準"
 }

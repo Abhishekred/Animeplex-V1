@@ -2,8 +2,13 @@ import 'dart:io' show Platform;
 import 'dart:async';
 import 'remote_session.dart';
 import 'remote_panel.dart';
+import 'remote_filters_sheet.dart';
+import 'remote_picker_sheet.dart';
 import 'remote_prefs.dart';
 import 'remote_keyboard.dart';
+import 'remote_info_sheet.dart';
+import 'remote_sources_sheet.dart';
+import 'remote_tv_settings_sheet.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'package:flutter/material.dart';
@@ -14,11 +19,6 @@ import '../../core/di/injector.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/ui/settings_widgets.dart';
 import 'companion_catalogue.dart';
-import '../../core/models/episode.dart';
-import '../../core/models/video_source.dart';
-import '../../core/playback/resume_store.dart';
-import '../player/player_screen.dart';
-import '../player/tv_native_player.dart';
 import '../home/search_screen.dart';
 import '../home/phone_voice_search_sheet.dart';
 
@@ -244,16 +244,38 @@ class _CompanionSettingsScreenState extends State<CompanionSettingsScreen>
   );
 
   /// Presents labelled choices and returns an index or null when dismissed.
-  Future<int?> _choose(String title, List<String> labels) async {
+  ///
+  /// When [onSettings] is set, the title row gets a gear button that closes
+  /// the dialog and calls it (used to open the TV player settings), and the
+  /// dialog is shown even when [labels] is empty.
+  Future<int?> _choose(
+    String title,
+    List<String> labels, {
+    VoidCallback? onSettings,
+  }) async {
     if (!mounted) return null;
-    if (labels.isEmpty) {
+    if (labels.isEmpty && onSettings == null) {
       setState(() => _error = 'No options available yet.');
       return null;
     }
     return showDialog<int>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: Text(title),
+        title: onSettings == null
+            ? Text(title)
+            : Row(
+                children: [
+                  Expanded(child: Text(title)),
+                  IconButton(
+                    icon: const Icon(Icons.tune_rounded),
+                    tooltip: 'TV player settings',
+                    onPressed: () {
+                      Navigator.pop(context);
+                      onSettings();
+                    },
+                  ),
+                ],
+              ),
         children: [
           for (var i = 0; i < labels.length; i++)
             SimpleDialogOption(
@@ -266,6 +288,46 @@ class _CompanionSettingsScreenState extends State<CompanionSettingsScreen>
         ],
       ),
     );
+  }
+
+  /// Opens the TV Search page's Filters & Genres on the phone; each chip
+  /// tapped there is sent to the TV as a `searchFilters` command.
+  Future<void> _openTvSearchFilters() => RemoteFiltersSheet.show(
+    context,
+    playback: _playback,
+    send: (key, value) =>
+        _command('searchFilters', values: {'key': key, 'value': value}),
+  );
+
+  /// Lets the user pick another source for the TV Search page from the
+  /// `searchSource` the TV reported, then tells the TV to switch to it.
+  Future<void> _switchTvSearchSource() async {
+    // A TV that sends its Sources cards gets the full Sources sheet: any
+    // mix turned on, searched once on Done.
+    final entries = remoteSourceEntries(_playback.value);
+    if (entries != null && entries.isNotEmpty) {
+      return RemoteSourcesSheet.show(
+        context,
+        entries: entries,
+        initialOn: remoteSourcesOn(_playback.value),
+        send: (ids) => _command('searchSources', values: {'ids': ids.toList()}),
+      );
+    }
+    final info = _playback.value['searchSource'];
+    if (info is! Map || info['sources'] is! List) return;
+    final sources = [
+      for (final s in info['sources'] as List)
+        if (s is Map && s['id'] is String) s,
+    ];
+    final current = info['id'];
+    final index = await _choose('Search on TV in', [
+      for (final s in sources)
+        s['id'] == current ? '${s['name']} (current)' : '${s['name']}',
+    ]);
+    if (index == null || !mounted) return;
+    final id = sources[index]['id'];
+    if (id == current) return;
+    await _command('searchSource', values: {'sourceId': id});
   }
 
   /// Discovers reachable TVs or enumerates bonded devices, then asks the user to choose.
@@ -300,50 +362,63 @@ class _CompanionSettingsScreenState extends State<CompanionSettingsScreen>
     }
   }
 
-  /// Presents versioned player choices so stale source/track indices cannot select another item.
-  Future<void> _options(
-    String kind,
-    Map<String, dynamic> state, [
-    int? type,
-  ]) async {
-    final List<dynamic> items = List.of(state[kind] as List? ?? []);
+  /// Presents versioned player choices so stale source/track indices cannot
+  /// select another item. The list follows the TV's state while open, marks
+  /// the episode, source or track in use, and each pick is mapped against
+  /// the snapshot it was made from.
+  Future<void> _options(String kind, [int type = 0]) async {
+    if (!mounted) return;
+    final tracks = kind == 'tracks';
+    final pick = await RemotePickerSheet.show(
+      context,
+      title: switch (kind) {
+        'episodes' => 'Episodes',
+        'sources' => 'Sources',
+        _ =>
+          type == 3
+              ? 'Subtitles'
+              : type == 2
+              ? 'Quality'
+              : 'Audio',
+      },
+      playback: _playback,
+      build: (state) => switch (kind) {
+        'episodes' => remoteEpisodeRows(state),
+        'sources' => remoteSourceRows(state),
+        _ => remoteTrackRows(state, type),
+      },
+      onSettings:
+          tracks &&
+              (type == 1 || type == 3) &&
+              _playback.value['settingsVersion'] == 1
+          ? () => RemoteTvSettingsSheet.show(
+              context,
+              _session,
+              focus: type == 3
+                  ? RemoteTvSettingsFocus.subtitles
+                  : RemoteTvSettingsFocus.audio,
+            )
+          : null,
+    );
+    if (pick == null || !mounted) return;
+    final state = pick.state;
+    final index = pick.index;
     final guard = {
       'episodeIndex': state['episodeIndex'],
       'optionsVersion': state['optionsVersion'],
     };
-    if (kind == 'tracks') {
-      final tracks = items.where((e) => e['type'] == type).toList();
-      final index = await _choose(
-        type == 3
-            ? 'Subtitles'
-            : type == 2
-            ? 'Quality'
-            : 'Audio',
-        [
-          type == 3 ? 'Off' : 'Automatic',
-          ...tracks.map((e) => e['label'].toString()),
-        ],
-      );
-      if (index == null) return;
+    if (tracks) {
+      final list = remoteTracksOf(state, type);
       await _command(
         'track',
         values: {
           'type': type,
           ...guard,
-          'group': index == 0 ? -1 : tracks[index - 1]['group'],
-          if (index > 0) 'track': tracks[index - 1]['track'],
+          'group': index == 0 ? -1 : list[index - 1]['group'],
+          if (index > 0) 'track': list[index - 1]['track'],
         },
       );
     } else {
-      final index = await _choose(
-        kind == 'episodes' ? 'Episodes' : 'Sources',
-        items
-            .map(
-              (e) => kind == 'episodes' ? e.toString() : e['label'].toString(),
-            )
-            .toList(),
-      );
-      if (index == null) return;
       await _command(
         kind == 'episodes' ? 'episode' : 'source',
         values: {'index': index, if (kind == 'sources') ...guard},
@@ -659,67 +734,61 @@ class _CompanionSettingsScreenState extends State<CompanionSettingsScreen>
       top: false,
       child: ValueListenableBuilder<Map<String, dynamic>>(
         valueListenable: _playback,
-        builder: (context, state, _) => RemoteKeyboardHost(
-          // Auto-open only while this remote page is the visible route.
-          autoOpen:
-              !_tv &&
-              widget.active &&
-              (ModalRoute.of(context)?.isCurrent ?? true),
-          child: RemotePanel(
-            onKeyboard: () => RemoteKeyboardSheet.show(context, manual: true),
-            inRemoteTab: !widget.showBack,
-            systemControls: !Platform.isIOS && _session.hid,
-            connected: _connected,
-            name: _session.name,
-            status: _connected
-                ? (_session.hid || _session.bluetoothCompanion
-                      ? 'Bluetooth · ${_session.wifi ? "Wi-Fi ready" : "connected"}'
-                      : (Platform.isIOS
-                            ? 'Wi-Fi · connected'
-                            : 'Wi-Fi fallback · Bluetooth not connected'))
-                : _session.reconnecting
-                ? 'Reconnecting…'
-                : _session.saved
-                ? 'Waiting for your TV'
-                : 'Scan your TV to connect',
-            remoteMode: _session.remoteMode,
-            companionReady:
-                _session.companion && state['appForeground'] == true,
-            state: state,
-            error: _error ?? _session.error,
-            // Reconnect only makes sense while the saved TV is not connected.
-            onRetry: _session.saved && !_session.connected
-                ? () => _run(_session.reconnect)
-                : null,
-            onMode: (value) => _run(() => _session.setRemoteMode(value)),
-            onManage: _manage,
-            onScan: _scan,
-            onSearch: _searchOptions,
-            onShortcut: _shortcut,
-            command: (action, values) {
-              if (const {
-                'key',
-                'release',
-                'toggle',
-                'rewind',
-                'forward',
-                'previous',
-                'next',
-                'stop',
-                'home',
-                'menu',
-                'power',
-                'escape',
-                'volumeUp',
-                'volumeDown',
-                'mute',
-              }.contains(action)) {
-                unawaited(_session.control(action, values));
-              } else {
-                unawaited(_command(action, values: values));
-              }
-            },
-          ),
+        builder: (context, state, _) => RemotePanel(
+          onKeyboard: () => RemoteKeyboardSheet.show(context, manual: true),
+          onSearchSource: _switchTvSearchSource,
+          onSearchFilters: _openTvSearchFilters,
+          inRemoteTab: !widget.showBack,
+          systemControls: !Platform.isIOS && _session.hid,
+          connected: _connected,
+          name: _session.name,
+          status: _connected
+              ? (_session.hid || _session.bluetoothCompanion
+                    ? 'Bluetooth · ${_session.wifi ? "Wi-Fi ready" : "connected"}'
+                    : (Platform.isIOS
+                          ? 'Wi-Fi · connected'
+                          : 'Wi-Fi fallback · Bluetooth not connected'))
+              : _session.reconnecting
+              ? 'Reconnecting…'
+              : _session.saved
+              ? 'Waiting for your TV'
+              : 'Scan your TV to connect',
+          remoteMode: _session.remoteMode,
+          companionReady: _session.companion && state['appForeground'] == true,
+          state: state,
+          error: _error ?? _session.error,
+          // Reconnect only makes sense while the saved TV is not connected.
+          onRetry: _session.saved && !_session.connected
+              ? () => _run(_session.reconnect)
+              : null,
+          onMode: (value) => _run(() => _session.setRemoteMode(value)),
+          onManage: _manage,
+          onScan: _scan,
+          onSearch: _searchOptions,
+          onShortcut: _shortcut,
+          command: (action, values) {
+            if (const {
+              'key',
+              'release',
+              'toggle',
+              'rewind',
+              'forward',
+              'previous',
+              'next',
+              'stop',
+              'home',
+              'menu',
+              'power',
+              'escape',
+              'volumeUp',
+              'volumeDown',
+              'mute',
+            }.contains(action)) {
+              unawaited(_session.control(action, values));
+            } else {
+              unawaited(_command(action, values: values));
+            }
+          },
         ),
       ),
     ),
@@ -997,18 +1066,33 @@ class _CompanionSettingsScreenState extends State<CompanionSettingsScreen>
 
   /// Routes a contextual playback shortcut to its corresponding action sheet.
   void _shortcut(String action) {
-    final state = Map<String, dynamic>.of(_playback.value);
     switch (action) {
       case 'episodes':
-        _options('episodes', state);
+        _options('episodes');
       case 'sources':
-        _options('sources', state);
+        _options('sources');
       case 'quality':
-        _options('tracks', state, 2);
+        _options('tracks', 2);
       case 'audio':
-        _options('tracks', state, 1);
+        _options('tracks', 1);
       case 'subtitles':
-        _options('tracks', state, 3);
+        _options('tracks', 3);
+      case 'info':
+        // The TV opens its own Info panel too, so both screens match.
+        unawaited(_command('info'));
+        RemoteInfoSheet.show(
+          context,
+          playback: _playback,
+          onScroll: (fraction) =>
+              unawaited(_command('infoScroll', values: {'fraction': fraction})),
+          onClose: () => unawaited(_command('infoClose')),
+        );
+      case 'tvSettings':
+        RemoteTvSettingsSheet.show(
+          context,
+          _session,
+          focus: RemoteTvSettingsFocus.subtitles,
+        );
     }
   }
 }

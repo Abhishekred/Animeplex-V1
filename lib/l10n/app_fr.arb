@@ -2862,5 +2862,17 @@
 	"shaderTierHighHeavy": "Carte graphique haut de gamme — plus lourde, plus performante",
 	"closeConfirmDoubleBackLabel": "Retour arrière — appuyez deux fois sur la touche retour pour quitter",
 	"closeConfirmAskLabel": "Confirmation de fermeture — demandez avant de partir",
-	"closeConfirmExitImmediatelyLabel": "Fermer directement — sortir immédiatement"
+	"closeConfirmExitImmediatelyLabel": "Fermer directement — sortir immédiatement",
+	"bufferSectionPrefetch": "Préchargement & pré-mise en cache",
+	"nextUpHeader": "À SUIVRE · {seconds}s",
+	"nextUpEpisodePrefix": "Ép {number}",
+	"nextEpisodeCountdown": "Compte à rebours de l'épisode suivant",
+	"showNextEpisodePopup": "Afficher la fenêtre Épisode suivant",
+	"remainingMinutesLeft": "reste {minutes}m",
+	"remainingHoursMinutesLeft": "reste {hours}h {minutes}m",
+	"remainingHoursLeft": "reste {hours}h",
+	"continueSeasonEpisode": "S{season} E{episode}",
+	"seekbarStyle": "Style de la barre de progression",
+	"seekbarStyleWavy": "Ondulé",
+	"seekbarStyleNormal": "Normal"
 }

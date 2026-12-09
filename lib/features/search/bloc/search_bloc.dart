@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/zmode/metadata_provider_prefs.dart';
+import '../../../core/zmode/metadata_repository.dart';
 import '../../../core/di/injector.dart';
 import '../../../core/mode/content_mode.dart';
 import '../../../core/mode/content_mode_cubit.dart';
@@ -19,6 +20,7 @@ import '../../../core/stremio/stremio_ref.dart';
 // sourceTypeOf lives with the source picker; search_screen.dart reaches for it
 // the same way for its own mode narrowing.
 import '../../../core/ui/source_switcher.dart';
+import '../search_target.dart';
 import 'search_event.dart';
 import 'search_state.dart';
 
@@ -30,6 +32,8 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
     TitleSuggestionService? suggestions,
     this.forceMode,
     this.fixedSourceId,
+    this.metadataPrefer,
+    this.searchCatalogues = false,
   }) : _repo = repo,
        _history = history,
        _prefs = prefs ?? sl<SearchPrefs>(),
@@ -56,6 +60,7 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
     on<SearchFilteredBrowseMore>(_onFilteredBrowseMore);
     on<SearchModeChanged>(_onModeChanged);
     on<SearchRetryRequested>(_onRetryRequested);
+    on<SearchPinnedSourceChanged>(_onPinnedSourceChanged);
     // Results belong to the mode they were fetched in. The Search tab stays
     // alive in the nav shell, so without this a manga search was still on
     // screen after switching to Streaming — stale results from sources this
@@ -93,6 +98,67 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
   /// Pins a Home Source Catalogue search to its selected source without
   /// changing the app-wide active source or saved search scope.
   final String? fixedSourceId;
+
+  /// Metadata provider this search runs on instead of the saved one (TV
+  /// search target chip). Only used when [_repo] is the metadata catalogue;
+  /// the saved provider is never changed.
+  final PreferredProvider? metadataPrefer;
+
+  /// TV all-sources search: also run the catalogue providers turned on in
+  /// [SearchSourcePrefs.catalogues], each as its own group (see
+  /// [catalogueGroupId]) shown above the sources.
+  final bool searchCatalogues;
+
+  /// [CatalogueRepository.searchStatus], run on [metadataPrefer] when this is
+  /// a metadata search with a provider picked for it.
+  Future<({List<MediaItem> items, SourceOutcome outcome})> _searchStatus(
+    String query, {
+    String? sourceId,
+    String? filtersJson,
+    bool cache = false,
+    int page = 1,
+  }) {
+    final repo = _repo;
+    if (metadataPrefer != null && repo is MetadataRepository) {
+      return repo.searchStatus(
+        query,
+        sourceId: sourceId,
+        filtersJson: filtersJson,
+        cache: cache,
+        page: page,
+        prefer: metadataPrefer,
+      );
+    }
+    return repo.searchStatus(
+      query,
+      sourceId: sourceId,
+      filtersJson: filtersJson,
+      cache: cache,
+      page: page,
+    );
+  }
+
+  /// The source a pinned search queries now: the one picked on the search
+  /// page ([SearchState.switchedSourceId]) or else [fixedSourceId]. Null for
+  /// an unpinned search.
+  String? get pinnedSourceId => state.switchedSourceId ?? fixedSourceId;
+
+  /// Sources a pinned search can switch to: installed sources for the
+  /// current content mode (or [forceMode]), the same list Home's Source
+  /// Catalogue picker offers. Stremio is left out; it is its own catalogue.
+  List<({String id, String name})> switchableSources() {
+    final mode =
+        forceMode ??
+        (sl.isRegistered<ContentModeCubit>()
+            ? sl<ContentModeCubit>().state
+            : null);
+    return [
+      for (final s in _repo.loadedSources)
+        if (s.id != stremioSourceId &&
+            (mode == null || sourceIdMatchesContentMode(s.id, mode)))
+          (id: s.id, name: s.name),
+    ];
+  }
 
   /// Hard cap on one source's search.
   ///
@@ -193,14 +259,19 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
   // so toggling scope (or any re-run) with the SAME query can't let the previous
   // run keep streaming its (e.g. all-sources) results over the new one.
   int _runGen = 0;
+  // Bumped on every pinned-source switch, so Top picks, filter re-fetches and
+  // filtered browses still loading for the old source drop their results.
+  int _sourceGen = 0;
 
   Future<void> _onStarted(
     SearchStarted event,
     Emitter<SearchState> emit,
   ) async {
     if (state.trending.isNotEmpty) return;
+    final gen = _sourceGen;
     try {
-      final sections = await _repo.home(sourceId: fixedSourceId);
+      final sections = await _repo.home(sourceId: pinnedSourceId);
+      if (gen != _sourceGen) return; // source switched while loading
       final items = sections.isNotEmpty
           ? sections.first.items.take(12).toList()
           : <MediaItem>[];
@@ -220,7 +291,7 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
 
     final trimmed = q.trim();
     if (trimmed.isEmpty) {
-      if (fixedSourceId == stremioSourceId) {
+      if (pinnedSourceId == stremioSourceId) {
         _runGen++;
         _suggestSeq++;
       }
@@ -378,7 +449,7 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
       state.copyWith(
         query: q,
         suggestions: const [],
-        sourceFilter: fixedSourceId == stremioSourceId
+        sourceFilter: pinnedSourceId == stremioSourceId
             ? state.sourceFilter
             : kAllSources,
         ecosystem: SearchEcosystem.all,
@@ -419,7 +490,7 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
       ),
     );
 
-    if (fixedSourceId == stremioSourceId &&
+    if (pinnedSourceId == stremioSourceId &&
         sl.isRegistered<StremioProvider>()) {
       final groups = <SourceResultGroup>[];
       await for (final addon in sl<StremioProvider>().searchAddons(q)) {
@@ -450,7 +521,7 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
     // all-sources mode it's every loaded source EXCEPT the ones the user
     // switched off for search (search-only — doesn't affect Home use).
     List<({String id, String name})> sources;
-    if (fixedSourceId case final id?) {
+    if (pinnedSourceId case final id?) {
       sources = _repo.loadedSources.where((source) => source.id == id).toList();
     } else if (state.currentSourceOnly) {
       final activeId = sl<ActiveSourceCubit>().state;
@@ -459,7 +530,19 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
       final prefs = sl<SearchSourcePrefs>();
       sources = _modeSources().where((s) => prefs.isIncluded(s.id)).toList();
     }
-    if (sources.isEmpty) {
+    // TV all-sources search: the catalogue providers turned on with the
+    // sources run too, each as its own row above them.
+    final catalogues = <PreferredProvider>[];
+    if (searchCatalogues &&
+        pinnedSourceId == null &&
+        !state.currentSourceOnly &&
+        sl.isRegistered<MetadataRepository>()) {
+      final names = sl<SearchSourcePrefs>().catalogues;
+      for (final p in PreferredProvider.values) {
+        if (names.contains(p.name)) catalogues.add(p);
+      }
+    }
+    if (sources.isEmpty && catalogues.isEmpty) {
       // Not a failure — there was nothing to search. Says so, rather than
       // reusing the generic "search failed" copy for a setup problem.
       emit(
@@ -515,7 +598,10 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
     // instead of its own guess at the source list.
     emit(
       state.copyWith(
-        queriedSources: {for (final s in sources) s.id},
+        queriedSources: {
+          for (final s in sources) s.id,
+          for (final p in catalogues) catalogueGroupId(p),
+        },
         failedSources: {for (final id in skipped) id: SourceOutcome.error},
       ),
     );
@@ -528,18 +614,61 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
     // arrivalIndex N, so sections render fastest-first (CloudStream-style).
     var arrived = 0;
 
-    await Future.wait(
-      sources.map((s) async {
+    /// One catalogue provider's search, added as its own group. Catalogues
+    /// are not sources, so they leave the source health marks alone.
+    Future<void> searchCatalogue(PreferredProvider p) async {
+      final id = catalogueGroupId(p);
+      try {
+        final res = await sl<MetadataRepository>()
+            .searchStatus(q, cache: true, prefer: p)
+            .timeout(sourceTimeout, onTimeout: _timedOut);
+        if (isClosed || gen != _runGen) return;
+        final responded =
+            res.outcome == SourceOutcome.ok ||
+            res.outcome == SourceOutcome.empty;
+        if (!responded) failed[id] = res.outcome;
+        if (res.items.isNotEmpty) {
+          acc.add(
+            SourceResultGroup(
+              sourceId: id,
+              sourceName: searchProviderName(p),
+              items: res.items,
+              arrivalIndex: arrived++,
+            ),
+          );
+        }
+        emit(
+          state.copyWith(
+            status: res.items.isNotEmpty ? SearchStatus.success : null,
+            groups: res.items.isNotEmpty ? List.of(acc) : null,
+            respondedSources: {...state.respondedSources, id},
+            failedSources: Map.of(failed),
+          ),
+        );
+      } catch (_) {
+        failed[id] = SourceOutcome.error;
+        if (!isClosed && gen == _runGen) {
+          emit(
+            state.copyWith(
+              respondedSources: {...state.respondedSources, id},
+              failedSources: Map.of(failed),
+            ),
+          );
+        }
+      }
+    }
+
+    await Future.wait([
+      ...catalogues.map(searchCatalogue),
+      ...sources.map((s) async {
         final sw = Stopwatch()..start();
         try {
-          final res = await _repo
-              .searchStatus(
-                q,
-                sourceId: s.id,
-                filtersJson: state.filterSelectionFor(s.id),
-                cache: true,
-              )
-              .timeout(sourceTimeout, onTimeout: _timedOut);
+          final res = await _searchStatus(
+            q,
+            sourceId: s.id,
+            filtersJson: state.filterSelectionFor(s.id),
+            cache: true,
+          ).timeout(sourceTimeout, onTimeout: _timedOut);
           sw.stop();
           if (isClosed || gen != _runGen) return; // superseded/closed
           // Record health: a response over the slow threshold downgrades an
@@ -598,7 +727,7 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
           }
         }
       }),
-    );
+    ]);
 
     if (isClosed || gen != _runGen) return;
     // Finalize: if nothing came back, surface error-or-empty appropriately.
@@ -660,14 +789,12 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
     );
 
     final sw = Stopwatch()..start();
-    final res = await _repo
-        .searchStatus(
-          q,
-          sourceId: id,
-          filtersJson: state.filterSelectionFor(id),
-          cache: true,
-        )
-        .timeout(sourceTimeout, onTimeout: _timedOut);
+    final res = await _searchStatus(
+      q,
+      sourceId: id,
+      filtersJson: state.filterSelectionFor(id),
+      cache: true,
+    ).timeout(sourceTimeout, onTimeout: _timedOut);
     sw.stop();
     if (isClosed || state.query.trim() != q) return;
 
@@ -768,6 +895,7 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
           : state.copyWith(aniFiltersBySource: map),
     );
     final q = state.query.trim();
+    final gen = _sourceGen;
     if (q.isEmpty) {
       // Filters with an empty search box = browse. The idle screen's "Top
       // picks" comes from home(), which takes no filters, so without this the
@@ -778,12 +906,12 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
       await _browseWithFilters(event.sourceId, map[event.sourceId], emit);
       return;
     }
-    final res = await _repo.searchStatus(
+    final res = await _searchStatus(
       q,
       sourceId: event.sourceId,
       filtersJson: map[event.sourceId],
     );
-    if (isClosed || state.query.trim() != q) return;
+    if (isClosed || state.query.trim() != q || gen != _sourceGen) return;
     final groups = List<SourceResultGroup>.of(state.groups);
     final idx = groups.indexWhere((g) => g.sourceId == event.sourceId);
     if (res.items.isEmpty) {
@@ -829,13 +957,16 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
       return;
     }
     emit(state.copyWith(filteredBrowseLoading: true));
+    final gen = _sourceGen;
     try {
-      final res = await _repo.searchStatus(
+      final res = await _searchStatus(
         '',
         sourceId: sourceId,
         filtersJson: filtersJson,
       );
-      if (isClosed || state.query.trim().isNotEmpty) return;
+      if (isClosed || state.query.trim().isNotEmpty || gen != _sourceGen) {
+        return;
+      }
       emit(
         state.copyWith(
           filteredBrowse: res.items,
@@ -847,7 +978,7 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
         ),
       );
     } catch (_) {
-      if (isClosed) return;
+      if (isClosed || gen != _sourceGen) return;
       emit(
         state.copyWith(
           filteredBrowse: const [],
@@ -874,14 +1005,15 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
 
     final nextPage = state.filteredBrowsePage + 1;
     emit(state.copyWith(filteredBrowseLoadingMore: true));
+    final gen = _sourceGen;
     try {
-      final res = await _repo.searchStatus(
+      final res = await _searchStatus(
         '',
         sourceId: sourceId,
         filtersJson: filtersJson,
         page: nextPage,
       );
-      if (isClosed) return;
+      if (isClosed || gen != _sourceGen) return;
       final seen = {for (final i in state.filteredBrowse) i.url};
       final fresh = res.items.where((i) => !seen.contains(i.url)).toList();
       emit(
@@ -922,6 +1054,51 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
         ecosystem: SearchEcosystem.all,
       ),
     );
+  }
+
+  /// Switches a pinned search to another installed source for this search
+  /// page only (Home's catalogue and the active source stay as they are),
+  /// drops the old source's results and re-runs the current query.
+  ///
+  /// Ignored for an unpinned search, an unknown source, or the source
+  /// already in use; switching back to [fixedSourceId] is always allowed.
+  Future<void> _onPinnedSourceChanged(
+    SearchPinnedSourceChanged event,
+    Emitter<SearchState> emit,
+  ) async {
+    if (fixedSourceId == null || event.sourceId == pinnedSourceId) return;
+    // The pinned source itself (Stremio included) is always a way back.
+    if (event.sourceId != fixedSourceId &&
+        !switchableSources().any((s) => s.id == event.sourceId)) {
+      return;
+    }
+    _runGen++; // orphan the old source's run
+    _sourceGen++; // and its Top picks, filter re-fetches and browses
+    _suggestSeq++;
+    _suggestDebounce?.cancel();
+    emit(
+      state.copyWith(
+        switchedSourceId: event.sourceId,
+        status: SearchStatus.idle,
+        groups: const [],
+        respondedSources: const {},
+        failedSources: const {},
+        queriedSources: const {},
+        suggestions: const [],
+        trending: const [],
+        sourceFilter: kAllSources,
+        ecosystem: SearchEcosystem.all,
+        filteredBrowse: const [],
+        filteredBrowseSourceId: '',
+        filteredBrowsePage: 1,
+        filteredBrowseLoading: false,
+        filteredBrowseLoadingMore: false,
+        filteredBrowseAtEnd: false,
+        clearError: true,
+      ),
+    );
+    final q = state.query.trim();
+    if (q.isNotEmpty) await _runSearch(q, emit);
   }
 
   void _onProviderChanged() {

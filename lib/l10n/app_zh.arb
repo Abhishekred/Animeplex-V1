@@ -2862,5 +2862,17 @@
 	"shaderTierHighHeavy": "高端GPU——更重，更锐利",
 	"closeConfirmDoubleBackLabel": "返回 — 按两次返回键退出",
 	"closeConfirmAskLabel": "最后确认——离开前务必询问。",
-	"closeConfirmExitImmediatelyLabel": "直接关闭——立即出口"
+	"closeConfirmExitImmediatelyLabel": "直接关闭——立即出口",
+	"bufferSectionPrefetch": "预读取与预缓存",
+	"nextUpHeader": "即将播放 · {seconds}秒",
+	"nextUpEpisodePrefix": "第{number}集",
+	"nextEpisodeCountdown": "下一集倒计时",
+	"showNextEpisodePopup": "显示下一集弹窗",
+	"remainingMinutesLeft": "剩余 {minutes} 分钟",
+	"remainingHoursMinutesLeft": "剩余 {hours} 小时 {minutes} 分钟",
+	"remainingHoursLeft": "剩余 {hours} 小时",
+	"continueSeasonEpisode": "第{season}季 第{episode}集",
+	"seekbarStyle": "进度条样式",
+	"seekbarStyleWavy": "波浪",
+	"seekbarStyleNormal": "普通"
 }

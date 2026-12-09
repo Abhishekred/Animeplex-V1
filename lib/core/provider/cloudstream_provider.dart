@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:get_it/get_it.dart';
 import 'package:hive/hive.dart';
 
 import '../models/episode.dart';
@@ -17,7 +18,9 @@ import '../models/provider_info.dart';
 import '../models/video_source.dart';
 import 'base_provider.dart';
 import 'cf_solve_needed.dart';
+import 'link_patience.dart';
 import 'cs_repo_url.dart';
+import '../app_mode.dart';
 
 /// Native MethodChannel bridging to the CloudStream plugin host. All methods
 /// are async, Android-only, and return JSON-shaped collections. Every call is
@@ -347,6 +350,7 @@ class CloudStreamProvider implements BaseProvider {
       year: (m['year'] as num?)?.toInt().toString(),
       type: itemType(csType),
       sourceId: sourceId,
+      isLive: csType == 'Live' || m['live'] == true,
       // Sub/Dub episode counts → drive the app's Sub/Dub toggle (download +
       // player). Both are reported regardless of the requested category.
       subCount: (m['subCount'] as num?)?.toInt(),
@@ -462,7 +466,22 @@ class CloudStreamProvider implements BaseProvider {
         'loadLinks',
         {'name': hostKey, 'data': episodeUrl, 'fast': fast},
       );
-      return _sourcesFromResult(raw);
+      final first = _sourcesFromResult(raw);
+      // A fast call stops waiting after a few seconds natively, but the resolve
+      // keeps running. A slow source (XD Movies needs ~30s: a session per link,
+      // with retries) then looked like "0 links" and was written off while its
+      // links were still on the way. Keep reading the running resolve until a
+      // link lands or it finishes. Only for a source the viewer picked (see
+      // [patientLinksKey]); the caller's own time budget bounds the wait.
+      final patient = Zone.current[patientLinksKey] == true;
+      if (fast && patient && first.isEmpty && _asMap(raw)['done'] == false) {
+        for (var i = 0; i < 150; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+          final polled = await pollVideoSources(episodeUrl);
+          if (polled.sources.isNotEmpty || polled.done) return polled.sources;
+        }
+      }
+      return first;
     } finally {
       _inFlightLinks.remove(key);
     }
@@ -1363,9 +1382,10 @@ class CloudStreamManager extends ChangeNotifier {
     // Tidy the paste first: a link copied out of chat or a browser arrives
     // wrapped in <>/quotes, with a trailing full stop, or with no scheme at
     // all — and the native fetch rejects anything java.net.URL won't parse.
-    // Normalising here means the tidied URL is what gets stored and looked up
-    // below, so the repo isn't recorded under a string we can't fetch again.
-    final url = normalizeCsRepoUrl(rawUrl);
+    // A bare short code is resolved here too, so the URL that gets stored and
+    // looked up below is the real repo URL (and an already-installed repo is
+    // caught as a duplicate).
+    final url = await resolveCsRepoUrl(rawUrl);
     try {
       final repo = await _csChannel.invokeMethod<Map<dynamic, dynamic>>(
         'addRepo',
@@ -1661,9 +1681,15 @@ class CloudStreamManager extends ChangeNotifier {
       final n = (m['name'] ?? '').toString();
       if (n.isNotEmpty) nameCounts[n] = (nameCounts[n] ?? 0) + 1;
     }
+    final isTv =
+        GetIt.instance.isRegistered<AppMode>() &&
+        GetIt.instance<AppMode>().isTv;
     for (final m in entries) {
       final name = (m['name'] ?? '').toString();
       if (name.isEmpty) continue;
+      // The TV only plays video. Comic-site plugins that call themselves
+      // Anime would otherwise be tried by Auto Resolve and open a comic page.
+      if (isTv && _isComicSite((m['mainUrl'] ?? '').toString())) continue;
       final types = <String>[];
       final rawTypes = m['types'];
       if (rawTypes is List) {
@@ -1721,4 +1747,13 @@ class CloudStreamManager extends ChangeNotifier {
     }
     return null;
   }
+}
+
+/// Plugins for comic sites that declare a video type (Comix says Anime).
+const _kComicHosts = {'comix.to'};
+
+/// Whether [mainUrl] is one of [_kComicHosts] or a subdomain of one.
+bool _isComicSite(String mainUrl) {
+  final host = Uri.tryParse(mainUrl)?.host.toLowerCase() ?? '';
+  return _kComicHosts.any((h) => host == h || host.endsWith('.$h'));
 }

@@ -5,11 +5,10 @@ import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:media_kit/media_kit.dart' show Track;
+import 'engine/z_types.dart' show AudioTrack, SubtitleTrack, Track;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 import 'package:floating/floating.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:screen_brightness/screen_brightness.dart';
@@ -32,6 +31,7 @@ import 'phone_playback_launch.dart';
 import 'episode_player_route.dart';
 import 'in_app_mini_player.dart';
 import 'player_engine_fallback.dart';
+import 'wavy_seekbar.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/download/download_record.dart';
 import '../downloads/episode_download_icon.dart';
@@ -75,6 +75,12 @@ import '../watch_together/ui/room_panel.dart';
 import '../../core/app_mode.dart';
 import '../../core/tv/tv_focusable.dart';
 import '../settings/settings_screen.dart';
+import '../companion/companion_settings_screen.dart';
+import '../companion/remote_session.dart';
+import '../companion/tv_remote_settings.dart';
+import 'gesture_math.dart';
+import 'next_up_helpers.dart';
+import 'next_up_pill.dart';
 import 'player_controller.dart';
 import 'player_watch_page.dart';
 import 'watch_page_motion.dart';
@@ -347,6 +353,35 @@ class PlayerScreen extends StatefulWidget {
   /// the session is wired. Used by the Join-from-anywhere flow in the sheet.
   final String? joinRoomCode;
 
+  /// Whether a launch with these fields goes to the paired TV ('Play on TV')
+  /// instead of playing here: a phone with remote mode on and a live TV
+  /// connection, and not a local or shared file (a 'local:' source), a
+  /// downloaded/offline episode ([localOnly] or [downloaded]), an explicit
+  /// mirror ([initialSource]) or player ([playerOverride]) choice, or a Watch
+  /// Together launch (a room code to join, or already in a room as host or
+  /// viewer). Those always play on the phone, as does every launch while no
+  /// TV is connected. Shared with the detail screen so its link sheets step
+  /// aside exactly when this screen sends the play to the TV.
+  static bool sendsToTv({
+    required String sourceId,
+    String? joinRoomCode,
+    bool localOnly = false,
+    bool downloaded = false,
+    VideoSource? initialSource,
+    String? playerOverride,
+  }) =>
+      (Platform.isAndroid || Platform.isIOS) &&
+      !sl<AppMode>().isTv &&
+      RemoteSession.instance.remoteMode &&
+      RemoteSession.instance.connected &&
+      initialSource == null &&
+      playerOverride == null &&
+      !sourceId.startsWith('local:') &&
+      !localOnly &&
+      !downloaded &&
+      joinRoomCode == null &&
+      sl<WatchTogetherController>().room == null;
+
   @override
   // Recovery keeps a stable host while replacing only the player session.
   // ignore: no_logic_in_create_state
@@ -577,7 +612,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // which only ever meant the vertical brightness/volume swipes.
   final bool _swipeSeekEnabled = sl<PlaybackPrefs>().swipeSeek;
   final bool _holdSpeedEnabled = sl<PlaybackPrefs>().holdSpeed;
-  final bool _skipIntroEnabled = sl<PlaybackPrefs>().skipIntro;
+  bool _skipIntroEnabled = sl<PlaybackPrefs>().skipIntro;
   // Fields for the in-player info overlay (read once). Shown on demand via the
   // ⓘ button in the top bar, NOT auto with the controls.
   final List<String> _infoFields = sl<PlaybackPrefs>().playerInfoFields;
@@ -587,8 +622,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final bool _alwaysShowQuality = sl<PlaybackPrefs>().alwaysShowQuality;
   // MegaSkip — manual jump-forward button (Aniyomi-style). Read once at open
   // (the player is recreated per session, like the other prefs above).
-  final bool _megaSkipEnabled = sl<PlaybackPrefs>().megaSkip;
-  final int _megaSkipSeconds = sl<PlaybackPrefs>().megaSkipSeconds;
+  bool _megaSkipEnabled = sl<PlaybackPrefs>().megaSkip;
+  int _megaSkipSeconds = sl<PlaybackPrefs>().megaSkipSeconds;
   bool _megaFlash = false; // brief "+Ns" flash shown right after a MegaSkip tap
   Timer? _megaFlashTimer;
   bool _dragIsBrightness = false; // left half = brightness, right half = volume
@@ -617,12 +652,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _upNextTimer;
   int _upNextLeft = 0;
   bool _upNext = false;
+  // Up Next pill: shows when the credits start, counts down, then plays the
+  // next episode. Separate from the card above, which still covers an episode
+  // that ends without it (dismissed, or the setting off).
+  StreamSubscription<Duration>? _pillPosSub;
+  Timer? _pillTimer;
+  final ValueNotifier<int> _pillRemainingMs = ValueNotifier<int>(0);
+  int _pillTotalMs = 6000;
+  int _pillEndAtMs = 0;
+  int _pillIndex = -1;
+  int _pillDismissedIndex = -1;
+  bool _pillShown = false;
+
+  /// The card was opened by tapping Next (not by the credits): it ignores
+  /// pause and the credits position, and cancelling it does not stop the
+  /// end-of-episode card.
+  bool _pillManual = false;
 
   // Sleep timer.
   Timer? _sleepTimer;
   bool _sleepActive = false; // a timer or end-of-episode stop is armed
   bool _sleepEndOfEpisode = false;
   bool _sleepCloseApp = false; // when it fires, exit the app (not just pause)
+
+  /// When the running sleep timer fires; null when none. Reported to the
+  /// phone remote.
+  DateTime? _sleepEndsAt;
 
   bool _chatOpen = false; // in-room chat panel visible
 
@@ -636,6 +691,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _tvBarVisible = true;
 
   bool _ready = false; // the player session (cubit) is built
+  /// Remote mode is on: show the 'Play on TV' form instead of a player.
+  bool _remotePlayback = false;
+
+  /// An openFromPhone request to the TV is in flight.
+  bool _sendingToTv = false;
+
+  /// Why the last send to the TV failed, shown on the 'Play on TV' form.
+  String? _remoteError;
+
+  /// Phone-remote hook for this screen's mpv player, registered on Android TV
+  /// when the in-app player starts.
+  _ScreenRemotePlayer? _remoteHook;
   PlayerRouteTeardownLease? _routeTeardownLease;
   // Set when a Watch Together join can't resolve the room's source on this
   // device — show a clear message instead of silently bouncing to a portrait
@@ -691,6 +758,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Refresh the "enhancement shaders downloaded?" flag so the in-player picker
     // gates correctly (they're fetched on demand from Settings). Fire-and-forget.
     unawaited(ShaderPresets.refreshDownloaded());
+    // Downloads always pass resolveDownloadedSources (even with an online
+    // fallback, when localOnly is false), so it marks a downloaded launch.
+    if (PlayerScreen.sendsToTv(
+      sourceId: widget.sourceId,
+      joinRoomCode: widget.joinRoomCode,
+      localOnly: widget.localOnly,
+      downloaded: widget.resolveDownloadedSources != null,
+      initialSource: widget.initialSource,
+      playerOverride: widget.playerOverride,
+    )) {
+      _remotePlayback = true;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _sendRemotePlayback(),
+      );
+      return;
+    }
+    _startLocalPlayback();
+  }
+
+  /// Picks the phone player route, closes any docked player and starts
+  /// playback here. Shared by initState and the remote 'Watch on this phone'.
+  void _startLocalPlayback() {
     // Routed through resolvePhonePlayerRoute (unit-tested): the external
     // branch matches any non-empty id, so the native choice must never fall
     // through into it — that pops straight back to Detail.
@@ -713,7 +802,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else {
       unawaited(_initAfterClosingDock());
     }
-    if (Platform.isAndroid && !sl<AppMode>().isTv && _followSensor) {
+    if (Platform.isAndroid &&
+        !sl<AppMode>().isTv &&
+        _followSensor &&
+        _orientationTurns == null) {
       _orientationTurns = const EventChannel('zangetsu/player_orientation')
           .receiveBroadcastStream()
           .listen(
@@ -877,7 +969,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
     _applyPlayerSystemUi();
     // Fullscreen holds the saved orientation, or follows the sensor.
-    SystemChrome.setPreferredOrientations(_orientationLock);
+    unawaited(_lockOrientation());
   }
 
   void _enterWatchPage({bool fromRotation = false}) {
@@ -887,7 +979,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     setState(() => _presentation = PlayerPresentation.watchPage);
     _portraitMode = true;
     _applyPlayerSystemUi();
-    SystemChrome.setPreferredOrientations(_orientationLock);
+    unawaited(_lockOrientation());
   }
 
   /// Physical orientation the last presentation decision was made for. Manual
@@ -897,24 +989,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_watchPageEnabled || _docked) return;
+    // The remote 'Play on TV' form stays portrait with no player behind it.
+    if (_remotePlayback || !_watchPageEnabled || _docked) return;
     final current = MediaQuery.orientationOf(context);
     if (_lastOrientation == null) {
-      _lastOrientation = current;
-      final initial = initialPresentation(
-        isTv: false,
-        orientation: sl<PlaybackPrefs>().playerOrientation,
-        isLandscape: current == Orientation.landscape,
-      );
-      _presentation = initial;
-      _applyPlayerSystemUi();
-      if (initial == PlayerPresentation.watchPage) {
-        _startAmbientSampler();
-        _portraitMode = true;
-        SystemChrome.setPreferredOrientations(_orientationLock);
-      } else {
-        _applyOrientationWhenCovered();
-      }
+      _applyInitialPresentation(current);
       return;
     }
     final next = rotationPresentation(
@@ -931,6 +1010,36 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  /// Opening layout and orientation for the in-app player, set up once.
+  void _applyInitialPresentation(Orientation current) {
+    _lastOrientation = current;
+    final initial = initialPresentation(
+      isTv: false,
+      orientation: sl<PlaybackPrefs>().playerOrientation,
+      isLandscape: current == Orientation.landscape,
+    );
+    _presentation = initial;
+    _applyPlayerSystemUi();
+    if (initial == PlayerPresentation.watchPage) {
+      _startAmbientSampler();
+      _portraitMode = true;
+      unawaited(_lockOrientation());
+    } else {
+      _applyOrientationWhenCovered();
+    }
+  }
+
+  /// Leaves the remote 'Play on TV' form and plays here instead.
+  void _watchRemoteOnPhone() {
+    RemoteSession.instance.setRemoteMode(false);
+    setState(() => _remotePlayback = false);
+    _startLocalPlayback();
+    // didChangeDependencies skipped this while the remote form was up.
+    if (_watchPageEnabled && !_docked && _lastOrientation == null) {
+      _applyInitialPresentation(MediaQuery.orientationOf(context));
+    }
+  }
+
   /// Fullscreen Back lands on the watch page instead of leaving the player;
   /// the page's own Back uses the normal close guard.
   void _handlePlayerBack() {
@@ -939,6 +1048,79 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return;
     }
     Navigator.of(context).maybePop();
+  }
+
+  /// Sends the chosen episode to the TV ('openFromPhone' with title, source,
+  /// episode number/season, category and resume position), then polls the
+  /// remote playback state for up to ~60 s and swaps to the Remote screen
+  /// once the TV plays it. Errors land in [_remoteError].
+  Future<void> _sendRemotePlayback() async {
+    if (_sendingToTv || !mounted) return;
+    setState(() {
+      _sendingToTv = true;
+      _remoteError = null;
+    });
+    final remote = RemoteSession.instance;
+    try {
+      if (!remote.connected) await remote.reconnect();
+      if (!remote.connected)
+        throw StateError('Open the Remote tab and connect your TV first.');
+      var episodes = widget.episodes;
+      if (episodes.isEmpty && widget.episodesResolver != null)
+        episodes = await widget.episodesResolver!();
+      if (episodes.isEmpty) throw StateError('No episodes are available.');
+      var index = widget.startIndex.clamp(0, episodes.length - 1);
+      if (widget.resumeEpisodeId != null) {
+        final match = episodes.indexWhere(
+          (e) =>
+              e.id == widget.resumeEpisodeId ||
+              e.number == widget.resumeEpisodeNumber,
+        );
+        if (match >= 0) index = match;
+      }
+      final episode = episodes[index];
+      // The TV takes over, so stop any mini-player still playing here.
+      await PhoneNativePlayer.closeDockedPlayback();
+      dockedPlayer.value?.onClose();
+      final result = await remote.command('openFromPhone', {
+        'title': widget.showTitle ?? '',
+        'sourceId': widget.sourceId,
+        if (widget.showUrl?.startsWith('zm://') == true)
+          'canonical': widget.showUrl,
+        'number': episode.number,
+        'season': episode.season,
+        'category': widget.category,
+        'positionMs': widget.resumePosition.inMilliseconds,
+      });
+      for (var attempt = 0; attempt < 120 && mounted; attempt++) {
+        final state = remote.playback.value;
+        if (state['active'] == true &&
+            state['title'] == result['title'] &&
+            state['episodeIndex'] == result['index'] &&
+            state['buffering'] != true) {
+          if (mounted)
+            Navigator.of(context).pushReplacement(
+              MaterialPageRoute<void>(
+                builder: (_) => const CompanionSettingsScreen(),
+              ),
+            );
+          return;
+        }
+        if (state['playbackError'] != null)
+          throw StateError(state['playbackError'].toString());
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      throw StateError(
+        'The TV is still loading. Check the Remote tab for its status.',
+      );
+    } catch (e) {
+      if (mounted)
+        setState(
+          () => _remoteError = e.toString().replaceFirst('Bad state: ', ''),
+        );
+    } finally {
+      if (mounted) setState(() => _sendingToTv = false);
+    }
   }
 
   /// Follow the device sensor instead of locking, when the saved default is
@@ -961,6 +1143,37 @@ class _PlayerScreenState extends State<PlayerScreen> {
           _portraitMode ? 'portrait' : 'landscape',
         );
 
+  static const MethodChannel _deviceChannel = MethodChannel(
+    'com.spyou.watch_app/device',
+  );
+
+  /// Applies [_orientationLock]. Flutter turns "landscape left + right" into
+  /// USER_LANDSCAPE, which obeys the phone's Auto-rotate toggle, so with it off
+  /// the player never flips to the other landscape side. On a phone in plain
+  /// landscape we then ask Android for SENSOR_LANDSCAPE, like the Android
+  /// player, so it flips either way.
+  Future<void> _lockOrientation() async {
+    await SystemChrome.setPreferredOrientations(_orientationLock);
+    // Re-read after the await: a later call (portrait toggle, closing the
+    // player) may have changed the lock, and must not be overridden here.
+    final lock = _orientationLock;
+    final bothLandscapes =
+        lock.length == 2 &&
+        lock.contains(DeviceOrientation.landscapeLeft) &&
+        lock.contains(DeviceOrientation.landscapeRight);
+    if (!mounted ||
+        !Platform.isAndroid ||
+        sl<AppMode>().isTv ||
+        !bothLandscapes) {
+      return;
+    }
+    try {
+      await _deviceChannel.invokeMethod<void>('sensorLandscape');
+    } catch (_) {
+      // Older native build: keep Flutter's landscape lock as it was.
+    }
+  }
+
   /// Manual layout changes hold that orientation for this session.
   /// The saved orientation preference is unchanged.
   void _toggleOrientation() {
@@ -977,7 +1190,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _followSensor = false;
       _portraitMode = !_portraitMode;
     });
-    SystemChrome.setPreferredOrientations(_orientationLock);
+    unawaited(_lockOrientation());
     _bumpControls();
   }
 
@@ -987,7 +1200,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _applyOrientation() {
     if (_orientationApplied || !mounted || _docked) return;
     _orientationApplied = true;
-    SystemChrome.setPreferredOrientations(_orientationLock);
+    unawaited(_lockOrientation());
   }
 
   /// Apply orientation after the opening transition so its snapshot cannot
@@ -1046,6 +1259,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _initInApp() {
+    if (Platform.isAndroid && sl<AppMode>().isTv && _remoteHook == null) {
+      _remoteHook = _ScreenRemotePlayer(this);
+      TvRemotePlayers.register(_remoteHook!);
+    }
     _routeTeardownLease ??= playerRouteTeardownBarrier.acquire();
     if (!_watchPageEnabled) _applyOrientationWhenCovered();
     _applyPlayerSystemUi();
@@ -1306,7 +1523,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!_pipSupported) return;
     if (Platform.isIOS) {
       if (!_ready) return;
-      final id = _c.videoController.id.value;
+      final id = _c.player.textureId;
       if (id == null) return;
       _iosPipChannel.setMethodCallHandler((call) async {
         if (!mounted) return;
@@ -1388,9 +1605,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       return InAppMiniPlayer(
         video: video,
-        entranceReady: morphed
-            ? null
-            : _c.videoController.waitUntilFirstFrameRendered,
+        entranceReady: morphed ? null : _c.player.firstFrame,
         playing: _c.player.state.playing,
         playingChanges: _c.player.stream.playing,
         systemPipChanges: Platform.isAndroid && _pipSupported
@@ -1948,6 +2163,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _completedSub = _c.player.stream.completed.listen((done) {
       if (done) _onEpisodeComplete();
     });
+    _pillPosSub = _c.player.stream.position.listen(_syncNextUpPill);
     if (mounted) setState(() => _ready = true);
     if (_presentation == PlayerPresentation.watchPage) {
       _startAmbientSampler();
@@ -2099,6 +2315,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _fullscreenRotationPull.dispose();
     _minimizeRequests.dispose();
     _orientationTurns?.cancel();
+    if (_remoteHook != null) TvRemotePlayers.unregister(_remoteHook!);
     AppLogger.instance.log(
       '[player-route] dispose ready=$_ready '
       'loading=${_ready ? _c.state.loadingSources : 'uninitialized'} '
@@ -2119,6 +2336,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _seekDebounceTimer?.cancel();
     _hudTimer?.cancel();
     _upNextTimer?.cancel();
+    _pillTimer?.cancel();
+    _pillPosSub?.cancel();
+    _pillRemainingMs.dispose();
     _megaFlashTimer?.cancel();
     _sleepTimer?.cancel();
     _completedSub?.cancel();
@@ -2373,7 +2593,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!_gesturesEnabled || _pinching) return;
     final h = MediaQuery.of(context).size.height;
     // Drag up (negative delta) increases the value.
-    _dragValue = (_dragValue - d.primaryDelta! / (h * 0.7)).clamp(0.0, 1.0);
+    _dragValue =
+        (_dragValue +
+                slideDelta(
+                  -d.primaryDelta!,
+                  h,
+                  _dragIsBrightness
+                      ? brightnessSlideHeights
+                      : volumeSlideHeights,
+                ))
+            .clamp(0.0, 1.0);
     if (_dragIsBrightness) {
       ScreenBrightness.instance
           .setApplicationScreenBrightness(_dragValue)
@@ -2435,10 +2664,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _onHDragUpdate(DragUpdateDetails d) {
     if (!_hSeeking || _pinching) return;
     final w = MediaQuery.of(context).size.width;
-    // Map the full screen width to the whole duration, so a partial swipe can
-    // reach anywhere (e.g. 7s → 20min) — like scrubbing the whole bar.
-    final perPx = _duration.inMilliseconds / w;
-    final deltaMs = (d.primaryDelta! * perPx).round();
+    // Full width is a minute or a few (see gesture_math.dart), so a swipe is a
+    // fine move; the seek bar is for long jumps.
+    final deltaMs = scrubDeltaMs(d.primaryDelta!, w, _duration.inMilliseconds);
     var t = _hSeekTarget.inMilliseconds + deltaMs;
     t = t.clamp(0, _duration.inMilliseconds);
     setState(() => _hSeekTarget = Duration(milliseconds: t));
@@ -2559,7 +2787,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted) return;
     // Back to whichever orientation you were watching in — not landscape by
     // default, or a portrait session would end up sideways after a settings trip.
-    await SystemChrome.setPreferredOrientations(_orientationLock);
+    await _lockOrientation();
     _applyPlayerSystemUi();
     if (!mounted) return;
     if (wasPlaying && !_c.player.state.playing) _c.togglePlay();
@@ -2603,6 +2831,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return null;
   }
 
+  /// Re-reads the Skip Intro / MegaSkip prefs after the phone remote changed
+  /// them on this TV, so the skip pill and MegaSkip button follow at once.
+  void _reloadSkipPrefs() {
+    final p = sl<PlaybackPrefs>();
+    setState(() {
+      _skipIntroEnabled = p.skipIntro;
+      _megaSkipEnabled = p.megaSkip;
+      _megaSkipSeconds = p.megaSkipSeconds;
+    });
+  }
+
   /// MegaSkip: jump forward by the configured seconds (clamped to the end) and
   /// flash a brief "+Ns" indicator (Aniyomi-style). Independent of the accurate
   /// AniSkip OP/ED skip above.
@@ -2640,6 +2879,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (!_c.hasPlayableNext) return;
     if (!sl<PlaybackPrefs>().autoplayNext) return;
+    if (_pillShown)
+      return; // the pill is already counting down to the same switch
     _upNextTimer?.cancel();
     setState(() {
       _upNext = true;
@@ -2654,6 +2895,156 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _playUpNext();
       }
     });
+  }
+
+  /// Position tick: show the pill when the credits start, hide it when the
+  /// user seeks back before them or the episode changes.
+  void _syncNextUpPill(Duration pos) {
+    if (!mounted || !_ready) return;
+    final index = _c.state.currentIndex;
+    if (_pillShown) {
+      if (_pillIndex != index) {
+        _hideNextUpPill();
+        return;
+      }
+      final trigger = _pillTrigger();
+      if (!_pillManual &&
+          trigger != null &&
+          pos.inMilliseconds + 3000 < trigger) {
+        _hideNextUpPill();
+      }
+      return;
+    }
+    if (_pillDismissedIndex == index || _upNext || _locked) return;
+    final prefs = sl<PlaybackPrefs>();
+    if (!prefs.showNextEpisodePopup || !prefs.autoplayNext) return;
+    if (sl<AppMode>().isTv || _sleepEndOfEpisode || !_c.hasPlayableNext) return;
+    if (!_c.player.state.playing) return;
+    final trigger = _pillTrigger();
+    if (trigger == null || pos.inMilliseconds < trigger) return;
+    _showNextUpPill(index);
+  }
+
+  int? _pillTrigger() => nextUpTriggerMs(
+    skips: _c.currentSkips,
+    durationMs: _c.player.state.duration.inMilliseconds,
+    countdownSeconds: sl<PlaybackPrefs>().nextEpisodeCountdownSeconds,
+  );
+
+  void _showNextUpPill(int index, {bool manual = false}) {
+    _pillIndex = index;
+    _pillManual = manual;
+    _pillTotalMs = sl<PlaybackPrefs>().nextEpisodeCountdownSeconds * 1000;
+    _pillEndAtMs = DateTime.now().millisecondsSinceEpoch + _pillTotalMs;
+    _pillRemainingMs.value = _pillTotalMs;
+    setState(() => _pillShown = true);
+    _pillTimer?.cancel();
+    _pillTimer = Timer.periodic(const Duration(milliseconds: 100), (t) {
+      if (!mounted || !_pillShown) {
+        t.cancel();
+        return;
+      }
+      // Another episode was opened (Next, Previous, the list), or the sleep
+      // timer is set to stop here: this card no longer applies.
+      if (_pillIndex != _c.state.currentIndex || _sleepEndOfEpisode) {
+        _hideNextUpPill();
+        return;
+      }
+      // Paused, locked or buffering: the countdown waits instead of running out.
+      if (!_pillManual && (_locked || !_c.player.state.playing)) {
+        _pillEndAtMs += 100;
+        return;
+      }
+      final left = _pillEndAtMs - DateTime.now().millisecondsSinceEpoch;
+      _pillRemainingMs.value = left < 0 ? 0 : left;
+      if (left <= 0) {
+        t.cancel();
+        _playFromPill();
+      }
+    });
+  }
+
+  void _hideNextUpPill() {
+    _pillTimer?.cancel();
+    _pillManual = false;
+    if (_pillShown && mounted) setState(() => _pillShown = false);
+  }
+
+  void _playFromPill() {
+    final stale = _pillIndex != _c.state.currentIndex;
+    _hideNextUpPill();
+    if (stale) return;
+    _c.playNext(auto: true); // same switch as the Up next card and Next button
+  }
+
+  void _dismissNextUpPill() {
+    if (!_pillManual) _pillDismissedIndex = _pillIndex;
+    _hideNextUpPill();
+  }
+
+  Widget _buildNextUpPill() {
+    // The episode playNext will actually open (it skips filler when asked to).
+    final nextIdx = _upNextIndex() ?? _c.state.currentIndex + 1;
+    final next = nextIdx < _c.episodes.length ? _c.episodes[nextIdx] : null;
+    final l10n = context.l10n;
+    final epNum = next != null
+        ? (episodeNumberInt(next) ?? (nextIdx + 1))
+        : (nextIdx + 1);
+    final prefix = l10n.nextUpEpisodePrefix('$epNum');
+    final name = next == null
+        ? ''
+        : cleanNextEpisodeTitleText(
+            episode: next,
+            index: nextIdx,
+            showTitle: widget.showTitle,
+          );
+    final thumb = (next?.thumbnail?.trim().isNotEmpty ?? false)
+        ? next!.thumbnail!.trim()
+        : (widget.cover ?? '');
+    return NextUpPill(
+      remainingMs: _pillRemainingMs,
+      totalMs: _pillTotalMs,
+      header: l10n.nextUpHeader,
+      title: name.isEmpty ? prefix : '$prefix · $name',
+      thumbUrl: thumb,
+      thumbHeaders: widget.coverHeaders,
+      onPlay: _playFromPill,
+      onDismiss: _dismissNextUpPill,
+    );
+  }
+
+  /// Full-screen layout: bottom-left, above the control bar when it is up.
+  Widget _buildNextUpPillFullscreen() => Positioned(
+    left: 16,
+    bottom: _controlsVisible ? 110 : 24,
+    child: SafeArea(child: _buildNextUpPill()),
+  );
+
+  /// Next button: with the Up Next card on, it opens the card first and plays
+  /// when its countdown ends (or Play is tapped); otherwise it skips at once.
+  void _onNextTap() {
+    if (_upNext) {
+      // The older 5s "Up next" countdown is running: Next means now.
+      _playUpNext();
+      return;
+    }
+    if (_pillShown) {
+      // A card the credits opened: Next means "now". A card Next opened is
+      // already on its way, so a second tap does nothing.
+      if (!_pillManual) _c.playNext();
+      return;
+    }
+    final prefs = sl<PlaybackPrefs>();
+    if (!prefs.showNextEpisodePopup ||
+        sl<AppMode>().isTv ||
+        _sleepEndOfEpisode ||
+        _locked ||
+        !_c.hasPlayableNext) {
+      _c.playNext();
+      return;
+    }
+    _c.prefetchNextNow();
+    _showNextUpPill(_c.state.currentIndex, manual: true);
   }
 
   void _playUpNext() {
@@ -2819,8 +3210,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _sleepEndOfEpisode = endOfEpisode;
       _sleepActive = endOfEpisode || d != null;
     });
+    _sleepEndsAt = d == null ? null : DateTime.now().add(d);
     if (d != null) {
       _sleepTimer = Timer(d, () {
+        _sleepEndsAt = null;
         if (!mounted) return;
         _c.player.pause();
         setState(() => _sleepActive = false);
@@ -2872,13 +3265,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    Video(
-                      controller: _c.videoController,
-                      controls: NoVideoControls,
-                      fit: _fits[_fitIndex].$1,
-                      subtitleViewConfiguration:
-                          const SubtitleViewConfiguration(visible: false),
-                    ),
+                    _c.player.buildVideo(fit: _fits[_fitIndex].$1),
                     if (!_c.styledSubtitlesOn)
                       StreamBuilder<List<String>>(
                         stream: _c.player.stream.subtitle,
@@ -3089,7 +3476,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           bottom: 16,
           right: 16,
           child: GestureDetector(
-            onTap: _playUpNext,
+            onTap: _onNextTap,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
               decoration: BoxDecoration(
@@ -3290,6 +3677,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (index < 0 || index >= _c.episodes.length || _c.isClosed) return;
     final ep = _c.episodes[index];
     final playingIndex = _c.state.currentIndex;
+    // Stremio titles keep their own links sheet.
+    if (widget.sourceId == stremioSourceId &&
+        StremioRef.isRef(ep.url) &&
+        sl.isRegistered<StremioManager>()) {
+      final manager = sl<StremioManager>();
+      final ref = StremioRef.parse(ep.url);
+      if (!manager.canOpen(ref)) return;
+      final stremioPick = await showStremioEpisodeLinksSheet(
+        context,
+        manager: manager,
+        ref: ref,
+        title: ep.title.isEmpty ? (widget.showTitle ?? '') : ep.title,
+      );
+      if (stremioPick == null ||
+          !mounted ||
+          _c.isClosed ||
+          _c.state.currentIndex != playingIndex) {
+        return;
+      }
+      await _applyMirrorPick(index, ep, stremioPick);
+      return;
+    }
     final url = _c.categories.length > 1
         ? tvEpisodeUrl(ep.url, _c.activeCategory)
         : ep.url;
@@ -3343,6 +3752,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _c.state.currentIndex != playingIndex) {
       return;
     }
+    await _applyMirrorPick(index, ep, picked);
+  }
+
+  Future<void> _applyMirrorPick(
+    int index,
+    Episode ep,
+    VideoSource picked,
+  ) async {
     if (index == _c.state.currentIndex) {
       await _c.switchSource(picked);
     } else {
@@ -3490,6 +3907,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ) ??
                   const SizedBox.shrink(),
             ),
+      nextUpOverlay: (_) => _pillShown && !_upNext && !_locked
+          ? _buildNextUpPill()
+          : const SizedBox.shrink(),
       edgeToEdge: prefs.portraitVideoEdgeToEdge,
       header: header,
       isMovie: widget.isMovie,
@@ -3505,7 +3925,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       initialFirstFrame: _c.player.state.width ?? 0,
       ambientFrameStream: _ambientFrames.stream,
       ambientEnabled: sl<PlaybackPrefs>().ambientPlayer,
+      wavySeekbar:
+          sl<PlaybackPrefs>().seekbarStyle == PlaybackPrefs.seekbarStyleWavy,
       positionStream: _c.player.stream.position,
+      bufferStream: _c.player.stream.buffer,
       loadingOverlay: _loadingBackdropBody(
         state.torrentPhase ??
             (state.loadingSources ? 'Finding streams…' : 'Starting playback…'),
@@ -3518,7 +3941,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           return (uri: uri, headers: _c.previewHeaders, local: true);
         }
         final online =
-            Platform.isAndroid &&
+            (Platform.isAndroid || Platform.isIOS) &&
             !sl<AppMode>().isTv &&
             (uri.startsWith('http'));
         return online
@@ -3576,7 +3999,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               }
             },
       onPrevious: () => _c.playPrevious(),
-      onNext: () => _c.playNext(),
+      onNext: _onNextTap,
       onFullscreen: _enterFullscreen,
       onMinimize: _minimizeAction == null
           ? null
@@ -4122,6 +4545,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Remote mode: a small 'Play on TV' status form with retry / play here.
+    if (_remotePlayback)
+      return Scaffold(
+        backgroundColor: AppColors.bg,
+        appBar: AppBar(title: const Text('Play on TV')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_sendingToTv)
+                  const CircularProgressIndicator()
+                else
+                  const Icon(Icons.connected_tv_rounded, size: 48),
+                const SizedBox(height: 20),
+                Text(
+                  _remoteError ??
+                      'Opening ${widget.showTitle ?? 'your episode'} on TV…',
+                  textAlign: TextAlign.center,
+                ),
+                if (!_sendingToTv) ...[
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: _sendRemotePlayback,
+                    child: const Text('Try again'),
+                  ),
+                  TextButton(
+                    onPressed: _watchRemoteOnPhone,
+                    child: const Text('Watch on this phone'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
     if (_docked) return _buildVideoSurface();
     final route = ModalRoute.of(context);
     // Callers that hand us a resolver (Continue Watching, history, search…)
@@ -4239,10 +4699,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
             // gestures, no controls. The same controller keeps the texture live.
             if (_inPip) {
               return Center(
-                child: Video(
-                  controller: _c.videoController,
-                  controls: NoVideoControls,
+                child: _c.player.buildVideo(
                   fit: BoxFit.contain,
+                  showEngineSubtitles: true,
                 ),
               );
             }
@@ -4351,7 +4810,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             _c.mediaVideoTracks.length > 1,
                         onSources: _openSourceSheet,
                         onFit: _cycleFit,
-                        onNext: _c.hasPlayableNext ? () => _c.playNext() : null,
+                        onNext: _c.hasPlayableNext ? _onNextTap : null,
                         onBack: () => Navigator.of(context).maybePop(),
                         onInfo: _infoFields.isEmpty
                             ? null
@@ -4730,6 +5189,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           onEpisodes: _c.episodes.length > 1
                               ? _openEpisodesPanel
                               : null,
+                          onNext: _onNextTap,
                           onPrev: _c.state.currentIndex > 0
                               ? () {
                                   _c.playPrevious();
@@ -4893,6 +5353,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
                   // 7. Up-next card (auto-advance countdown).
                   if (_upNext) _buildUpNextCard(),
+                  if (_pillShown && !_upNext && !_locked)
+                    _buildNextUpPillFullscreen(),
 
                   // 8. In-room chat panel — slides in from the right when _chatOpen.
                   // Gated on an active room; collapsed when leaving.
@@ -5020,5 +5482,345 @@ class _ShellBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(radius),
       ),
     );
+  }
+}
+
+/// Phone-remote adapter for this screen's mpv player on Android TV.
+///
+/// Reports the shared player state keys and runs the phone's playback
+/// commands and TV settings through the same controller calls the in-player
+/// controls and sheets make. Registered with [TvRemotePlayers] only on
+/// Android TV.
+class _ScreenRemotePlayer implements TvRemotePlayer {
+  /// Wraps the player screen [s].
+  _ScreenRemotePlayer(this.s);
+
+  /// The player screen whose mpv player this adapter drives.
+  final _PlayerScreenState s;
+
+  @override
+  String get kind => 'mpv';
+
+  /// True once the screen is mounted and its player session exists.
+  bool get _isReady => s.mounted && s._ready;
+
+  /// Audio tracks offered to the phone, the same list as the in-player audio
+  /// sheet (no 'auto' / 'no' entries).
+  List<AudioTrack> get _audio => s._c.mediaAudioTracks;
+
+  /// Subtitle tracks offered to the phone, the same list as the in-player
+  /// subtitle sheet (no 'auto' / 'no' entries).
+  List<SubtitleTrack> get _subs => s._c.mediaSubtitleTracks;
+
+  /// Reads a JSON number (or numeric string) as an int, 0 when missing.
+  static int _int(Object? v) =>
+      v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
+
+  /// Episode label in the in-player episodes panel's style:
+  /// `Episode N · title`, or `Episode N` when there is no real name.
+  static String _episodeLabel(Episode e, int i) {
+    final n = e.number?.toInt() ?? (i + 1);
+    final title = episodeDisplayTitle(e, number: n) ?? '';
+    return title.isEmpty ? 'Episode $n' : 'Episode $n · $title';
+  }
+
+  /// The detected skip interval under [pos], or null when there is none.
+  SkipInterval? _skipAt(Duration pos) {
+    for (final iv in s._c.currentSkips) {
+      if (pos >= iv.start && pos < iv.end) return iv;
+    }
+    return null;
+  }
+
+  /// Opaque fingerprint of the episode, stream and track lists, so a source
+  /// or track pick made from a stale phone list is refused.
+  String _optionsVersion() {
+    final st = s._c.state;
+    return '${identityHashCode(this)}:${st.currentIndex}:'
+        '${st.active?.url.hashCode}:'
+        '${Object.hashAll([for (final t in _audio) t.id, for (final t in _subs) t.id, for (final q in st.qualities) q.quality])}';
+  }
+
+  /// Refuses a source or track pick made from an older list or episode.
+  void _guardOptions(Map<String, dynamic> cmd, String list) {
+    if (cmd['optionsVersion'] != _optionsVersion()) {
+      throw StateError('Player options changed. Open the $list list again.');
+    }
+    if (_int(cmd['episodeIndex']) != s._c.state.currentIndex) {
+      throw StateError('Episode changed. Refresh and try again.');
+    }
+  }
+
+  /// Refuses a seek while the stream has no known length.
+  void _guardSeek() {
+    if (s._c.player.state.duration <= Duration.zero) {
+      throw StateError('This stream cannot seek');
+    }
+  }
+
+  @override
+  Map<String, dynamic> state() {
+    if (!_isReady) return {'active': false};
+    final c = s._c;
+    final st = c.state;
+    final ps = c.player.state;
+    final episodes = [
+      for (final (i, e) in c.episodes.indexed) _episodeLabel(e, i),
+    ];
+    final index = st.currentIndex;
+    final skip = s._skipIntroEnabled ? _skipAt(ps.position) : null;
+    final audio = _audio;
+    final subs = _subs;
+    return {
+      'active': true,
+      'playerForeground': ModalRoute.of(s.context)?.isCurrent == true,
+      'title': s.widget.showTitle ?? 'Zangetsu',
+      'episodeLabel': index >= 0 && index < episodes.length
+          ? episodes[index]
+          : '',
+      'episodeIndex': index,
+      'episodes': episodes,
+      'optionsVersion': _optionsVersion(),
+      'positionMs': ps.position.inMilliseconds,
+      'durationMs': ps.duration.inMilliseconds < 0
+          ? 0
+          : ps.duration.inMilliseconds,
+      'playing': ps.playing,
+      'buffering': st.loadingSources || ps.buffering,
+      'volume': ps.volume.round().clamp(0, 100),
+      'playbackError': st.error,
+      'megaSkipEnabled': s._megaSkipEnabled,
+      'megaSkipSeconds': s._megaSkipSeconds,
+      'canSkipIntro': skip != null,
+      'skipLabel': skip != null ? skipLabel(skip.type) : 'Skip Intro',
+      'qualitySelection': st.qualities.isNotEmpty,
+      'sources': [
+        for (final (i, src) in st.sources.indexed)
+          {
+            'index': i,
+            'label': src.label ?? 'Source ${i + 1}',
+            // Optional extras: older phones ignore them.
+            'selected': st.active != null && src.url == st.active!.url,
+            if (src.kind != AudioKind.unknown) 'kind': src.kind.name,
+          },
+      ],
+      'tracks': [
+        for (final (i, t) in audio.indexed)
+          {
+            'group': i,
+            'track': 0,
+            'type': 1,
+            'label': t.title ?? t.language ?? 'Track ${i + 1}',
+            'selected': t.id == ps.track.audio.id,
+          },
+        for (final (i, q) in st.qualities.indexed)
+          {
+            'group': i,
+            'track': 0,
+            'type': 2,
+            'label': q.quality,
+            'selected': identical(q, st.activeQuality),
+          },
+        for (final (i, t) in subs.indexed)
+          {
+            'group': i,
+            'track': 0,
+            'type': 3,
+            'label': t.title ?? t.language ?? 'Track ${i + 1}',
+            'selected': t.id == ps.track.subtitle.id,
+          },
+      ],
+    };
+  }
+
+  @override
+  Future<void> command(Map<String, dynamic> cmd) async {
+    if (cmd['action'] == 'closePlayer') {
+      // The phone's Stop button, or a catalogue 'play' that needs the TV free.
+      if (!s.mounted) return;
+      final route = ModalRoute.of(s.context);
+      if (route == null) return;
+      if (route.isCurrent) {
+        unawaited(Navigator.of(s.context).maybePop());
+      } else {
+        Navigator.of(s.context).removeRoute(route);
+      }
+      return;
+    }
+    if (!_isReady) throw StateError('Player is not ready');
+    final c = s._c;
+    final st = c.state;
+    switch (cmd['action']) {
+      case 'toggle':
+        c.togglePlay();
+      case 'playing':
+        if ((cmd['value'] == true) != c.player.state.playing) c.togglePlay();
+      case 'rewind':
+        _guardSeek();
+        c.seekBy(const Duration(seconds: -10));
+      case 'forward':
+        _guardSeek();
+        c.seekBy(const Duration(seconds: 10));
+      case 'seek':
+        _guardSeek();
+        final dur = c.player.state.duration.inMilliseconds;
+        c.seekTo(Duration(milliseconds: _int(cmd['positionMs']).clamp(0, dur)));
+      case 'seekBy':
+        _guardSeek();
+        c.seekBy(
+          Duration(milliseconds: _int(cmd['deltaMs']).clamp(-60000, 60000)),
+        );
+      case 'volume':
+        await c.player.setVolume(_int(cmd['value']).clamp(0, 100).toDouble());
+      case 'previous':
+        if (st.loadingSources) {
+          throw StateError('An episode is already loading');
+        }
+        if (st.currentIndex <= 0) {
+          throw StateError('No episode in that direction');
+        }
+        unawaited(c.playPrevious());
+      case 'next':
+        if (st.loadingSources) {
+          throw StateError('An episode is already loading');
+        }
+        if (!c.hasPlayableNext) {
+          throw StateError('No episode in that direction');
+        }
+        unawaited(c.playNext());
+      case 'episode':
+        final index = _int(cmd['index']);
+        if (index < 0 || index >= c.episodes.length) {
+          throw StateError('No episode in that direction');
+        }
+        if (st.loadingSources) {
+          throw StateError('An episode is already loading');
+        }
+        unawaited(c.openEpisode(index));
+      case 'skipIntro':
+        if (!s._skipIntroEnabled) {
+          throw StateError('Skip Intro is disabled in settings.');
+        }
+        final iv = _skipAt(c.player.state.position);
+        // Nothing under the playhead is a quiet no-op, like the native player.
+        if (iv != null) c.seekTo(iv.end);
+      case 'megaSkip':
+        if (!s._megaSkipEnabled) {
+          throw StateError('Mega Skip is disabled in settings.');
+        }
+        s._megaSkip();
+      case 'source':
+        _guardOptions(cmd, 'source');
+        final index = _int(cmd['index']);
+        if (index < 0 || index >= st.sources.length) {
+          throw StateError('Source unavailable');
+        }
+        unawaited(c.selectSource(st.sources[index]));
+      case 'track':
+        _guardOptions(cmd, 'track');
+        final group = _int(cmd['group']);
+        switch (_int(cmd['type'])) {
+          case 1:
+            final audio = _audio;
+            if (group == -1) {
+              await c.setAudioTrack(AudioTrack.auto());
+            } else if (group >= 0 && group < audio.length) {
+              await c.setAudioTrack(audio[group]);
+            } else {
+              throw StateError('Track list changed');
+            }
+          case 3:
+            final subs = _subs;
+            if (group == -1) {
+              await c.subtitlesOff();
+            } else if (group >= 0 && group < subs.length) {
+              await c.setSubtitle(subs[group]);
+            } else {
+              throw StateError('Track list changed');
+            }
+          case 2:
+            if (group == -1) {
+              unawaited(c.chooseQuality(null));
+            } else if (group >= 0 && group < st.qualities.length) {
+              unawaited(c.chooseQuality(st.qualities[group]));
+            } else {
+              throw StateError('Track list changed');
+            }
+          default:
+            throw StateError('Track list changed');
+        }
+      default:
+        throw StateError('Unknown playback command');
+    }
+  }
+
+  @override
+  Map<String, dynamic> liveValues() {
+    if (!_isReady) return {};
+    final c = s._c;
+    final ends = s._sleepEndsAt;
+    var sleepMinutes = 0;
+    if (s._sleepEndOfEpisode) {
+      sleepMinutes = -1;
+    } else if (ends != null) {
+      final left = (ends.difference(DateTime.now()).inSeconds + 59) ~/ 60;
+      sleepMinutes = left < 1 ? 1 : left;
+    }
+    return {
+      'speed': c.player.state.rate,
+      'subtitleDelayMs': c.subtitleDelay.inMilliseconds,
+      'audioDelayMs': c.audioDelay.inMilliseconds,
+      'sleepMinutes': sleepMinutes,
+    };
+  }
+
+  @override
+  Future<void> applySetting(String key, Object value) async {
+    if (!s.mounted) return;
+    final p = sl<PlaybackPrefs>();
+    switch (key) {
+      case 'subtitleScale':
+      case 'subtitlePosition':
+      case 'subtitleFont':
+      case 'subtitleColorHex':
+      case 'subtitleTextOpacity':
+      case 'subtitleOutlineColorHex':
+      case 'subtitleOutlineType':
+      case 'subtitleOutlineWidth':
+      case 'subtitleBgOpacity':
+        // Already saved by TvRemoteSettings; the next open picks it up.
+        if (s._ready) await s._c.applySubtitleStyle();
+        return;
+      case 'skipIntro':
+      case 'megaSkip':
+      case 'megaSkipSeconds':
+        s._reloadSkipPrefs();
+        return;
+    }
+    if (!s._ready) throw StateError('Player is not ready');
+    final c = s._c;
+    switch (key) {
+      case 'styledSubtitles':
+        if (value != p.styledSubtitles) await c.toggleStyledSubtitles();
+      case 'audioNormalize':
+        if (value != p.audioNormalize) await c.toggleAudioNormalize();
+      case 'subtitleDelayMs':
+        await c.setSubtitleDelay(Duration(milliseconds: _int(value)));
+      case 'audioDelayMs':
+        await c.setAudioDelay(Duration(milliseconds: _int(value)));
+      case 'speed':
+        c.setRateRemembered((value as num).toDouble());
+      case 'sleepMinutes':
+        final minutes = _int(value);
+        if (minutes == 0) {
+          s._setSleep(null);
+        } else if (minutes == -1) {
+          s._setSleep(null, endOfEpisode: true);
+        } else {
+          s._setSleep(Duration(minutes: minutes));
+        }
+      default:
+        throw StateError('Unknown setting');
+    }
   }
 }

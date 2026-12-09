@@ -3,7 +3,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
+import '../../core/app_mode.dart';
 import '../../core/di/injector.dart';
+import '../../core/mode/content_mode.dart';
 import '../../core/models/media_item.dart';
 import '../../core/models/media_detail.dart';
 import '../../core/models/episode.dart';
@@ -14,8 +16,10 @@ import '../../core/repository/catalogue_repository.dart';
 import '../../core/tv/tv_keyboard_bridge.dart';
 import '../../core/zmode/zmode_ids.dart';
 import '../player/tv_native_player.dart';
+import 'tv_remote_settings.dart';
+import 'tv_search_source_bridge.dart';
 
-/// TV-side handler for phone remote catalogue requests (search, detail, play, handoff, keyboard).
+/// TV-side handler for phone remote catalogue requests (search, detail, play, player remote, keyboard).
 ///
 /// The TV owns source resolution. The phone only receives display data and IDs,
 /// so a paired phone can never make the TV fetch an arbitrary URL.
@@ -56,6 +60,25 @@ class CompanionCatalogue {
   /// get a JSON string back; each request times out after 75 seconds.
   static void bind() {
     AppleCompanion.instance.catalogue = _handle;
+    PlaybackPrefs.remoteSkipChanges.addListener(() {
+      final p = sl<PlaybackPrefs>();
+      unawaited(
+        channel
+            .invokeMethod<void>('receiverSkipPrefs', {
+              'skipIntro': p.skipIntro,
+              'megaSkip': p.megaSkip,
+              'megaSkipSeconds': p.megaSkipSeconds,
+            })
+            .catchError((_) {}),
+      );
+      // An open mpv player reloads every skip pref on any skip key.
+      final mpv = TvRemotePlayers.current;
+      if (mpv != null) {
+        unawaited(
+          mpv.applySetting('skipIntro', p.skipIntro).catchError((_) {}),
+        );
+      }
+    });
     channel.setMethodCallHandler((call) async {
       if (call.method != 'request') throw MissingPluginException();
       try {
@@ -70,6 +93,12 @@ class CompanionCatalogue {
     });
   }
 
+  /// Whether the phone may search [sourceId]: on the TV only video sources,
+  /// since the TV has no manga or novel reader.
+  static bool _videoSourceOrNotTv(String sourceId) =>
+      !(sl.isRegistered<AppMode>() && sl<AppMode>().isTv) ||
+      sourceIdMatchesContentMode(sourceId, ContentMode.anime);
+
   /// Resolves allowlisted catalogue actions on the TV; replies expose IDs and display metadata.
   ///
   /// [request] must hold an `action` key; unknown actions throw a [StateError],
@@ -79,6 +108,25 @@ class CompanionCatalogue {
   ) async {
     final repo = sl<SourceRepository>();
     switch (request['action']) {
+      case 'skipSettings':
+        final p = sl<PlaybackPrefs>();
+        await p.setSkipIntro(request['skipIntro'] == true);
+        await p.setMegaSkip(request['megaSkip'] == true);
+        await p.setMegaSkipSeconds((request['megaSkipSeconds'] as num).toInt());
+        return {'ok': true};
+      case 'playerState':
+        return TvRemotePlayers.state();
+      case 'playerCommand':
+        return TvRemotePlayers.command(
+          Map<String, dynamic>.from(request['command'] as Map),
+        );
+      case 'playerSettings':
+        return TvRemoteSettings.snapshot();
+      case 'setPlayerSetting':
+        return TvRemoteSettings.apply(
+          request['key'] as String,
+          request['value'],
+        );
       case 'browseStatus':
         browsing.value = (request['title'] as String? ?? '').substring(
           0,
@@ -98,13 +146,17 @@ class CompanionCatalogue {
         return {
           'items': [
             for (final source in repo.loadedSources)
-              {'id': source.id, 'name': source.name},
+              if (_videoSourceOrNotTv(source.id))
+                {'id': source.id, 'name': source.name},
           ],
         };
       case 'search':
         final query = (request['query'] as String).trim();
         final source = request['sourceId'] as String;
-        if (query.isEmpty || query.length > 200 || !repo.hasSource(source)) {
+        if (query.isEmpty ||
+            query.length > 200 ||
+            !repo.hasSource(source) ||
+            !_videoSourceOrNotTv(source)) {
           throw StateError('Choose an installed source and enter a search');
         }
         _results = (await repo.search(
@@ -207,6 +259,15 @@ class CompanionCatalogue {
       case 'keyboardDismiss':
         // Phone keyboard: Android native 'request' path and Apple catalogue.
         return TvKeyboardBridge.instance.handle(request);
+      case 'searchSource':
+        // Phone remote switching the open TV Search page's source.
+        return TvSearchSourceBridge.instance.handle(request);
+      case 'searchFilters':
+        // Phone remote flipping a Filters & Genres choice on TV Search.
+        return TvSearchSourceBridge.instance.handleFilter(request);
+      case 'searchSources':
+        // Phone remote's Sources sheet: several sources/catalogues at once.
+        return TvSearchSourceBridge.instance.handleSources(request);
       default:
         throw StateError('Unsupported catalogue command');
     }
@@ -276,6 +337,10 @@ class CompanionCatalogue {
     );
     final resume = sl<ResumeStore>();
     await channel.invokeMethod<void>('receiverClosePlayer');
+    // The mpv player is not an activity, so close it here as well.
+    try {
+      await TvRemotePlayers.current?.command({'action': 'closePlayer'});
+    } catch (_) {}
     await Future<void>.delayed(const Duration(milliseconds: 400));
     await resume.save(
       sourceId,

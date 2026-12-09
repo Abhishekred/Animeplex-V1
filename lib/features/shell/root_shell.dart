@@ -46,6 +46,7 @@ import '../home/cubit/home_cubit.dart';
 import '../home/home_screen.dart';
 import '../home/my_list_screen.dart';
 import '../home/search_screen.dart';
+import '../settings/settings_route.dart';
 import '../settings/settings_screen.dart';
 import 'dock_icons.dart';
 import 'mode_bar.dart';
@@ -59,7 +60,8 @@ import 'root_shell_tv.dart';
 /// field.
 ///
 /// [searchFixedSourceId] pins the Search page to one source catalogue. TV
-/// leaves it null; the phone dock passes [dockSearchFixedSourceId].
+/// passes [tvSearchFixedSourceId]; the phone dock passes
+/// [dockSearchFixedSourceId].
 List<Widget> buildShellPages(
   ValueNotifier<int>? searchFocusSignal, {
   bool homeIsActive = true,
@@ -97,6 +99,19 @@ String? dockSearchFixedSourceId([ContentMode? mode]) {
           : null);
   if (m == null) return HomeCataloguePrefs.sourceId;
   return HomeCataloguePrefs.sourceIdFor(m);
+}
+
+/// What the TV Search rail page searches: the installed source Home's Source
+/// Catalogue is showing in [mode] (the current mode when omitted), or null
+/// for the usual metadata search.
+///
+/// Unlike [dockSearchFixedSourceId] this leaves Stremio out: the TV search
+/// page has no Stremio results layout, so a Stremio Home keeps the metadata
+/// search it had before.
+String? tvSearchFixedSourceId([ContentMode? mode]) {
+  if (!HomeCataloguePrefs.sourceSelected) return null;
+  final id = dockSearchFixedSourceId(mode);
+  return id == 'stremio' ? null : id;
 }
 
 /// App-level navigation shell — a reorderable dock (3-5 tabs, [NavPrefs])
@@ -146,6 +161,7 @@ class _RootShellState extends State<RootShell>
   /// within 2s exits the app; the first just shows the "press back again" toast.
   DateTime? _lastBackPress;
   DateTime? _lastProfileTap;
+  final GlobalKey _profileDockKey = GlobalKey();
   bool _deferTabsForPicker = false;
   late final _homePage = HomeScreen(activeDockTab: _selectedTab);
   late final _deferredHomePage = HomeScreen(
@@ -337,7 +353,7 @@ class _RootShellState extends State<RootShell>
     }
   }
 
-  void _onTabSelected(DockTab tab) {
+  void _onTabSelected(DockTab tab, [BuildContext? originContext]) {
     if (tab == DockTab.sources) unawaited(_toggleAnimeMovieCatalogue());
     if (tab == DockTab.profile) {
       final now = DateTime.now();
@@ -346,10 +362,13 @@ class _RootShellState extends State<RootShell>
       if (lastTap != null &&
           now.difference(lastTap) < const Duration(milliseconds: 350)) {
         _lastProfileTap = null;
-        Navigator.of(context).push<void>(
-          MaterialPageRoute<void>(
-            builder: (_) => const SettingsScreen(showBackButton: true),
-          ),
+        final tapContext = originContext ?? _profileDockKey.currentContext;
+        final originRect = tapContext != null && tapContext.mounted
+            ? settingsNavigatorOriginRect(tapContext)
+            : null;
+        pushSettingsRoute<void>(
+          context,
+          SettingsScreen.route(showBackButton: true, originRect: originRect),
         );
         return;
       }
@@ -657,6 +676,7 @@ class _RootShellState extends State<RootShell>
                               movieToggleNext:
                                   HomeCataloguePrefs.catalogueKind ==
                                   HomeCatalogueKind.metadata,
+                              profileTabKey: _profileDockKey,
                               centre: modesEnabled
                                   ? BlocBuilder<ContentModeCubit, ContentMode>(
                                       bloc: sl<ContentModeCubit>(),
@@ -711,7 +731,7 @@ class _LiquidNavDock extends StatelessWidget {
   final double glassVisibility;
   final GlassQuality glassQuality;
   final bool glassBlurEnabled;
-  final ValueChanged<DockTab> onSelected;
+  final void Function(DockTab, [BuildContext? originContext]) onSelected;
   final bool movieToggleNext;
   final bool modesEnabled;
   final void Function(ContentMode, StreamKind) onModeSelected;
@@ -758,6 +778,19 @@ class _LiquidNavDock extends StatelessWidget {
     return Icon(selected ? icons.$2 : icons.$1, color: color);
   }
 
+  Widget _profileIconTab(
+    BuildContext context,
+    DockTab tab, {
+    required bool selected,
+  }) => Builder(
+    builder: (itemContext) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onSelected(tab, itemContext),
+      onLongPress: () => unawaited(openProfileSwitcher(context)),
+      child: _icon(tab, selected: selected),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
@@ -779,20 +812,10 @@ class _LiquidNavDock extends StatelessWidget {
               // gesture lives inside our own icon widget: the inner tap
               // forwards selection unchanged, the inner long-press wins
               // the arena and opens the switcher without selecting.
-              ? GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onSelected(tab),
-                  onLongPress: () => unawaited(openProfileSwitcher(context)),
-                  child: _icon(tab),
-                )
+              ? _profileIconTab(context, tab, selected: false)
               : _icon(tab),
           activeIcon: tab == DockTab.profile
-              ? GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onSelected(tab),
-                  onLongPress: () => unawaited(openProfileSwitcher(context)),
-                  child: _icon(tab, selected: true),
-                )
+              ? _profileIconTab(context, tab, selected: true)
               : _icon(tab, selected: true),
           label: tab == DockTab.sources && movieToggleNext
               ? 'Movie'
@@ -988,6 +1011,7 @@ class _FloatingDock extends StatelessWidget {
     required this.active,
     required this.onSelected,
     required this.movieToggleNext,
+    this.profileTabKey,
     this.collapsed = false,
     this.centre,
   });
@@ -1003,6 +1027,7 @@ class _FloatingDock extends StatelessWidget {
   final DockTab active;
   final ValueChanged<DockTab> onSelected;
   final bool movieToggleNext;
+  final Key? profileTabKey;
 
   /// The Z Mode centre button. Not a [DockTab] — it isn't reorderable,
   /// hideable, or counted toward the tab limit. Null when Z Mode is off.
@@ -1011,6 +1036,7 @@ class _FloatingDock extends StatelessWidget {
   Widget _item(BuildContext context, DockTab t, double labels) =>
       t == DockTab.profile
       ? _ProfileDockItem(
+          key: profileTabKey,
           selected: active == t,
           onTap: () => onSelected(t),
           labelOpacity: labels,
@@ -1384,6 +1410,7 @@ Future<void> _switchProfile(
 /// the gear used to.
 class _ProfileDockItem extends StatelessWidget {
   const _ProfileDockItem({
+    super.key,
     required this.selected,
     required this.onTap,
     this.labelOpacity = 1,

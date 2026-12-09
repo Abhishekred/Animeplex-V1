@@ -150,6 +150,16 @@ final settingsLeaves = <SettingsLeaf>[
   ),
   SettingsLeaf(
     LeafParent.playback,
+    (l) => l.showNextEpisodePopup,
+    keywords: 'up next card popup countdown',
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
+    (l) => l.nextEpisodeCountdown,
+    keywords: 'up next timer seconds delay countdown',
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
     (l) => l.autoSkipFillerEpisodes,
     keywords: 'filler tenrai',
   ),
@@ -235,6 +245,11 @@ final settingsLeaves = <SettingsLeaf>[
   ),
   SettingsLeaf(
     LeafParent.playback,
+    (l) => l.seekbarStyle,
+    keywords: 'wavy normal seek bar progress',
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
     (l) => l.doubleTapSkip,
     keywords: 'seek seconds gesture',
   ),
@@ -255,13 +270,13 @@ final settingsLeaves = <SettingsLeaf>[
   ),
   SettingsLeaf(
     LeafParent.playback,
-    (l) => l.videoBufferSize,
-    keywords: 'cache memory mb',
+    (l) => l.bufferAndCache,
+    keywords: 'buffer cache memory disk mb seconds minutes length size stall android player custom',
   ),
   SettingsLeaf(
     LeafParent.playback,
-    (l) => l.videoBufferLength,
-    keywords: 'cache seconds',
+    (l) => l.cacheNextEpisodeEarly,
+    keywords: 'cache next episode early 4-10s buffer',
   ),
   SettingsLeaf(
     LeafParent.playback,
@@ -316,7 +331,6 @@ final settingsLeaves = <SettingsLeaf>[
     (l) => l.ambientPlayer,
     keywords: 'glow portrait',
   ),
-  SettingsLeaf(LeafParent.playback, (l) => l.androidPlayerCache),
 
   // Reading → ReaderSettingsScreen
   SettingsLeaf(

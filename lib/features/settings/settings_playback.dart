@@ -10,7 +10,10 @@ part of 'settings_screen.dart';
 /// [PlaybackPrefs] singleton; rebuilds after each change so the value
 /// subtitles stay current.
 class PlaybackSettingsScreen extends StatefulWidget {
-  const PlaybackSettingsScreen({super.key});
+  const PlaybackSettingsScreen({super.key, this.loadCacheInfo = true});
+
+  /// Skipped in widget tests where host `path_provider_linux` resolves `/tmp`.
+  final bool loadCacheInfo;
 
   @override
   State<PlaybackSettingsScreen> createState() => _PlaybackSettingsScreenState();
@@ -30,6 +33,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    if (!widget.loadCacheInfo) return;
     _loadCacheSize();
     ShaderPresets.refreshDownloaded().then((v) {
       if (mounted) setState(() => _shadersReady = v);
@@ -102,42 +106,6 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(context.l10n.cacheCleared)));
-  }
-
-  static List<(String, String)> _bufferSizeOptions(AppLocalizations l10n) => [
-    ('low', l10n.bufferSizeLow),
-    ('default', l10n.bufferSizeDefault),
-    ('high', l10n.bufferSizeHigh),
-  ];
-  static List<(String, String)> _bufferLengthOptions(AppLocalizations l10n) => [
-    ('low', l10n.bufferLengthLow),
-    ('default', l10n.bufferLengthDefault),
-    ('high', l10n.bufferLengthHigh),
-    ('max', l10n.bufferLengthMax),
-  ];
-
-  Future<void> _pickBufferSize() async {
-    final l10n = context.l10n;
-    final picked = await _pick<String>(
-      title: l10n.videoBufferSize,
-      options: _bufferSizeOptions(l10n),
-      current: _prefs.videoBufferSize,
-    );
-    if (picked == null) return;
-    await _prefs.setVideoBufferSize(picked);
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _pickBufferLength() async {
-    final l10n = context.l10n;
-    final picked = await _pick<String>(
-      title: l10n.videoBufferLength,
-      options: _bufferLengthOptions(l10n),
-      current: _prefs.videoBufferLength,
-    );
-    if (picked == null) return;
-    await _prefs.setVideoBufferLength(picked);
-    if (mounted) setState(() {});
   }
 
   /// Multi-select of which fields the in-player info overlay shows.
@@ -617,6 +585,91 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
 
   /// A boolean row rendered as a [SwitchListTile.adaptive] styled to sit
   /// inside a [SettingsCard] alongside the [SettingsTile] picker rows.
+  Widget _nextEpisodeCountdownRow() {
+    double val = _prefs.nextEpisodeCountdownSeconds.toDouble();
+    final slider = StatefulBuilder(
+      builder: (context, setLocal) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.timer_outlined,
+                  color: AppColors.textSecondary,
+                  size: 22,
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    context.l10n.nextEpisodeCountdown,
+                    style: AppText.headline.copyWith(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w500,
+                      fontSize: 15,
+                    ),
+                  ),
+                ),
+                Text(
+                  context.l10n.secondsShort(val.round()),
+                  style: AppText.headline.copyWith(
+                    color: AppColors.accent,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                  ),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                Text(
+                  '${PlaybackPrefs.nextEpisodeCountdownMin}',
+                  style: AppText.caption,
+                ),
+                Expanded(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      activeTrackColor: AppColors.accent,
+                      thumbColor: AppColors.accent,
+                      inactiveTrackColor: AppColors.textSecondary.withValues(
+                        alpha: 0.3,
+                      ),
+                      overlayColor: AppColors.accent.withValues(alpha: 0.2),
+                    ),
+                    child: Slider(
+                      min: PlaybackPrefs.nextEpisodeCountdownMin.toDouble(),
+                      max: PlaybackPrefs.nextEpisodeCountdownMax.toDouble(),
+                      divisions:
+                          PlaybackPrefs.nextEpisodeCountdownMax -
+                          PlaybackPrefs.nextEpisodeCountdownMin,
+                      value: val,
+                      label: context.l10n.secondsShort(val.round()),
+                      onChanged: (v) => setLocal(() => val = v),
+                      onChangeEnd: (v) async {
+                        await _prefs.setNextEpisodeCountdownSeconds(v.round());
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ),
+                ),
+                Text(
+                  '${PlaybackPrefs.nextEpisodeCountdownMax}',
+                  style: AppText.caption,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    return SettingsSearchTarget.reveal(
+      context,
+      context.l10n.nextEpisodeCountdown,
+      (_) => slider,
+    );
+  }
+
   Widget _toggleRow({
     required IconData icon,
     required String title,
@@ -870,18 +923,22 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                     if (mounted) setState(() {});
                   },
                 ),
-                SettingsTile(
-                  icon: Icons.tune_rounded,
-                  title: context.l10n.playerControls,
-                  subtitle: context.l10n.reorderOrHideTheButtonsOnThePlayerBar,
-                  onTap: () async {
-                    await Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const PlayerControlsScreen(),
-                      ),
-                    );
-                    if (mounted) setState(() {});
-                  },
+                Builder(
+                  builder: (rowContext) => SettingsTile(
+                    icon: Icons.tune_rounded,
+                    title: context.l10n.playerControls,
+                    subtitle: context.l10n.reorderOrHideTheButtonsOnThePlayerBar,
+                    onTap: () async {
+                      await pushSettingsRoute<void>(
+                        context,
+                        SettingsContainerExpandRoute<void>(
+                          originRect: settingsNavigatorOriginRect(rowContext),
+                          builder: (_) => const PlayerControlsScreen(),
+                        ),
+                      );
+                      if (mounted) setState(() {});
+                    },
+                  ),
                 ),
               ],
             ),
@@ -950,6 +1007,17 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                   if (mounted) setState(() {});
                 },
               ),
+              _toggleRow(
+                icon: Icons.picture_in_picture_alt_rounded,
+                title: context.l10n.showNextEpisodePopup,
+                subtitle: context.l10n.showNextEpisodePopupDescription,
+                value: _prefs.showNextEpisodePopup,
+                onChanged: (v) async {
+                  await _prefs.setShowNextEpisodePopup(v);
+                  if (mounted) setState(() {});
+                },
+              ),
+              if (_prefs.showNextEpisodePopup) _nextEpisodeCountdownRow(),
               _toggleRow(
                 icon: Icons.fast_forward_outlined,
                 title: context.l10n.autoSkipFillerEpisodes,
@@ -1116,6 +1184,17 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                     if (mounted) setState(() {});
                   },
                 ),
+              if (!sl<AppMode>().isTv)
+                SeekbarStylePicker(
+                  title: context.l10n.seekbarStyle,
+                  currentStyle: _prefs.seekbarStyle,
+                  wavyLabel: context.l10n.seekbarStyleWavy,
+                  normalLabel: context.l10n.seekbarStyleNormal,
+                  onChanged: (value) async {
+                    await _prefs.setSeekbarStyle(value);
+                    if (mounted) setState(() {});
+                  },
+                ),
               if (sl<AppMode>().isTv && !isAppleTv)
                 _toggleRow(
                   icon: Icons.tv_outlined,
@@ -1237,25 +1316,24 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
           SettingsSectionLabel(context.l10n.sectionCache),
           SettingsCard(
             children: [
-              SettingsTile(
-                icon: Icons.memory_rounded,
-                title: context.l10n.videoBufferSize,
-                subtitle: _labelFor(
-                  _bufferSizeOptions(context.l10n),
-                  _prefs.videoBufferSize,
-                  context.l10n.bufferSizeDefault,
+              Builder(
+                builder: (rowContext) => SettingsTile(
+                  icon: Icons.tune_rounded,
+                  title: context.l10n.bufferAndCache,
+                  subtitle: context.l10n.bufferAndCacheSummary,
+                  onTap: () async {
+                    await pushSettingsRoute<void>(
+                      context,
+                      SettingsContainerExpandRoute<void>(
+                        originRect: settingsNavigatorOriginRect(rowContext),
+                        builder: (_) => BufferCacheScreen(
+                          showCaches: Platform.isAndroid && !sl<AppMode>().isTv,
+                        ),
+                      ),
+                    );
+                    if (mounted) setState(() {});
+                  },
                 ),
-                onTap: _pickBufferSize,
-              ),
-              SettingsTile(
-                icon: Icons.timelapse_rounded,
-                title: context.l10n.videoBufferLength,
-                subtitle: _labelFor(
-                  _bufferLengthOptions(context.l10n),
-                  _prefs.videoBufferLength,
-                  context.l10n.bufferLengthDefault,
-                ),
-                onTap: _pickBufferLength,
               ),
               SettingsTile(
                 icon: Icons.delete_outline_rounded,
@@ -1265,23 +1343,6 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
               ),
             ],
           ),
-
-          if (Platform.isAndroid && !sl<AppMode>().isTv)
-            SettingsCard(
-              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              children: [
-                SettingsTile(
-                  icon: Icons.storage_rounded,
-                  title: context.l10n.androidPlayerCache,
-                  subtitle: context.l10n.androidPlayerCacheSummary,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const NativePlayerCacheScreen(),
-                    ),
-                  ),
-                ),
-              ],
-            ),
 
           // ── Subtitles ───────────────────────────────────────────────────
           SettingsSectionLabel(context.l10n.subtitles),

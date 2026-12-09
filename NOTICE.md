@@ -12,11 +12,45 @@ third-party code it incorporates, and the licenses that apply to those parts.
 Third-party components
 ────────────────────────────────────────────────────────────────────────────
 
+Novel read-aloud
+  audio_service and audio_session (Ryan Heise and contributors), MIT
+  https://pub.dev/packages/audio_service
+  https://pub.dev/packages/audio_session
+  flutter_tts (Daniel Lutton), MIT
+  https://pub.dev/packages/flutter_tts
+  scrollable_positioned_list (Dart project authors), BSD-3-Clause
+  https://pub.dev/packages/scrollable_positioned_list
+  sherpa-onnx (k2-fsa), Apache-2.0 — runs the downloadable Piper voices
+  https://github.com/k2-fsa/sherpa-onnx
+  Piper voices (downloaded on demand, not bundled). Voice datasets:
+    LJSpeech (Keith Ito), Kristin, Norman, John, Bryce (LibriVox), public domain
+    Kathleen, Joe (OHF-Voice), CC0
+    Cori (NVIDIA Hi-Fi Multi-Speaker English TTS), CC BY 4.0, https://www.openslr.org/109/
+    Alba (University of Edinburgh), CC BY 4.0, https://datashare.ed.ac.uk/handle/10283/3270
+    Aru (University of Liverpool Acoustics Research Unit), CC BY 4.0
+    Northern English male, CC BY-SA 4.0, http://www.openslr.org/83/
+    Sam (Accenture non-binary voice), Apache-2.0
+  espeak-ng data shipped with each voice, GPL-3.0
+
+Android video engine
+  spyou_mpv (Krishna Vishwakarma), GPL-3.0
+  https://github.com/Spyou/Spyou-MPV
+  mpv, GPL-2.0-or-later, https://mpv.io
+  FFmpeg, built --enable-gpl --enable-version3, GPL-3.0-or-later, https://ffmpeg.org
+  mpv-android-lib (JNI wrapper around libmpv), MIT
+  https://github.com/abdallahmehiz/mpv-android
+
 AndroidX Jetpack Compose
   https://developer.android.com/jetpack/compose
   License: Apache-2.0
   Compose UI, Material 3, and Activity integration provide runtime support for
   Android extension settings screens.
+
+Nuvio Mobile (NuvioMedia)
+  https://github.com/NuvioMedia/NuvioMobile
+  License: GPL-3.0
+  The custom poster URL resolver (placeholder syntax, RPDB-style id fallbacks and
+  pattern validation) in `lib/core/poster_source/` is adapted from this project.
 
 CloudStream (recloudstream)
   https://github.com/recloudstream/cloudstream
