@@ -3,6 +3,21 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {VRMLoaderPlugin, VRMUtils} from '@pixiv/three-vrm';
+import {VRMAnimationLoaderPlugin, createVRMAnimationClip} from '@pixiv/three-vrm-animation';
+const motionLoader=new GLTFLoader();motionLoader.register(p=>new VRMAnimationLoaderPlugin(p));
+let mixer,action,clips=[],elapsed=0,nextAt=0,walking=false,walkOffset=0,armSigns={};
+async function loadMotions(model){
+ const names=['world-walk','rb-idle','rb-idle-2','rb-idle-3','rb-wave','rb-happy','rb-think','rb-relaxed','rb-nod','rb-shrug'];
+ for(const name of names){try{
+ const data=await motionLoader.loadAsync('motions/'+name+'.vrma');
+ const raw=createVRMAnimationClip(data.userData.vrmAnimations[0],model);
+ const clip=new THREE.AnimationClip(name,raw.duration,raw.tracks.filter(t=>t.name.endsWith('.quaternion')&&!t.name.toLowerCase().includes('lookat')));
+ if(clip.tracks.length)clips.push(clip);
+ if(name==='world-walk'&&!action){walking=true;walkOffset=-Math.min(distance*.35,1.2);play(clip,2.4);}
+ }catch(e){console.warn('Motion unavailable',name,e);}}
+}
+function play(clip,seconds){if(!mixer)return;const next=mixer.clipAction(clip);if(action===next){next.reset().play();}else{next.reset().fadeIn(.3).play();action?.fadeOut(.3);action=next;}nextAt=elapsed+seconds;}
+function armSign(side){const arm=vrm.humanoid.getNormalizedBoneNode(side+'UpperArm'),hand=vrm.humanoid.getNormalizedBoneNode(side+'Hand');if(!arm||!hand)return side==='left'?1:-1;const p=new THREE.Vector3(),y=hand.getWorldPosition(p).y,original=arm.rotation.z;arm.rotation.z+=.08;const sign=hand.getWorldPosition(p).y<y?1:-1;arm.rotation.z=original;return sign;}
 const status=document.getElementById('status');
 const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(35,innerWidth/innerHeight,.01,100);
 const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
@@ -21,17 +36,18 @@ const bytes=Uint8Array.from(atob(window.modelParts.join('')),c=>c.charCodeAt(0))
 const gltf=await loader.parseAsync(bytes.buffer,'');vrm=gltf.userData.vrm;if(!vrm)throw Error('File is not a VRM character');
 VRMUtils.rotateVRM0(vrm);scene.add(vrm.scene);
 const bounds=new THREE.Box3().setFromObject(vrm.scene);bounds.getCenter(center);distance=Math.max(.5,bounds.getSize(new THREE.Vector3()).length()*1.45);window.resetCamera();
+armSigns={left:armSign('left'),right:armSign('right')};mixer=new THREE.AnimationMixer(vrm.scene);loadMotions(vrm);
 status.textContent='';window.YukiStatus?.postMessage('ready');
 }catch(e){status.textContent=String(e);window.YukiStatus?.postMessage(String(e));}};window.modelParts=[];window.YukiStatus?.postMessage('renderer-ready');
 const clock=new THREE.Clock();let t=0;
 renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05);t+=dt;
-if(vrm){const bone=(n)=>vrm.humanoid.getNormalizedBoneNode(n);
+if(vrm){elapsed+=dt;if(action&&elapsed>=nextAt){walking=false;const options=clips.filter(c=>c.name!=='world-walk');if(options.length){const choices=options.filter(c=>c!==action.getClip());const pool=choices.length?choices:options;const clip=pool[Math.floor(Math.random()*pool.length)];play(clip,Math.max(3,clip.duration));}else{action.fadeOut(.3);action=null;}}if(walking){walkOffset=Math.min(0,walkOffset+dt*.5);}else{walkOffset*=Math.exp(-dt*5);}vrm.scene.position.z=walkOffset;if(action){mixer.update(dt);}else{const bone=(n)=>vrm.humanoid.getNormalizedBoneNode(n);
 const spine=bone('spine'),head=bone('head'),left=bone('leftUpperArm'),right=bone('rightUpperArm');
 if(spine)spine.rotation.x=.025*Math.sin(t*1.8);
 if(head){head.rotation.y=.08*Math.sin(t*.65);head.rotation.z=.035*Math.sin(t*.9);}
-if(left)left.rotation.z=-1.05+.025*Math.sin(t*1.5);
-if(right)right.rotation.z=1.05-.025*Math.sin(t*1.5);
-const phase=t%4.7;vrm.expressionManager?.setValue('blink',phase<.18?Math.sin(phase/.18*Math.PI):0);
+if(left)left.rotation.z=armSigns.left*1.05+.025*Math.sin(t*1.5);
+if(right)right.rotation.z=armSigns.right*1.05-.025*Math.sin(t*1.5);
+}const phase=t%4.7;vrm.expressionManager?.setValue('blink',phase<.18?Math.sin(phase/.18*Math.PI):0);
 vrm.update(dt);}
 controls.update();renderer.render(scene,camera);});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
