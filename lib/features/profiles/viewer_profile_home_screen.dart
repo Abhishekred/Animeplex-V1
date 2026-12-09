@@ -414,6 +414,20 @@ class ViewerProfileHomeScreen extends StatelessWidget {
       hint: 'Control your TV with this phone',
       onTap: () => _openRemote(context),
     ),
+    _ProfileFeature(
+      key: const ValueKey('profile-yuki-entry'),
+      icon: Icons.smart_toy_outlined,
+      label: 'Yuki',
+      hint: 'Open Yuki',
+      onTap: () => Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            backgroundColor: AppColors.bg,
+            appBar: AppBar(title: const Text('Yuki')),
+          ),
+        ),
+      ),
+    ),
   ];
 
   /// Spacing between feature tiles, both across and between rows.
