@@ -5,7 +5,9 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var mangayomiCloudflareBridge: MangayomiCloudflareBridge?
   private var phoneVoiceSearchBridge: PhoneVoiceSearchBridge?
+  private var mpvPictureInPicture: AnyObject?
   private var discordPresenceBridge: DiscordPresenceBridge?
+  private var seekPreviewBridge: SeekPreviewBridge?
 
   override func application(
     _ application: UIApplication,
@@ -15,10 +17,26 @@ import UIKit
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
-    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if #available(iOS 16.0, *) {
+      let textures = MpvTextureRegistry(registry: engineBridge.pluginRegistry)
+      GeneratedPluginRegistrant.register(with: textures)
+      if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MpvPictureInPicture") {
+        mpvPictureInPicture = MpvPictureInPicture(messenger: registrar.messenger(), textures: textures)
+      }
+    } else {
+      GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    }
+    // Phone-remote bridge (Keychain pairing, Bonjour discovery, QR scan, Live Activity).
+    // No player handler on iPhone: it is only the remote, never the receiver.
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AppleCompanionServices") {
+      AppleCompanionServices.register(messenger: registrar.messenger(), presenter: nil)
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DiscordPresenceBridge") {
       discordPresenceBridge?.dispose()
       discordPresenceBridge = DiscordPresenceBridge(messenger: registrar.messenger())
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "SeekPreviewBridge") {
+      seekPreviewBridge = SeekPreviewBridge(messenger: registrar.messenger())
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PhoneVoiceSearchBridge") {
       phoneVoiceSearchBridge?.dispose()

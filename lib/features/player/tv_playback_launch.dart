@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/material.dart';
 
+import '../../core/theme/theme_controller.dart';
 import '../../core/di/injector.dart';
+import '../../core/metadata/title_logo_service.dart';
 import '../../l10n/l10n.dart';
 import '../../core/models/episode.dart';
 import '../../core/models/media_item.dart';
@@ -17,6 +19,7 @@ import '../../core/zmode/playback_resolver.dart';
 import '../../core/zmode/source_matcher.dart';
 import '../../core/zmode/zmode_ids.dart';
 import '../shell/tv_source_picker.dart';
+import 'playback_loading_title.dart';
 import 'tv_av_native_player.dart';
 import 'tv_exo_player_screen.dart';
 import 'tv_native_player.dart';
@@ -79,10 +82,13 @@ Future<void> launchTvPlayback({
   required int startIndex,
   required ResumeStore resume,
   required Future<List<VideoSource>> Function(String episodeUrl) resolveSources,
+  Future<List<VideoSource>> Function(String episodeUrl)? pollSources,
   String? showUrl,
   String? showTitle,
   String? cover,
   Map<String, String>? coverHeaders,
+  String? loadingArtwork,
+  String? loadingLogo,
   String category = 'sub',
   List<String> availableCategories = const [],
   int? malId,
@@ -91,7 +97,17 @@ Future<void> launchTvPlayback({
   bool tmdbIsTv = false,
   String? imdbId,
   MediaItem? listItem,
+  String? synopsis,
+  String? year,
+  List<String> cast = const [],
   bool skipOverlay = false,
+
+  /// Where the watch history says the [startIndex] episode was left. It is
+  /// written as this device's resume mark when there is none (another audio
+  /// version or entry) or when it differs (the episode was played on another
+  /// device since). A mark the viewer set to "watched" by hand is kept.
+  Duration? startPosition,
+  Duration? startDuration,
 
   /// How many dead sources this attempt has already walked past. 0 is a fresh
   /// play; anything higher is an automatic hop and must NOT reset what we
@@ -121,6 +137,21 @@ Future<void> launchTvPlayback({
   final mode = playbackContentMode(showUrl: showUrl);
   if (!await ensureTvPlaybackSourcesOrPrompt(context, showUrl: showUrl)) {
     return;
+  }
+  if (sourceHop == 0 &&
+      startPosition != null &&
+      startPosition > Duration.zero &&
+      startIndex >= 0 &&
+      startIndex < episodes.length) {
+    await _seedResumeMark(
+      resume,
+      sourceId: sourceId,
+      showId: showUrl ?? sourceId,
+      episodeId: episodes[startIndex].id,
+      position: startPosition,
+      duration: startDuration ?? Duration.zero,
+    );
+    if (!context.mounted) return;
   }
 
   // First hop only — a source retry is the same play, not a new title.
@@ -174,17 +205,22 @@ Future<void> launchTvPlayback({
     }
   }
 
-  final loadingMessage = (showTitle != null && showTitle.trim().isNotEmpty)
-      ? context.l10n.findingTitle(showTitle.trim())
-      : context.l10n.loading;
+  final startupLogo = ThemeController.titleLogo
+      ? (loadingLogo ??
+            listItem?.titleLogo ??
+            (listItem != null && sl.isRegistered<TitleLogoService>()
+                ? sl<TitleLogoService>().cachedLogoFor(listItem)
+                : null))
+      : null;
   VoidCallback? dismissLoading;
-  // Skip the blocking overlay when the caller already trusts the source
-  // (Continue Watching resume) — the native player loads immediately and
-  // avoids the full-screen "Finding …" cover while sources resolve.
-  if (!skipOverlay && kind != TvPlayerKind.exoView && context.mounted) {
+  if (!skipOverlay && kind == TvPlayerKind.avPlayerSystem && context.mounted) {
     dismissLoading = showTvPlaybackLoadingOverlay(
       context,
-      message: loadingMessage,
+      child: PlaybackLoadingTitle(
+        title: showTitle?.trim() ?? '',
+        logo: startupLogo,
+        status: context.l10n.loading,
+      ),
     );
   }
 
@@ -201,6 +237,9 @@ Future<void> launchTvPlayback({
         showTitle: showTitle,
         cover: cover,
         coverHeaders: coverHeaders,
+        loadingArtwork: loadingArtwork ?? listItem?.banner,
+        loadingLogo: startupLogo,
+        onOpeningPlayer: dismissLoading,
         category: category,
         availableCategories: availableCategories,
         malId: malId,
@@ -236,10 +275,13 @@ Future<void> launchTvPlayback({
         startIndex: startIndex,
         resume: resume,
         resolveSources: trackedResolve,
+        pollSources: pollSources,
         showUrl: showUrl,
         showTitle: showTitle,
         cover: cover,
         coverHeaders: coverHeaders,
+        loadingArtwork: loadingArtwork ?? listItem?.banner,
+        loadingLogo: startupLogo,
         category: category,
         availableCategories: availableCategories,
         malId: malId,
@@ -247,6 +289,9 @@ Future<void> launchTvPlayback({
         tmdbId: tmdbId,
         tmdbIsTv: tmdbIsTv,
         imdbId: imdbId,
+        synopsis: synopsis,
+        year: year,
+        cast: cast,
       );
       if (!started && context.mounted) {
         dismissLoading?.call();
@@ -271,6 +316,13 @@ Future<void> launchTvPlayback({
       if (errorCode != null) {
         dismissLoading?.call();
         final isZm = (showUrl != null && ZmodeIds.isZ(showUrl));
+        // Replay the episode that failed — the viewer may have moved on from
+        // the one this session opened on.
+        final reported = TvNativePlayer.lastPlaybackErrorIndex;
+        final failedIndex =
+            reported != null && reported >= 0 && reported < episodes.length
+            ? reported
+            : startIndex;
         // The dead source has just been excluded for this episode by
         // TvNativePlayer._handlePlaybackError, so a re-resolve lands on a
         // different one. Walk on silently, the way the phone player does,
@@ -286,13 +338,19 @@ Future<void> launchTvPlayback({
             context: context,
             sourceId: sourceId,
             episodes: episodes,
-            startIndex: startIndex,
+            startIndex: failedIndex,
             resume: resume,
             resolveSources: resolveSources,
+            pollSources: pollSources,
             showUrl: showUrl,
             showTitle: showTitle,
             cover: cover,
             coverHeaders: coverHeaders,
+            loadingArtwork: loadingArtwork,
+            loadingLogo: loadingLogo,
+            synopsis: synopsis,
+            year: year,
+            cast: cast,
             category: category,
             availableCategories: availableCategories,
             malId: malId,
@@ -323,13 +381,19 @@ Future<void> launchTvPlayback({
               context: context,
               sourceId: sourceId,
               episodes: episodes,
-              startIndex: startIndex,
+              startIndex: failedIndex,
               resume: resume,
               resolveSources: resolveSources,
+              pollSources: pollSources,
               showUrl: showUrl,
               showTitle: showTitle,
               cover: cover,
               coverHeaders: coverHeaders,
+              loadingArtwork: loadingArtwork,
+              loadingLogo: loadingLogo,
+              synopsis: synopsis,
+              year: year,
+              cast: cast,
               category: category,
               availableCategories: availableCategories,
               malId: malId,
@@ -339,6 +403,10 @@ Future<void> launchTvPlayback({
               imdbId: imdbId,
               listItem: listItem,
               skipOverlay: true,
+              // Still the same play: a fresh hop count would run
+              // invalidateWinner and forget the dead sources just excluded,
+              // so Try Next Source / Select Source got the same one back.
+              sourceHop: sourceHop + 1,
             ),
           );
         }
@@ -354,6 +422,7 @@ Future<void> launchTvPlayback({
           startIndex: startIndex,
           resume: resume,
           resolveSources: trackedResolve,
+          pollSources: pollSources,
           showUrl: showUrl,
           showTitle: showTitle,
           cover: cover,
@@ -389,6 +458,34 @@ Future<void> launchTvPlayback({
   } finally {
     dismissLoading?.call();
   }
+}
+
+/// Writes a resume mark at [position] for [episodeId] unless one exists, so
+/// every TV player opens the episode there. Players read only the resume
+/// store, so this is how a position known from the watch history reaches them.
+Future<void> _seedResumeMark(
+  ResumeStore resume, {
+  required String sourceId,
+  required String showId,
+  required String episodeId,
+  required Duration position,
+  required Duration duration,
+}) async {
+  final mark = resume.get(sourceId, showId, episodeId);
+  if (mark != null) {
+    // A hand-set "watched" stays as the viewer left it.
+    if (mark.markedWatched) return;
+    // Resume marks live on this device only; the watch history syncs. The
+    // TV players write both at the same moment, so the history is never
+    // older than this mark: when they differ, the episode was played on
+    // another device (the phone) since, and the history has the newer spot.
+    if ((mark.position - position).abs() < const Duration(seconds: 5)) return;
+  }
+  debugPrint(
+    '[tv-playback] seeding resume mark · $episodeId @ ${position.inSeconds}s '
+    '(was ${mark?.position.inSeconds}s)',
+  );
+  await resume.save(sourceId, showId, episodeId, position, duration);
 }
 
 /// Handles a fatal playback error from the native player (the stream resolved

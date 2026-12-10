@@ -712,32 +712,110 @@ class _OnlineSubtitleSheetState extends State<_OnlineSubtitleSheet> {
   }
 }
 
+/// "Translate subtitles to…": the language list as a bottom sheet. Returns the
+/// ISO-639-1 code picked, or null when dismissed. Shared by both players.
+Future<String?> showTranslateLanguageSheet(
+  BuildContext context, {
+  required String current,
+  ValueChanged<ModalRoute<dynamic>?>? onRoute,
+}) {
+  return showModalBottomSheet<String>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      onRoute?.call(ModalRoute.of(sheetContext));
+      return _SheetSurface(
+        child: SafeArea(
+          top: false,
+          child: _SheetColumn(
+            header: sheetContext.l10n.translateSubtitlesTo,
+            children: [
+              for (final lang in kSubtitleLanguages)
+                _SheetRow(
+                  label: lang.name,
+                  active: lang.iso1 == current,
+                  onTap: () => Navigator.pop(sheetContext, lang.iso1),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Opens the online subtitle search (OpenSubtitles) as a bottom sheet. Shared
+/// by the MPV player and the native Android player; [onApply] gets the path of
+/// the downloaded subtitle file.
+Future<void> showOnlineSubtitleSheet(
+  BuildContext context, {
+  required String initialQuery,
+  required Future<void> Function(String localPath) onApply,
+  String? imdbId,
+  int? tmdbId,
+  ValueChanged<ModalRoute<dynamic>?>? onRoute,
+}) {
+  // Default the manual search to the preferred language, falling back to
+  // English when none is set.
+  final preferred = sl<PlaybackPrefs>().preferredSubtitleLanguage;
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      onRoute?.call(ModalRoute.of(sheetContext));
+      return _SheetSurface(
+        blur: true,
+        opacity: 0.82,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        child: SafeArea(
+          top: false,
+          child: _OnlineSubtitleSheet(
+            initialQuery: initialQuery,
+            initialLanguage: preferred.isEmpty ? 'en' : preferred,
+            imdbId: imdbId,
+            tmdbId: tmdbId,
+            onApply: onApply,
+          ),
+        ),
+      );
+    },
+  );
+}
+
 /// Opens the Subtitle-style sheet (font / colour / background / position /
 /// size). Lives over whatever opened it; changes apply live via the controller.
 /// Opens the shared Subtitle-style sheet (live preview + all controls). Pass a
 /// [controller] from the player so changes apply to the video live; pass null
 /// from Settings, where there's no active player and it just persists prefs.
-void openSubtitleStyleSheet(
+Future<void> openSubtitleStyleSheet(
   BuildContext context,
   PlayerCubit? controller,
-  VoidCallback onInteract,
-) {
-  showModalBottomSheet<void>(
+  VoidCallback onInteract, {
+  Future<void> Function()? onStyleChanged,
+  ValueChanged<ModalRoute<dynamic>?>? onRoute,
+}) {
+  return showModalBottomSheet<void>(
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
-    builder: (_) => _SheetSurface(
-      blur: true,
-      opacity: 0.82,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-      child: SafeArea(
-        top: false,
-        child: _SubtitleStyleSheet(
-          controller: controller,
-          onInteract: onInteract,
+    builder: (sheetContext) {
+      onRoute?.call(ModalRoute.of(sheetContext));
+      return _SheetSurface(
+        blur: true,
+        opacity: 0.82,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        child: SafeArea(
+          top: false,
+          child: _SubtitleStyleSheet(
+            controller: controller,
+            onInteract: onInteract,
+            onStyleChanged: onStyleChanged,
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 
@@ -748,9 +826,11 @@ class _SubtitleStyleSheet extends StatefulWidget {
   const _SubtitleStyleSheet({
     required this.controller,
     required this.onInteract,
+    this.onStyleChanged,
   });
   final PlayerCubit? controller;
   final VoidCallback onInteract;
+  final Future<void> Function()? onStyleChanged;
 
   @override
   State<_SubtitleStyleSheet> createState() => _SubtitleStyleSheetState();
@@ -858,6 +938,7 @@ class _SubtitleStyleSheetState extends State<_SubtitleStyleSheet> {
   Future<void> _apply(Future<void> Function() mutate) async {
     await mutate();
     await widget.controller?.applySubtitleStyle();
+    await widget.onStyleChanged?.call();
     if (mounted) setState(() {});
     widget.onInteract();
   }
@@ -1061,7 +1142,8 @@ class _SubtitleStyleSheetState extends State<_SubtitleStyleSheet> {
                   min: 0,
                   max: 100,
                   divisions: 100,
-                  label: '${_prefs.subtitlePosition}% · ${_prefs.subtitlePosition >= 50 ? context.l10n.positionBottom : context.l10n.positionTop}',
+                  label:
+                      '${_prefs.subtitlePosition}% · ${_prefs.subtitlePosition >= 50 ? context.l10n.positionBottom : context.l10n.positionTop}',
                   onChanged: (v) =>
                       _apply(() => _prefs.setSubtitlePosition(v.round())),
                 ),

@@ -1,52 +1,24 @@
-/// Public Appwrite configuration. These are NOT secrets — the project id and
-/// endpoint ship in every Appwrite client app. Auth uses email/password
-/// sessions; the server API key is never embedded here.
+/// Public compile-time application settings.
 class Environment {
-  static const String appwriteProjectId = '6a1ed44f0029b50bccde';
-  static const String appwriteProjectName = 'Zangetsu';
-  static const String appwritePublicEndpoint =
-      'https://sgp.cloud.appwrite.io/v1';
+  // Release endpoints are pinned: no build flag can point login to the old VPS.
+  static const String supabaseUrl =
+      'https://iwiujqjipotwvigvaaid.supabase.co';
+  static const String supabaseAnonKey =
+      'sb_publishable_A436wPL9-Bfc6mg4dtUkQQ_2WLkfY9t';
 
-  // Supabase project URL + anon (public) key — safe to embed, same as the
-  // Appwrite project id/endpoint above. Override with --dart-define if a
-  // build needs a different project (e.g. staging).
-  static const String supabaseUrl = String.fromEnvironment(
-    'SUPABASE_URL',
-    defaultValue: 'https://iwiujqjipotwvigvaaid.supabase.co',
-  );
-  static const String supabaseAnonKey = String.fromEnvironment(
-    'SUPABASE_ANON_KEY',
-    defaultValue:
-        'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml3aXVqcWppcG90d3ZpZ3ZhYWlkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0MTMxOTAsImV4cCI6MjEwOTk4OTE5MH0.LHZf7beEY3L6S6i9KtDPWmBliPDo2AN2YgvH9Fn7qz0',
-  );
+  // Separate AnimePlex Auth sessions from the legacy project's persisted tokens.
+  static const String supabaseSessionStorageKey =
+      'sb-iwiujqjipotwvigvaaid-auth-token';
 
-  // Retained for legacy/rollback builds; current cloud sync uses Supabase Data API.
-  static const String vpsSyncUrl = String.fromEnvironment(
-    'VPS_SYNC_URL',
-    defaultValue: 'https://sync.zangetsu.online',
-  );
+  // Account data goes only to our Cloudflare Worker. No VPS_SYNC_URL override.
+  static const String vpsSyncUrl = 'https://animeplex-sync.ttest.workers.dev';
 
-  /// Where Appwrite sends the password-recovery link. Appwrite appends
-  /// Password-reset landing. Supabase now drives reset (via the auth `site_url`,
-  /// which points at this same page); kept for reference. Not used by the
-  /// Supabase AuthCubit, which calls `resetPasswordForEmail`.
-  static const String passwordResetUrl = 'https://zangetsu.online/';
-
-  /// Base of the Zangetsu website (landing + reset + the share "open" page).
-  static const String siteBaseUrl = 'https://abhixtinku.online';
-
-  /// Share links point here. The page opens the app if installed (via the
-  /// [openLinkScheme] scheme below), otherwise offers the download. Its domain
-  /// must be an Appwrite Web platform (already added for the reset page).
+  // Owned release website; avoid legacy Zangetsu site for pairing/reset links.
+  static const String siteBaseUrl = 'https://abhishek.dpdns.org';
+  static const String passwordResetUrl = '$siteBaseUrl/reset-password/';
   static const String siteOpenUrl = '$siteBaseUrl/open/';
-
-  /// TV pairing page on the website. Used when someone opens a shared/https
-  /// pair link in a browser; the page can hand off to the app via
-  /// `zangetsu://pair`. App-facing TV QRs encode the deeplink directly.
   static const String sitePairUrl = '$siteBaseUrl/pair/';
 
-  /// The "open" page redirects to `zangetsu://open?…`; an installed app catches
-  /// it (see [OpenLinkService] + the Android manifest intent-filter).
   static const String openLinkScheme = 'animeplex';
   static const String openLinkHost = 'open';
   static const String pairLinkHost = 'pair';

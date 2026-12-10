@@ -81,14 +81,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.0.4"
-  appwrite:
-    dependency: "direct main"
-    description:
-      name: appwrite
-      sha256: "4eb3c938c0b097d65beeb33697a0c5a8eafb975a93b211f8672b9f576ffe4a44"
-      url: "https://pub.dev"
-    source: hosted
-    version: "26.1.0"
   archive:
     dependency: "direct main"
     description:
@@ -121,8 +113,32 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.13.1"
-  audio_session:
+  audio_service:
+    dependency: "direct main"
+    description:
+      name: audio_service
+      sha256: cb122c7c2639d2a992421ef96b67948ad88c5221da3365ccef1031393a76e044
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.18.18"
+  audio_service_platform_interface:
     dependency: transitive
+    description:
+      name: audio_service_platform_interface
+      sha256: "6283782851f6c8b501b60904a32fc7199dc631172da0629d7301e66f672ab777"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.3"
+  audio_service_web:
+    dependency: transitive
+    description:
+      name: audio_service_web
+      sha256: b8ea9243201ee53383157fbccf13d5d2a866b5dda922ec19d866d1d5d70424df
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.4"
+  audio_session:
+    dependency: "direct main"
     description:
       name: audio_session
       sha256: "2b7fff16a552486d078bfc09a8cde19f426dc6d6329262b684182597bec5b1ac"
@@ -245,10 +261,10 @@ packages:
     dependency: transitive
     description:
       name: chewie
-      sha256: "507f7dbcb2018f45ea6297fbbc0c47a3dc51432779d32495e97a06c4bc9f728c"
+      sha256: "5b8f00a9373252ddd2296d0d734b3b754380e6b4728ba848aff40e97fabad339"
       url: "https://pub.dev"
     source: hosted
-    version: "1.15.0"
+    version: "1.14.1"
   cli_util:
     dependency: transitive
     description:
@@ -289,14 +305,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.1.2"
-  cookie_jar:
-    dependency: transitive
-    description:
-      name: cookie_jar
-      sha256: "963da02c1ef64cb5ac20de948c9e5940aa351f1e34a12b1d327c83d85b7e8fff"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.0.9"
   cross_file:
     dependency: transitive
     description:
@@ -377,14 +385,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.7.15"
-  desktop_webview_window:
-    dependency: transitive
-    description:
-      name: desktop_webview_window
-      sha256: b6fdae2cbf9571879b1761c12f27facaf82e22d0bdc74d049907c2a09a432957
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.3.0"
   device_info_plus:
     dependency: "direct main"
     description:
@@ -893,6 +893,14 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  flutter_tts:
+    dependency: "direct main"
+    description:
+      name: flutter_tts
+      sha256: ce5eb209b40e95f2f4a1397116c87ab2fcdff32257d04ed7a764e75894c03775
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.2.5"
   flutter_volume_controller:
     dependency: "direct main"
     description:
@@ -901,22 +909,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.2"
-  flutter_web_auth_2:
-    dependency: transitive
-    description:
-      name: flutter_web_auth_2
-      sha256: "8f9303471dcd96670878c9b7c0c4e14c37595b2add67465f6a868f17a5872dfc"
-      url: "https://pub.dev"
-    source: hosted
-    version: "5.0.3"
-  flutter_web_auth_2_platform_interface:
-    dependency: transitive
-    description:
-      name: flutter_web_auth_2_platform_interface
-      sha256: ba0fbba55bffb47242025f96852ad1ffba34bc451568f56ef36e613612baffab
-      url: "https://pub.dev"
-    source: hosted
-    version: "5.0.0"
   flutter_web_plugins:
     dependency: transitive
     description: flutter
@@ -1096,7 +1088,7 @@ packages:
     source: hosted
     version: "0.15.7"
   http:
-    dependency: "direct dev"
+    dependency: "direct main"
     description:
       name: http
       sha256: "87721a4a50b19c7f1d49001e51409bddc46303966ce89a65af4f4e6004896412"
@@ -1237,7 +1229,7 @@ packages:
     source: hosted
     version: "1.0.1"
   js:
-    dependency: "direct overridden"
+    dependency: transitive
     description:
       name: js
       sha256: "53385261521cc4a0c4658fd0ad07a7d14591cf8fc33abbceae306ddb974888dc"
@@ -1412,87 +1404,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.0"
-  media_kit:
-    dependency: "direct main"
-    description:
-      path: media_kit
-      ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      resolved-ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      url: "https://github.com/Predidit/media-kit.git"
-    source: git
-    version: "1.1.11"
-  media_kit_libs_android_video:
-    dependency: "direct overridden"
-    description:
-      path: "libs/android/media_kit_libs_android_video"
-      ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      resolved-ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      url: "https://github.com/Predidit/media-kit.git"
-    source: git
-    version: "1.3.6"
-  media_kit_libs_ios_video:
-    dependency: "direct overridden"
-    description:
-      path: "libs/ios/media_kit_libs_ios_video"
-      ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      resolved-ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      url: "https://github.com/Predidit/media-kit.git"
-    source: git
-    version: "1.1.4"
-  media_kit_libs_linux:
-    dependency: "direct overridden"
-    description:
-      path: "libs/linux/media_kit_libs_linux"
-      ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      resolved-ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      url: "https://github.com/Predidit/media-kit.git"
-    source: git
-    version: "1.1.3"
-  media_kit_libs_macos_video:
-    dependency: "direct overridden"
-    description:
-      path: "libs/macos/media_kit_libs_macos_video"
-      ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      resolved-ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      url: "https://github.com/Predidit/media-kit.git"
-    source: git
-    version: "1.1.4"
-  media_kit_libs_ohos:
-    dependency: "direct overridden"
-    description:
-      path: "libs/ohos/media_kit_libs_ohos"
-      ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      resolved-ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      url: "https://github.com/Predidit/media-kit.git"
-    source: git
-    version: "1.0.0"
-  media_kit_libs_video:
-    dependency: "direct main"
-    description:
-      path: "libs/universal/media_kit_libs_video"
-      ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      resolved-ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      url: "https://github.com/Predidit/media-kit.git"
-    source: git
-    version: "1.0.5"
-  media_kit_libs_windows_video:
-    dependency: "direct overridden"
-    description:
-      path: "libs/windows/media_kit_libs_windows_video"
-      ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      resolved-ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      url: "https://github.com/Predidit/media-kit.git"
-    source: git
-    version: "1.0.10"
-  media_kit_video:
-    dependency: "direct main"
-    description:
-      path: media_kit_video
-      ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      resolved-ref: "11d02cb804b8faf944137834a1b0ac80880a4079"
-      url: "https://github.com/Predidit/media-kit.git"
-    source: git
-    version: "1.2.5"
   meta:
     dependency: transitive
     description:
@@ -1861,14 +1772,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.28.0"
-  safe_local_storage:
-    dependency: transitive
-    description:
-      name: safe_local_storage
-      sha256: "287ea1f667c0b93cdc127dccc707158e2d81ee59fba0459c31a0c7da4d09c755"
-      url: "https://pub.dev"
-    source: hosted
-    version: "2.0.3"
   screen_brightness:
     dependency: "direct main"
     description:
@@ -1925,6 +1828,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.1"
+  scrollable_positioned_list:
+    dependency: "direct main"
+    description:
+      name: scrollable_positioned_list
+      sha256: "1b54d5f1329a1e263269abc9e2543d90806131aa14fe7c6062a8054d57249287"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.3.8"
   share_plus:
     dependency: "direct main"
     description:
@@ -1942,7 +1853,7 @@ packages:
     source: hosted
     version: "7.2.0"
   shared_preferences:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: shared_preferences
       sha256: c3025c5534b01739267eb7d76959bbc25a6d10f6988e1c2a3036940133dd10bf
@@ -2021,6 +1932,86 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.0"
+  sherpa_onnx:
+    dependency: "direct main"
+    description:
+      name: sherpa_onnx
+      sha256: b7e65d5956f8c9213fd339c68ea058cdec7ad24bd35f9bfc5c18178d3d73b2f9
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.13.8"
+  sherpa_onnx_android_arm64:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_android_arm64
+      sha256: "29db5572735afb1bc29f0f95ab160f7fb38b4b3f926f48e9113457fd740264f4"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.13.8"
+  sherpa_onnx_android_armeabi:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_android_armeabi
+      sha256: fe81837bd12f67d136a456c6d2b39876caaba09edd77761cb527cb170dac2d2a
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.13.8"
+  sherpa_onnx_android_x86:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_android_x86
+      sha256: "8ddbd35982d4bb15648fc818253f2711be18448db50a2edb05c56a6c745fcea7"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.13.8"
+  sherpa_onnx_android_x86_64:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_android_x86_64
+      sha256: d20c06c0edc92286609f256d04c295cad510bbb270068c0c79877f4a10f00581
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.13.8"
+  sherpa_onnx_ios:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_ios
+      sha256: "044e3a614d1847c0ff9b6475201c6e5d023cd6ca6cd17f14c16332081c01e1d2"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.13.8"
+  sherpa_onnx_linux:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_linux
+      sha256: "22fb91a1c50b7bc24d93d0b67c87cf2a3a38f7564d7f14343d704a1201848960"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.13.8"
+  sherpa_onnx_macos:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_macos
+      sha256: bdedc34ac0acccee7ae73a5599f66e0081137c00467c565a92f72b67428837bb
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.13.8"
+  sherpa_onnx_web:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_web
+      sha256: e25a3813eb080636280b23dd4b0098252902675158b66dceda1efba061adf5d7
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.13.8"
+  sherpa_onnx_windows:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_windows
+      sha256: d91fb9c4baac2594cf1ae6955f5e9f51113d354de8c75543ea8481d431040a71
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.13.8"
   simple_sparse_list:
     dependency: transitive
     description:
@@ -2058,6 +2049,15 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.10.2"
+  spyou_mpv:
+    dependency: "direct main"
+    description:
+      path: "."
+      ref: "71d24b9efc2108e126ef9c3060005209020b5df9"
+      resolved-ref: "71d24b9efc2108e126ef9c3060005209020b5df9"
+      url: "https://github.com/Spyou/Spyou-MPV.git"
+    source: git
+    version: "0.0.1"
   sqflite:
     dependency: transitive
     description:
@@ -2217,30 +2217,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.9"
-  universal_io:
-    dependency: transitive
-    description:
-      name: universal_io
-      sha256: f63cbc48103236abf48e345e07a03ce5757ea86285ed313a6a032596ed9301e2
-      url: "https://pub.dev"
-    source: hosted
-    version: "2.3.1"
-  universal_platform:
-    dependency: transitive
-    description:
-      name: universal_platform
-      sha256: "64e16458a0ea9b99260ceb5467a214c1f298d647c659af1bff6d3bf82536b1ec"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.1.0"
-  uri_parser:
-    dependency: transitive
-    description:
-      name: uri_parser
-      sha256: "051c62e5f693de98ca9f130ee707f8916e2266945565926be3ff20659f7853ce"
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.0.2"
   url_launcher:
     dependency: "direct main"
     description:
@@ -2417,14 +2393,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.6.1"
-  wakelock_plus_ohos:
-    dependency: transitive
-    description:
-      name: wakelock_plus_ohos
-      sha256: b22af297411555b5ec0fe43ec2960cd5f019dd23b83853214ebe6dcc97b337bd
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.0.3"
   wakelock_plus_platform_interface:
     dependency: transitive
     description:
@@ -2529,14 +2497,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.3"
-  window_to_front:
-    dependency: transitive
-    description:
-      name: window_to_front
-      sha256: "7aef379752b7190c10479e12b5fd7c0b9d92adc96817d9e96c59937929512aee"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.0.3"
   windows_file_picker:
     dependency: transitive
     description:
@@ -2605,8 +2565,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "8c780e1df2ee1df7efcc9ad39d066fd81d3b8340"
-      resolved-ref: "8c780e1df2ee1df7efcc9ad39d066fd81d3b8340"
+      ref: "9e72a71c68f0d0bfb806477d0dd764519f4cae68"
+      resolved-ref: "9e72a71c68f0d0bfb806477d0dd764519f4cae68"
       url: "https://github.com/Spyou/Zangetsu-Source-Bridge.git"
     source: git
     version: "0.1.0"

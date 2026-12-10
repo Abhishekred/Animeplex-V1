@@ -1,0 +1,10 @@
+Original procedural pet artwork and simulation from AntiGem by SantoshKurmi and contributors, GPL-3.0.
+Upstream: https://github.com/SantoshKurmi/antigem
+Source port: android/app/src/main/kotlin/com/spyou/watch_app/pet/
+Adapted native Canvas host; original GPL-3.0 license retained. No upstream networking or coding agents included.
+
+Local sprite-pack manifest, ZIP importer, atlas baker/player, power handling and GIF frame decoder adapted
+from the GPL-3.0 CodePlex snapshot 0490de2 (fork of AntiGem) by its respective contributors:
+https://github.com/Abhishekred/Codeplex/tree/0490de2e9761bccd97d94af470a1d5d83099b7ed/app/src/main/java/ai/antigem/ui/components/pet/pack
+The AnimePlex implementation reads user-selected local data only. It does not include AntiGem's agent
+or remote pack store. Individual packs retain their own authorship and license metadata.

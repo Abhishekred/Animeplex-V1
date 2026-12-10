@@ -223,7 +223,28 @@ enum PosterTitleStyle { text, artwork }
 /// never reads the preference.
 enum PlayerPresentation { watchPage, fullscreen }
 
+/// One-time default-engine migration target (wired in injector after
+/// [PlaybackPrefs.init]). Returns [PlaybackPrefs.androidPlayerId] when the
+/// stored choice is absent (fresh install) or the old Built-in default (empty
+/// string); a real external package is left alone. Null means keep the box.
+/// Pure so it is unit-testable without Hive.
+String? resolveDefaultPlayerPackage({
+  required bool isAndroidPhone,
+  required String? storedPackage,
+  required bool alreadyMigrated,
+}) {
+  if (alreadyMigrated || !isAndroidPhone) return null;
+  if (storedPackage == null || storedPackage.isEmpty) {
+    return PlaybackPrefs.androidPlayerId;
+  }
+  return null;
+}
+
 class PlaybackPrefs {
+  /// Bumped whenever a skip setting (skip intro, mega skip, its seconds)
+  /// changes, so the remote can resend them (phone -> TV mirroring, and TV ->
+  /// the live native player).
+  static final remoteSkipChanges = ValueNotifier<int>(0);
   static const String boxName = 'playback_prefs';
   static const String androidPlayerId = 'zangetsu.android.player';
 
@@ -314,6 +335,11 @@ class PlaybackPrefs {
   Future<void> setPlayerOrientation(String value) =>
       _box.put('playerOrientation', value);
 
+  bool get portraitVideoEdgeToEdge =>
+      _box.get('portraitVideoEdgeToEdge', defaultValue: false) as bool;
+  Future<void> setPortraitVideoEdgeToEdge(bool value) =>
+      _box.put('portraitVideoEdgeToEdge', value);
+
   /// The [DeviceOrientation] lock for a saved [playerOrientation] choice.
   /// Unknown values fall back to landscape — never to portrait.
   static List<DeviceOrientation> orientationLockFor(String choice) {
@@ -333,6 +359,11 @@ class PlaybackPrefs {
 
   /// Auto-enter Picture-in-Picture when leaving the app mid-playback (Android).
   /// The manual PiP button works regardless of this setting.
+  bool get inAppMiniPlayer =>
+      _box.get('inAppMiniPlayer', defaultValue: true) as bool;
+  Future<void> setInAppMiniPlayer(bool value) =>
+      _box.put('inAppMiniPlayer', value);
+
   bool get autoPip => _box.get('autoPip', defaultValue: true) as bool;
   Future<void> setAutoPip(bool value) => _box.put('autoPip', value);
 
@@ -346,13 +377,12 @@ class PlaybackPrefs {
   Future<void> setNativeTvPlayer(bool value) =>
       _box.put('nativeTvPlayer', value);
 
-  /// Decoder priority for native Android TV playback. The legacy boolean is
-  /// read only when this setting has not yet been saved, preserving the old
-  /// hardware-first fallback behavior for existing users.
+  /// TV defaults to hardware-first with software decoders available.
+  /// Explicit saved modes and legacy choices take priority over the default.
   TvDecoderMode get tvDecoderMode => TvDecoderMode.fromStorage(
     _box.get('tvDecoderMode'),
     legacySoftwareDecoding:
-        _box.get('tvSoftwareDecoding', defaultValue: false) == true,
+        _box.get('tvSoftwareDecoding', defaultValue: true) == true,
   );
 
   Future<void> setTvDecoderMode(TvDecoderMode value) async {
@@ -407,10 +437,10 @@ class PlaybackPrefs {
   /// in the background on launch, throttled to ~once a day. Off by default —
   /// updates otherwise happen only when the user taps Update in Sources. A
   /// failed update always leaves the working version in place.
-  bool get autoUpdateExtensions =>
-      _box.get('autoUpdateExtensions', defaultValue: false) as bool;
+  // Always check for safe extension updates, regardless of older local toggles.
+  bool get autoUpdateExtensions => true;
   Future<void> setAutoUpdateExtensions(bool value) =>
-      _box.put('autoUpdateExtensions', value);
+      _box.put('autoUpdateExtensions', true);
 
   /// Style of the batch-download sheet (detail → Download on a multi-episode
   /// title):
@@ -452,18 +482,50 @@ class PlaybackPrefs {
   /// Hidden isn't stored: it's whatever isn't in either list. That's what lets
   /// a control added in a later version land in Hidden on its own, instead of
   /// needing every saved layout migrated.
+  /// Public, guest-safe admin defaults synced independently of account auth.
+  /// Existing personal layouts win only when the admin allows customization.
+  bool get adminPlayerControlsEnabled =>
+      _box.get('adminPlayerControlsEnabled', defaultValue: false) == true;
+  bool get allowPlayerCustomization =>
+      _box.get('adminAllowPlayerCustomization', defaultValue: true) != false;
+  bool get playerControlsLocked =>
+      adminPlayerControlsEnabled && !allowPlayerCustomization;
+
+  List<String>? _effectivePlayerBar(String local, String remote) {
+    final personal = (_box.get(local) as List?)?.cast<String>();
+    if (!adminPlayerControlsEnabled) return personal;
+    final published = (_box.get(remote) as List?)?.cast<String>();
+    if (playerControlsLocked || personal == null) return published ?? personal;
+    return personal;
+  }
+
   List<String>? get playerBarTop =>
-      (_box.get('playerBarTop') as List?)?.cast<String>();
+      _effectivePlayerBar('playerBarTop', 'adminPlayerBarTop');
   List<String>? get playerBarLeft =>
-      (_box.get('playerBarLeft') as List?)?.cast<String>();
+      _effectivePlayerBar('playerBarLeft', 'adminPlayerBarLeft');
   List<String>? get playerBarRight =>
-      (_box.get('playerBarRight') as List?)?.cast<String>();
+      _effectivePlayerBar('playerBarRight', 'adminPlayerBarRight');
+
+  Future<void> applyAdminPlayerControls({
+    required bool enabled,
+    required bool allowCustomization,
+    required List<String> top,
+    required List<String> left,
+    required List<String> right,
+  }) => _box.putAll({
+        'adminPlayerControlsEnabled': enabled,
+        'adminAllowPlayerCustomization': allowCustomization,
+        'adminPlayerBarTop': top,
+        'adminPlayerBarLeft': left,
+        'adminPlayerBarRight': right,
+      });
 
   Future<void> setPlayerBar(
     List<String> top,
     List<String> left,
     List<String> right,
   ) async {
+    if (playerControlsLocked) return;
     await _box.put('playerBarTop', top);
     await _box.put('playerBarLeft', left);
     await _box.put('playerBarRight', right);
@@ -473,6 +535,7 @@ class PlaybackPrefs {
   /// defaults in, so a future change to those defaults reaches anyone who
   /// hasn't customised.
   Future<void> resetPlayerBar() async {
+    if (playerControlsLocked) return;
     await _box.delete('playerBarTop');
     await _box.delete('playerBarLeft');
     await _box.delete('playerBarRight');
@@ -612,11 +675,11 @@ class PlaybackPrefs {
 
   int get phoneNativeCacheMb {
     final value = _box.get('phoneNativeCacheMb');
-    return value is num && value.isFinite ? value.toInt().clamp(32, 512) : 128;
+    return value is num && value.isFinite ? value.toInt().clamp(32, 2000) : 128;
   }
 
   Future<void> setPhoneNativeCacheMb(int value) =>
-      _box.put('phoneNativeCacheMb', value.clamp(32, 512));
+      _box.put('phoneNativeCacheMb', value.clamp(32, 2000));
 
   int get phoneDiskCacheGb {
     final value = _box.get('phoneDiskCacheGb');
@@ -627,13 +690,125 @@ class PlaybackPrefs {
       _box.put('phoneDiskCacheGb', value.clamp(1, 20));
 
   /// mpv `demuxer-max-bytes` for the current size preset (default = 128MiB).
-  String get bufferMaxBytes => bufferMaxBytesFor(videoBufferSize);
+  // ── Custom buffer (exact values) ───────────────────────────────────────────
+  // Off by default, so the presets above stay the behaviour for everyone who
+  // never opens it. When on, these exact values replace the presets.
+  bool get customBufferEnabled =>
+      _box.get('customBufferEnabled', defaultValue: false) == true;
+  Future<void> setCustomBufferEnabled(bool v) =>
+      _box.put('customBufferEnabled', v);
+
+  /// Back to the stock numbers (the same ones ExoPlayer starts with).
+  Future<void> resetCustomBuffer() => _box.putAll(<String, int>{
+    'customBufMinSecs': 50,
+    'customBufMaxSecs': 60,
+    'customBufStartSecs': 3,
+    'customBufRebufferSecs': 5,
+    'customBufBackSecs': 30,
+    'customBufMemoryMb': 128,
+  });
+
+  /// First time Custom is switched on, start the sliders from what the user
+  /// was running on (their old Low / Default / High choice) so turning it on
+  /// changes nothing until they move a slider.
+  Future<void> seedCustomBufferFromPresetsIfNew() async {
+    if (_box.containsKey('customBufMaxSecs')) return;
+    final maxSecs = bufferSecsFor(videoBufferLength);
+    final minSecs = (exoMinBufferMsFor(videoBufferLength) / 1000).round();
+    await _box.putAll(<String, int>{
+      'customBufMaxSecs': maxSecs.clamp(5, 1200),
+      'customBufMinSecs': minSecs.clamp(5, 1200),
+      'customBufMemoryMb':
+          (exoTargetBufferBytesFor(videoBufferSize) ~/ (1024 * 1024)).clamp(
+            32,
+            1024,
+          ),
+      'customBufBackSecs': (exoBackBufferMsFor(videoBufferSize) ~/ 1000).clamp(
+        0,
+        120,
+      ),
+    });
+  }
+
+  int _bufferInt(String key, int fallback, int lo, int hi) {
+    final v = _box.get(key);
+    return v is num && v.isFinite ? v.toInt().clamp(lo, hi) : fallback;
+  }
+
+  /// Seconds. Minimum / maximum read-ahead run up to 20 minutes.
+  int get customBufMinSecs => _bufferInt('customBufMinSecs', 50, 5, 1200);
+  int get customBufMaxSecs => _bufferInt('customBufMaxSecs', 60, 5, 1200);
+
+  /// Seconds buffered before playback starts / resumes after a stall.
+  int get customBufStartSecs => _bufferInt('customBufStartSecs', 3, 1, 30);
+  int get customBufRebufferSecs =>
+      _bufferInt('customBufRebufferSecs', 5, 1, 60);
+
+  /// Seconds kept behind the playhead for a short rewind.
+  int get customBufBackSecs => _bufferInt('customBufBackSecs', 30, 0, 120);
+
+  /// The memory ceiling. Playback stops buffering at whichever of this and the
+  /// seconds above comes first, so a long buffer can't outgrow memory.
+  int get customBufMemoryMb => _bufferInt('customBufMemoryMb', 128, 32, 2000);
+
+  Future<void> setCustomBufMinSecs(int v) =>
+      _box.put('customBufMinSecs', v.clamp(5, 1200));
+  Future<void> setCustomBufMaxSecs(int v) =>
+      _box.put('customBufMaxSecs', v.clamp(5, 1200));
+  Future<void> setCustomBufStartSecs(int v) =>
+      _box.put('customBufStartSecs', v.clamp(1, 30));
+  Future<void> setCustomBufRebufferSecs(int v) =>
+      _box.put('customBufRebufferSecs', v.clamp(1, 60));
+  Future<void> setCustomBufBackSecs(int v) =>
+      _box.put('customBufBackSecs', v.clamp(0, 120));
+  Future<void> setCustomBufMemoryMb(int v) =>
+      _box.put('customBufMemoryMb', v.clamp(32, 2000));
+
+  /// The custom values in the shape the native ExoPlayer code reads. ExoPlayer
+  /// requires start/rebuffer <= minimum <= maximum, so they are lifted here
+  /// rather than trusted: a slider order the user picked can't crash playback.
+  static Map<String, dynamic> customExoBufferParamsFor({
+    required int minSecs,
+    required int maxSecs,
+    required int startSecs,
+    required int rebufferSecs,
+    required int backSecs,
+    required int memoryMb,
+  }) {
+    final startMs = startSecs * 1000;
+    final rebufferMs = rebufferSecs * 1000;
+    final minMs = [
+      minSecs * 1000,
+      startMs,
+      rebufferMs,
+    ].reduce((a, b) => a > b ? a : b);
+    final maxMs = maxSecs * 1000 > minMs ? maxSecs * 1000 : minMs;
+    return <String, dynamic>{
+      'minBufferMs': minMs,
+      'maxBufferMs': maxMs,
+      'targetBufferBytes': memoryMb * 1024 * 1024,
+      'backBufferMs': backSecs * 1000,
+      'startBufferMs': startMs,
+      'rebufferMs': rebufferMs,
+    };
+  }
+
+  // mpv keeps the demuxer cache in plain native memory, so it stays within the
+  // old 512 MiB ceiling however large the Android player's target is set (a
+  // 32-bit device cannot map more).
+  String get bufferMaxBytes => customBufferEnabled
+      ? '${customBufMemoryMb.clamp(32, 512)}MiB'
+      : bufferMaxBytesFor(videoBufferSize);
 
   /// mpv `demuxer-max-back-bytes`, scaled with the size preset (default = 48MiB).
   String get bufferMaxBackBytes => bufferMaxBackBytesFor(videoBufferSize);
 
   /// Seconds for mpv `cache-secs` + `demuxer-readahead-secs` (default = 60).
-  int get bufferSecs => bufferSecsFor(videoBufferLength);
+  int get bufferSecs => customBufferEnabled
+      ? (customBufMaxSecs > customBufMinSecs
+            ? customBufMaxSecs
+            : customBufMinSecs)
+      : bufferSecsFor(videoBufferLength);
 
   // Pure preset→mpv-value maps (static so they're unit-testable without Hive).
   // The 'default' branch MUST return the app's legacy hardcoded values so an
@@ -722,26 +897,27 @@ class PlaybackPrefs {
   /// `zangetsu/exoplayer_view` PlatformView's `creationParams` and for the
   /// native TV player's launch arguments. One accessor so every ExoPlayer entry
   /// point sends the same thing and none of them can drift.
-  Map<String, dynamic> get exoBufferParams => <String, dynamic>{
-    'minBufferMs': exoMinBufferMsFor(videoBufferLength),
-    'maxBufferMs': exoMaxBufferMsFor(videoBufferLength),
-    'targetBufferBytes': exoTargetBufferBytesFor(videoBufferSize),
-    'backBufferMs': exoBackBufferMsFor(videoBufferSize),
-  };
+  Map<String, dynamic> get exoBufferParams => customBufferEnabled
+      ? customExoBufferParamsFor(
+          minSecs: customBufMinSecs,
+          maxSecs: customBufMaxSecs,
+          startSecs: customBufStartSecs,
+          rebufferSecs: customBufRebufferSecs,
+          backSecs: customBufBackSecs,
+          memoryMb: customBufMemoryMb,
+        )
+      : <String, dynamic>{
+          'minBufferMs': exoMinBufferMsFor(videoBufferLength),
+          'maxBufferMs': exoMaxBufferMsFor(videoBufferLength),
+          'targetBufferBytes': exoTargetBufferBytesFor(videoBufferSize),
+          'backBufferMs': exoBackBufferMsFor(videoBufferSize),
+        };
 
   /// Home hero banner animation: 'cinematic' (cross-fade + Ken-Burns) or
   /// 'parallax' (parallax slide). A/B while we settle on the final one.
   String get heroStyle =>
       _box.get('heroStyle', defaultValue: 'cinematic') as String;
   Future<void> setHeroStyle(String value) => _box.put('heroStyle', value);
-
-  /// Whether to show live scrub-preview thumbnails for ONLINE streams. Offline
-  /// downloads always preview (it's instant and free); online generates frames
-  /// live, which costs a little extra data, so it's user-toggleable.
-  bool get seekPreviewOnline =>
-      _box.get('seekPreviewOnline', defaultValue: false) as bool;
-  Future<void> setSeekPreviewOnline(bool value) =>
-      _box.put('seekPreviewOnline', value);
 
   /// Which fields the in-player info overlay shows (keys from
   /// [kPlayerInfoFields]). Empty = overlay off. Auto-shown with the controls.
@@ -837,6 +1013,8 @@ class PlaybackPrefs {
       _box.get('posterAdultBadge', defaultValue: false) as bool;
   bool get posterProgressBadge =>
       _box.get('posterProgressBadge', defaultValue: false) as bool;
+  bool get posterBehindBadge =>
+      _box.get('posterBehindBadge', defaultValue: true) as bool;
 
   Future<void> _setPosterBadge(String key, bool value) async {
     await _box.put(key, value);
@@ -855,6 +1033,8 @@ class PlaybackPrefs {
       _setPosterBadge('posterAdultBadge', value);
   Future<void> setPosterProgressBadge(bool value) =>
       _setPosterBadge('posterProgressBadge', value);
+  Future<void> setPosterBehindBadge(bool value) =>
+      _setPosterBadge('posterBehindBadge', value);
 
   Future<void> setQualityBadges(bool value) async {
     await _box.put('qualityBadges', value);
@@ -864,7 +1044,16 @@ class PlaybackPrefs {
   /// Whether to show the accurate AniSkip "Skip opening/ending" button (anime,
   /// when real OP/ED timings are detected).
   bool get skipIntro => _box.get('skipIntro', defaultValue: true) as bool;
-  Future<void> setSkipIntro(bool value) => _box.put('skipIntro', value);
+  Future<void> setSkipIntro(bool value) async {
+    await _box.put('skipIntro', value);
+    remoteSkipChanges.value++;
+  }
+
+  /// Short content-warnings card (Violence · Moderate …) when playback starts.
+  /// On by default; turning it off also stops the lookup that feeds it.
+  bool get parentalGuide =>
+      _box.get('parentalGuide', defaultValue: true) as bool;
+  Future<void> setParentalGuide(bool value) => _box.put('parentalGuide', value);
 
   /// Jump past the opening / ending on their own, no tap, when AniSkip has real
   /// timings for the episode. Independent of [skipIntro] (that one only governs
@@ -888,7 +1077,10 @@ class PlaybackPrefs {
   /// [megaSkip] toggles the button; [megaSkipSeconds] is the jump size, clamped
   /// 5–180s (default 85 ≈ a typical anime opening).
   bool get megaSkip => _box.get('megaSkip', defaultValue: true) as bool;
-  Future<void> setMegaSkip(bool value) => _box.put('megaSkip', value);
+  Future<void> setMegaSkip(bool value) async {
+    await _box.put('megaSkip', value);
+    remoteSkipChanges.value++;
+  }
 
   static const int megaSkipMin = 5;
   static const int megaSkipMax = 180;
@@ -897,8 +1089,27 @@ class PlaybackPrefs {
     return v.clamp(megaSkipMin, megaSkipMax);
   }
 
-  Future<void> setMegaSkipSeconds(int value) =>
-      _box.put('megaSkipSeconds', value.clamp(megaSkipMin, megaSkipMax));
+  Future<void> setMegaSkipSeconds(int value) async {
+    await _box.put('megaSkipSeconds', value.clamp(megaSkipMin, megaSkipMax));
+    remoteSkipChanges.value++;
+  }
+
+  bool get autoPlayerFallback =>
+      _box.get('autoPlayerFallback', defaultValue: false) as bool;
+  Future<void> setAutoPlayerFallback(bool value) =>
+      _box.put('autoPlayerFallback', value);
+
+  /// The mpv-style ambient glow behind the portrait player (both mpv and the
+  /// native player sample the frame and tint the backdrop). On by default.
+  bool get ambientPlayer =>
+      _box.get('ambientPlayer', defaultValue: true) as bool;
+  Future<void> setAmbientPlayer(bool value) => _box.put('ambientPlayer', value);
+
+  /// Show the link list before every episode plays, instead of auto-picking.
+  bool get chooseLinkFirst =>
+      _box.get('chooseLinkFirst', defaultValue: false) as bool;
+  Future<void> setChooseLinkFirst(bool value) =>
+      _box.put('chooseLinkFirst', value);
 
   /// Default player. Empty string = the built-in player; otherwise the package
   /// id of an external player (e.g. 'org.videolan.vlc') to hand streams to.
@@ -1110,4 +1321,61 @@ class PlaybackPrefs {
       _box.get('autoDownloadSubtitles', defaultValue: true) as bool;
   Future<void> setAutoDownloadSubtitles(bool value) =>
       _box.put('autoDownloadSubtitles', value);
+
+  // ── Link prefetching & pre-caching (all off by default) ───────────────────
+
+
+
+
+  /// Also buffer a few seconds of the next episode before it starts.
+  bool get cacheNextEpisodeEarly => Hive.isBoxOpen(boxName)
+      ? _box.get('cacheNextEpisodeEarly', defaultValue: false) == true
+      : false;
+  Future<void> setCacheNextEpisodeEarly(bool value) =>
+      _box.put('cacheNextEpisodeEarly', value);
+
+  // ── Up Next card ──────────────────────────────────────────────────────────
+
+  /// Show the Up Next card near the end of an episode (needs autoplay next).
+  bool get showNextEpisodePopup => Hive.isBoxOpen(boxName)
+      ? _box.get('showNextEpisodePopup', defaultValue: true) == true
+      : true;
+  Future<void> setShowNextEpisodePopup(bool value) =>
+      _box.put('showNextEpisodePopup', value);
+
+  static const int nextEpisodeCountdownMin = 3;
+  static const int nextEpisodeCountdownMax = 30;
+  static const int nextEpisodeCountdownDefault = 6;
+
+  /// Countdown on the Up Next card, in seconds (3–30, default 6).
+  int get nextEpisodeCountdownSeconds {
+    if (!Hive.isBoxOpen(boxName)) return nextEpisodeCountdownDefault;
+    final v = _box.get('nextEpisodeCountdownSeconds');
+    return v is num && v.isFinite
+        ? v.toInt().clamp(nextEpisodeCountdownMin, nextEpisodeCountdownMax)
+        : nextEpisodeCountdownDefault;
+  }
+
+  Future<void> setNextEpisodeCountdownSeconds(int value) => _box.put(
+    'nextEpisodeCountdownSeconds',
+    value.clamp(nextEpisodeCountdownMin, nextEpisodeCountdownMax),
+  );
+
+  // ── Seekbar style ──────────────────────────────────────────────────────────
+  static const String seekbarStyleWavy = 'wavy';
+  static const String seekbarStyleNormal = 'normal';
+
+  /// Normalises stored or wire seekbar style values: only `'wavy'` is wavy,
+  /// anything else (unset, `'normal'`, legacy `'default'`) is `'normal'`.
+  static String normalizeSeekbarStyle(Object? raw) =>
+      raw == seekbarStyleWavy ? seekbarStyleWavy : seekbarStyleNormal;
+
+  /// Active seekbar style across Android Native Player and Flutter MPV:
+  /// `'normal'` (default) or `'wavy'`.
+  String get seekbarStyle => Hive.isBoxOpen(boxName)
+      ? normalizeSeekbarStyle(_box.get('seekbarStyle'))
+      : seekbarStyleNormal;
+
+  Future<void> setSeekbarStyle(String value) =>
+      _box.put('seekbarStyle', normalizeSeekbarStyle(value));
 }

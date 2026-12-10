@@ -1,5 +1,8 @@
+import '../profiles/profile_scope.dart';
+import '../profiles/profile_sources.dart';
+import 'dart:async';
 import 'dart:collection';
-import 'dart:convert' show jsonEncode;
+import 'dart:convert' show jsonEncode, utf8;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -11,10 +14,12 @@ import '../hive/safe_box.dart';
 import 'stremio_link_session.dart';
 import 'stremio_ref.dart';
 
+part 'stremio_configuration.dart';
+
 /// Secret storage for configured addon base URLs.
 ///
 /// URLs can carry debrid keys or account tokens, so they never go into Hive,
-/// logs or exports.
+/// logs or unencrypted exports.
 abstract class StremioSecretStore {
   Future<String?> read(String key);
   Future<void> write(String key, String value);
@@ -253,12 +258,14 @@ class StremioManager extends ChangeNotifier {
     this.streamsTtl = const Duration(seconds: 30),
     this.allowHttp = false,
     this.maxCacheEntries = 200,
+    this.profiles,
   }) : _client = client ?? StremioClient(allowHttp: allowHttp),
        _secrets = secrets ?? const StremioSecureStore(),
        _clock = clock ?? DateTime.now;
 
   static const String boxName = 'stremio_installations';
   static const String _secretPrefix = 'stremio:base:';
+  static const _aliasesKey = '_configuration_aliases';
   static const _defaultMetadataRemovedKey = '_default_metadata_removed';
 
   final StremioClient _client;
@@ -270,12 +277,57 @@ class StremioManager extends ChangeNotifier {
   final bool allowHttp;
   final int maxCacheEntries;
 
+  /// Which profile has which addon. Null = one shared list (tests, older wiring).
+  /// The addon itself is stored once; this only decides who sees and has it on.
+  final ProfileSources? profiles;
+
+  /// A profile on the main profile's list can look but not change it.
+  void _requireOwnList() {
+    if (profiles?.isLocked ?? false) {
+      throw const StremioInstallException(
+        "This profile uses the main profile's sources.",
+      );
+    }
+  }
+
+  bool _visible(StremioInstallation i) =>
+      profiles == null ||
+      // The built-in metadata addon is the app's own catalogue: every profile
+      // keeps it, whatever list it has.
+      i.id == defaultMetadataId ||
+      profiles!.isVisible(ProfileSources.nsStremio, i.id);
+
   final Map<String, StremioInstallation> _installations = {};
   final LinkedHashMap<String, _Cached> _cache = LinkedHashMap();
   final Map<String, Future<Object?>> _inflight = {};
+  final Map<String, String> _aliases = {};
+  Future<void> _writes = Future.value();
+
+  Future<T> _write<T>(Future<T> Function() operation) {
+    final next = _writes.then((_) => operation());
+    _writes = next.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stack) {},
+    );
+    return next;
+  }
+
+  void _configurationChanged() {
+    _cache.clear();
+    _revision++;
+    notifyListeners();
+  }
+
   var _initialized = false;
   var _sequence = 0;
   var _revision = 0;
+  var _listeningToProfiles = false;
+
+  void _profilesChanged() {
+    _cache.clear();
+    _revision++;
+    notifyListeners();
+  }
 
   bool get isInitialized => _initialized;
 
@@ -283,21 +335,38 @@ class StremioManager extends ChangeNotifier {
   /// pickers and Home can refresh without polling the box.
   int get revision => _revision;
 
-  List<StremioInstallation> get installations {
-    final list = _installations.values.toList()
-      ..sort((a, b) {
-        final byCreated = (a.position ?? a.createdAt).compareTo(
-          b.position ?? b.createdAt,
-        );
-        return byCreated != 0 ? byCreated : a.id.compareTo(b.id);
-      });
+  List<StremioInstallation> get installations => _installationsFor(null);
+
+  /// The addons [profileId] (default: the active one) has, with that profile's
+  /// own on/off switch applied.
+  List<StremioInstallation> _installationsFor(String? profileId) {
+    final p = profiles;
+    if (p != null && !_listeningToProfiles) {
+      _listeningToProfiles = true;
+      p.revision.addListener(_profilesChanged);
+    }
+    final list =
+        [
+          for (final i in _installations.values)
+            if (p == null ||
+                i.id == defaultMetadataId ||
+                p.isVisible(ProfileSources.nsStremio, i.id, profileId))
+              p != null && p.isOff(ProfileSources.nsStremio, i.id, profileId)
+                  ? i.copyWith(enabled: false)
+                  : i,
+        ]..sort((a, b) {
+          final byCreated = (a.position ?? a.createdAt).compareTo(
+            b.position ?? b.createdAt,
+          );
+          return byCreated != 0 ? byCreated : a.id.compareTo(b.id);
+        });
     return List.unmodifiable(list);
   }
 
   List<StremioInstallation> get enabled =>
       installations.where((i) => i.enabled).toList(growable: false);
 
-  StremioInstallation? byId(String id) => _installations[id];
+  StremioInstallation? byId(String id) => _installations[_aliases[id] ?? id];
 
   bool canOpen(StremioRef ref, {int? revision}) {
     if (isVerifiedStremioId(ref.itemId)) return true;
@@ -315,14 +384,19 @@ class StremioManager extends ChangeNotifier {
     _installations
       ..clear()
       ..addEntries(
-        box.keys.where((key) => key != _defaultMetadataRemovedKey).map((key) {
-          final raw = box.get(key);
-          final installation = StremioInstallation.fromJson(
-            Map<String, dynamic>.from(raw!),
-          );
-          return MapEntry(installation.id, installation);
-        }),
+        box.keys
+            .where(
+              (key) => key != _defaultMetadataRemovedKey && key != _aliasesKey,
+            )
+            .map((key) {
+              final raw = box.get(key);
+              final installation = StremioInstallation.fromJson(
+                Map<String, dynamic>.from(raw!),
+              );
+              return MapEntry(installation.id, installation);
+            }),
       );
+    _aliases.addAll(Map<String, String>.from(box.get(_aliasesKey) ?? const {}));
     _initialized = true;
   }
 
@@ -330,7 +404,9 @@ class StremioManager extends ChangeNotifier {
   static const defaultMetadataUrl = 'https://v3-cinemeta.strem.io';
 
   /// Seed public metadata without holding startup on a network request.
-  Future<void> ensureDefaultMetadata() async {
+  Future<void> ensureDefaultMetadata() => _write(_ensureDefaultMetadata);
+
+  Future<void> _ensureDefaultMetadata() async {
     await init();
     if ((await _box).get(_defaultMetadataRemovedKey)?['removed'] == true) {
       return;
@@ -404,11 +480,28 @@ class StremioManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<StremioInstallation> install(String rawUrl) async {
+  Future<StremioInstallation> install(String rawUrl) =>
+      _write(() => _install(rawUrl));
+
+  Future<StremioInstallation> _install(String rawUrl) async {
+    _requireOwnList();
     await init();
     final base = _normalize(rawUrl);
     final digest = _digest(base);
-    if (_installations.values.any((i) => i.urlDigest == digest)) {
+    final existing = _installations.values
+        .where((i) => i.urlDigest == digest)
+        .firstOrNull;
+    if (existing != null) {
+      // Already on the device. If the active profile doesn't have it yet this
+      // is just turning it on for them; otherwise it's a real duplicate.
+      if (profiles != null && !_visible(existing)) {
+        await profiles!.addOwner(
+          ProfileSources.nsStremio,
+          existing.id,
+          alreadyOnDevice: true,
+        );
+        return existing;
+      }
       throw const StremioInstallException('addon is already installed');
     }
     final manifest = await _client.manifest(base);
@@ -431,6 +524,11 @@ class StremioManager extends ChangeNotifier {
       rethrow;
     }
     _installations[id] = installation;
+    await profiles?.addOwner(
+      ProfileSources.nsStremio,
+      id,
+      alreadyOnDevice: false,
+    );
     _cache.clear();
     _store('m|$id|0', manifest, manifestTtl);
     _revision++;
@@ -440,9 +538,13 @@ class StremioManager extends ChangeNotifier {
 
   /// Replaces the configured URL of an existing installation while keeping its
   /// stable local id.
-  Future<StremioInstallation> configure(String id, String rawUrl) async {
+  Future<StremioInstallation> configure(String id, String rawUrl) =>
+      _write(() => _configure(id, rawUrl));
+
+  Future<StremioInstallation> _configure(String id, String rawUrl) async {
     await init();
     final current = _require(id);
+    id = current.id;
     final base = _normalize(rawUrl);
     final digest = _digest(base);
     if (_installations.values.any((i) => i.id != id && i.urlDigest == digest)) {
@@ -490,8 +592,12 @@ class StremioManager extends ChangeNotifier {
     return orderedUpdate;
   }
 
-  Future<void> move(String id, int direction) async {
+  Future<void> move(String id, int direction) =>
+      _write(() => _move(id, direction));
+
+  Future<void> _move(String id, int direction) async {
     await init();
+    id = _aliases[id] ?? id;
     final ordered = installations.toList();
     final index = ordered.indexWhere((item) => item.id == id);
     final target = index + direction;
@@ -518,9 +624,17 @@ class StremioManager extends ChangeNotifier {
     String type,
     String catalogId,
     bool visible,
+  ) => _write(() => _setCatalogVisible(id, type, catalogId, visible));
+
+  Future<void> _setCatalogVisible(
+    String id,
+    String type,
+    String catalogId,
+    bool visible,
   ) async {
     await init();
     final current = _require(id);
+    id = current.id;
     if (!current.catalogs.any((c) => c.type == type && c.id == catalogId)) {
       throw const StremioInstallException('catalogue is unavailable');
     }
@@ -539,10 +653,25 @@ class StremioManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setEnabled(String id, bool enabled) async {
+  Future<void> setEnabled(String id, bool enabled) =>
+      _write(() => _setEnabled(id, enabled));
+
+  Future<void> _setEnabled(String id, bool enabled) async {
+    _requireOwnList();
     await init();
     final current = _require(id);
-    if (current.enabled == enabled) return;
+    id = current.id;
+    final p = profiles;
+    if (p != null && id != defaultMetadataId) {
+      // The profile's own switch; the addon stays on while anyone has it on.
+      await p.setOff(ProfileSources.nsStremio, id, !enabled);
+      enabled = p.anyOn(ProfileSources.nsStremio, id);
+    }
+    if (current.enabled == enabled) {
+      _revision++;
+      notifyListeners();
+      return;
+    }
     final updated = current.copyWith(
       enabled: enabled,
       revision: current.revision + 1,
@@ -576,9 +705,22 @@ class StremioManager extends ChangeNotifier {
     activeLimit: activeLimit,
   );
 
-  Future<void> remove(String id) async {
+  Future<void> remove(String id) => _write(() => _remove(id));
+
+  Future<void> _remove(String id) async {
+    _requireOwnList();
     await init();
     final installation = _require(id);
+    id = installation.id;
+    final p = profiles;
+    if (p != null &&
+        id != defaultMetadataId &&
+        !await p.removeOwner(ProfileSources.nsStremio, id)) {
+      // Another profile still has it: only this profile's copy goes.
+      _revision++;
+      notifyListeners();
+      return;
+    }
     final box = await _box;
     if (id == defaultMetadataId ||
         installation.manifestId == 'com.linvo.cinemeta') {
@@ -587,12 +729,15 @@ class StremioManager extends ChangeNotifier {
     await box.delete(id);
     await _deleteSecret(id);
     _installations.remove(id);
+    _aliases.removeWhere((alias, target) => alias == id || target == id);
+    await box.put(_aliasesKey, Map<String, String>.from(_aliases));
     _invalidate(id);
     _revision++;
     notifyListeners();
   }
 
   Future<Uri?> baseUri(String id) async {
+    id = _aliases[id] ?? id;
     final secret = await _readSecret(id);
     if (secret == null && id == defaultMetadataId) {
       return Uri.parse(defaultMetadataUrl);
@@ -620,11 +765,16 @@ class StremioManager extends ChangeNotifier {
     String? search,
     int? skip,
     String? genre,
+    bool forceRefresh = false,
   }) async {
     final installation = await _installed(id);
     final key =
         'c|$id|${installation.revision}|$type|$catalogId|'
         '${search ?? ''}|${skip ?? ''}|${genre ?? ''}';
+    final cached = _cacheEntry(key);
+    if (!forceRefresh && cached != null) {
+      return cached.value as StremioCatalogPage;
+    }
     return _coalesce(key, () async {
       final page = await _client.catalog(
         await _base(id),
@@ -634,6 +784,7 @@ class StremioManager extends ChangeNotifier {
         skip: skip,
         genre: genre,
       );
+      _store(key, page, const Duration(minutes: 5));
       return page;
     });
   }
@@ -731,7 +882,7 @@ class StremioManager extends ChangeNotifier {
   }
 
   StremioInstallation _require(String id) {
-    final installation = _installations[id];
+    final installation = byId(id);
     if (installation == null) {
       throw const StremioInstallException('addon is not installed');
     }
@@ -790,7 +941,9 @@ class StremioManager extends ChangeNotifier {
       throw const StremioInstallException('invalid addon URL');
     }
     if (parsed.scheme != 'https' && !(allowHttp && parsed.scheme == 'http')) {
-      throw const StremioInstallException('addon URL must use HTTPS');
+      throw const StremioInstallException(
+        'addon URL must start with http:// or https://',
+      );
     }
     final segments = parsed.pathSegments.where((s) => s.isNotEmpty).toList();
     if (segments.isNotEmpty && segments.last == 'manifest.json') {

@@ -158,7 +158,10 @@ class MediaItem extends Equatable {
   Map<String, dynamic> toJson() => _$MediaItemToJson(this);
 
   MediaItem copyWith({
+    String? title,
     String? titleLogo,
+    String? posterShape,
+    String? landscapePoster,
     String? sourceId,
     int? subCount,
     int? dubCount,
@@ -170,14 +173,14 @@ class MediaItem extends Equatable {
     int? savedAtMs,
   }) => MediaItem(
     id: id,
-    title: title,
+    title: title ?? this.title,
     englishTitle: englishTitle,
     cover: cover,
     coverHeaders: coverHeaders,
     banner: banner,
     titleLogo: titleLogo ?? this.titleLogo,
-    posterShape: posterShape,
-    landscapePoster: landscapePoster,
+    posterShape: posterShape ?? this.posterShape,
+    landscapePoster: landscapePoster ?? this.landscapePoster,
     url: url,
     type: type,
     sourceId: sourceId ?? this.sourceId,

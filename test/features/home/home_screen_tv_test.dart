@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -11,6 +12,8 @@ import 'package:watch_app/core/models/episode.dart';
 import 'package:watch_app/core/models/home_section.dart';
 import 'package:watch_app/core/models/media_item.dart';
 import 'package:watch_app/core/models/provider_info.dart';
+import 'package:watch_app/core/mode/content_mode.dart';
+import 'package:watch_app/core/mode/content_mode_cubit.dart';
 import 'package:watch_app/core/playback/watch_history.dart';
 import 'package:watch_app/core/provider/cloudstream_provider.dart';
 import 'package:watch_app/core/provider/provider_manager.dart';
@@ -18,7 +21,6 @@ import 'package:watch_app/core/provider/provider_registry.dart';
 import 'package:watch_app/core/repository/catalogue_repository.dart';
 import 'package:watch_app/core/repository/source_repository.dart';
 import 'package:watch_app/core/state/active_source_cubit.dart';
-import 'package:watch_app/core/theme/app_colors.dart';
 import 'package:watch_app/core/supabase/supabase_service.dart';
 import 'package:watch_app/core/tv/tv_focusable.dart';
 import 'package:watch_app/core/zmode/zmode_prefs.dart';
@@ -143,6 +145,14 @@ class _FakeAuthCubit extends Cubit<AuthState> implements AuthCubit {
   Future<bool> ensureSourceLoaded(String sourceId) async => true;
 }
 
+class _FakeContentModeCubit extends Cubit<ContentMode>
+    implements ContentModeCubit {
+  _FakeContentModeCubit() : super(ContentMode.anime);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Widget _homeApp(HomeCubit cubit, {ActiveSourceCubit? activeSource}) =>
     MultiBlocProvider(
       providers: [
@@ -155,10 +165,24 @@ Widget _homeApp(HomeCubit cubit, {ActiveSourceCubit? activeSource}) =>
       child: const MaterialApp(home: HomeScreenTv()),
     );
 
+Future<void> _changeCatalogue(WidgetTester tester, VoidCallback action) async {
+  final revision = HomeCataloguePrefs.revision.value;
+  await tester.runAsync(() async => action());
+  final timeout = Stopwatch()..start();
+  while (HomeCataloguePrefs.revision.value == revision &&
+      timeout.elapsed < const Duration(seconds: 5)) {
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+  }
+  expect(HomeCataloguePrefs.revision.value, greaterThan(revision));
+}
+
 // ── Test ──────────────────────────────────────────────────────────────────────
 
 void main() {
-  // Two items in one section — enough to verify hero + rail rendering.
+  // Two items in one section — enough to verify backdrop + rail rendering.
   const testItems = [
     MediaItem(
       id: '1',
@@ -177,8 +201,11 @@ void main() {
   ];
 
   late HomeCubit cubit;
+  late _FakeContentModeCubit contentMode;
 
   setUp(() async {
+    contentMode = _FakeContentModeCubit();
+    sl.registerSingleton<ContentModeCubit>(contentMode);
     final sections = [
       const HomeSection(title: 'Trending Now', items: testItems),
     ];
@@ -192,7 +219,11 @@ void main() {
     await cubit.load();
   });
 
-  tearDown(() => cubit.close());
+  tearDown(() async {
+    sl.unregister<ContentModeCubit>();
+    await contentMode.close();
+    await cubit.close();
+  });
 
   testWidgets(
     'HomeScreenTv renders rail items and the first focusable has autofocus',
@@ -200,20 +231,20 @@ void main() {
       await tester.pumpWidget(_homeApp(cubit));
       await tester.pumpAndSettle();
 
-      // Hero title + poster card title both contain 'Anime One'.
+      // The backdrop shows the first title; posters carry no title text (the
+      // focusable's semantics label still names each one).
       expect(find.text('Anime One'), findsWidgets);
-      // 'Anime Two' appears only in the rail poster card.
-      expect(find.text('Anime Two'), findsOneWidget);
+      expect(find.text('Anime Two'), findsNothing);
 
-      // At least the hero buttons + rail cards are wrapped in TvFocusable.
+      // The rail cards are wrapped in TvFocusable.
       final focusables = tester
           .widgetList<TvFocusable>(find.byType(TvFocusable))
           .toList();
       expect(focusables, isNotEmpty);
 
-      // The hero Play button keeps initial focus after the header enters the scroll.
+      // With no hero buttons, the first poster takes initial focus.
       expect(
-        focusables.firstWhere((f) => f.semanticLabel == 'Play').autofocus,
+        focusables.firstWhere((f) => f.semanticLabel == 'Anime One').autofocus,
         isTrue,
       );
 
@@ -226,7 +257,7 @@ void main() {
     },
   );
 
-  testWidgets('TV header scrolls with the banner and has no solid backing', (
+  testWidgets('TV header stays above the rows when they scroll', (
     tester,
   ) async {
     await tester.pumpWidget(_homeApp(cubit));
@@ -236,66 +267,50 @@ void main() {
     final scroll = find.byType(CustomScrollView).first;
     expect(
       tester.getTopLeft(header).dy,
-      greaterThanOrEqualTo(tester.getTopLeft(scroll).dy),
+      lessThan(tester.getTopLeft(scroll).dy),
     );
-    expect(
-      find.descendant(
-        of: header,
-        matching: find.byWidgetPredicate(
-          (widget) =>
-              widget is Image &&
-              widget.image is AssetImage &&
-              (widget.image as AssetImage).assetName ==
-                  'assets/icon/logo_mark.png',
-        ),
-      ),
-      findsOneWidget,
-    );
-
-    expect(
-      find.ancestor(
-        of: header,
-        matching: find.byWidgetPredicate(
-          (widget) => widget is ColoredBox && widget.color == AppColors.bg,
-        ),
-      ),
-      findsNothing,
-    );
+    final before = tester.getTopLeft(header);
     await tester.drag(scroll, const Offset(0, -80));
     await tester.pumpAndSettle();
-    expect(header, findsNothing);
+    expect(header, findsOneWidget);
+    expect(tester.getTopLeft(header), before);
   });
 
-  testWidgets('TV hero is a compact inset card rather than edge-to-edge', (
+  testWidgets('TV backdrop shows the first title before anything is focused', (
     tester,
   ) async {
     await tester.pumpWidget(_homeApp(cubit));
     await tester.pumpAndSettle();
 
-    final hero = find.byKey(const ValueKey('tv-home-hero-card'));
-    final scroll = find.byType(CustomScrollView).first;
-    expect(
-      tester.getTopLeft(hero).dx,
-      closeTo(tester.getTopLeft(scroll).dx + 4, 0.5),
-    );
-    expect(
-      tester.getSize(hero).width,
-      closeTo(tester.getSize(scroll).width - 32, 0.5),
-    );
-    expect(
-      tester.getSize(hero).height,
-      lessThan(MediaQuery.sizeOf(tester.element(scroll)).height * 0.65),
-    );
-    expect(
-      tester.widget<ClipRSuperellipse>(hero).borderRadius,
-      BorderRadius.circular(28),
-    );
+    expect(find.byKey(const ValueKey('tv-backdrop-info-/1')), findsOneWidget);
+  });
+
+  testWidgets('TV backdrop follows the focused poster', (tester) async {
+    await tester.pumpWidget(_homeApp(cubit));
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    // Nothing changes until focus has rested for a moment.
+    expect(find.byKey(const ValueKey('tv-backdrop-info-/1')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tv-backdrop-info-/2')), findsOneWidget);
   });
 
   testWidgets(
-    'TV Home shows centered catalogue tabs and conditional source chip',
+    'TV Home shows catalogue pills top-right and conditional source chip',
     (tester) async {
-      HomeCataloguePrefs.sourceSelection.value = false;
+      late Directory prefsDir;
+      await tester.runAsync(() async {
+        prefsDir = await Directory.systemTemp.createTemp('tv_header_catalogue');
+        Hive.init(prefsDir.path);
+        await Hive.openBox(HomeCataloguePrefs.boxName);
+      });
+      addTearDown(() async {
+        await Hive.close();
+        await prefsDir.delete(recursive: true);
+      });
       final previousSourceRepository = sl.isRegistered<SourceRepository>()
           ? sl<SourceRepository>()
           : null;
@@ -375,6 +390,7 @@ void main() {
       expect(find.byKey(const ValueKey('tv-home-tab-anime')), findsOneWidget);
       expect(find.byKey(const ValueKey('tv-home-tab-movie')), findsOneWidget);
       expect(find.byKey(const ValueKey('tv-home-tab-source')), findsOneWidget);
+      expect(find.byKey(const ValueKey('tv-home-tab-stremio')), findsOneWidget);
       expect(find.byType(SourceSwitcher), findsNothing);
       expect(
         find.descendant(
@@ -389,10 +405,21 @@ void main() {
       expect((selected.decoration as BoxDecoration).color, Colors.white);
       expect(
         (selected.decoration as BoxDecoration).borderRadius,
-        BorderRadius.circular(24),
+        BorderRadius.circular(18),
       );
 
-      HomeCataloguePrefs.sourceSelection.value = true;
+      await tester.runAsync(
+        () => HomeCataloguePrefs.setSourceIdFor(
+          ContentMode.anime,
+          'cs:source_one',
+        ),
+      );
+      await tester.runAsync(
+        () => HomeCataloguePrefs.setCatalogue(
+          ContentMode.anime,
+          HomeCatalogueKind.source,
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byType(SourceCatalogueHomeContent), findsOneWidget);
@@ -423,7 +450,10 @@ void main() {
 
       // The source chip changes this Home-only preference, never the active
       // source used for playback.
-      sourceChip.onChanged('cs:source_two');
+      await _changeCatalogue(
+        tester,
+        () => sourceChip.onChanged('cs:source_two'),
+      );
       await tester.pumpAndSettle();
       expect(
         tester.widget<SourceSwitcher>(find.byType(SourceSwitcher)).currentId,
@@ -434,6 +464,73 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       HomeCataloguePrefs.sourceSelection.value = false;
       await activeSource.close();
+    },
+  );
+
+  testWidgets(
+    'TV Stremio tab switches catalogues without changing playback source',
+    (tester) async {
+      late Directory dir;
+      await tester.runAsync(() async {
+        dir = await Directory.systemTemp.createTemp('tv_stremio_header');
+        Hive.init(dir.path);
+        await Hive.openBox(HomeCataloguePrefs.boxName);
+        await Hive.openBox(ZModePrefs.boxName);
+      });
+      final previousRepo = sl.isRegistered<SourceRepository>()
+          ? sl<SourceRepository>()
+          : null;
+      if (previousRepo != null) sl.unregister<SourceRepository>();
+      sl.registerSingleton<SourceRepository>(const _StubSourceRepository([]));
+      final active = ActiveSourceCubit(fallback: 'cs:unchanged');
+      addTearDown(() async {
+        sl.unregister<SourceRepository>();
+        if (previousRepo != null) {
+          sl.registerSingleton<SourceRepository>(previousRepo);
+        }
+        await active.close();
+        await Hive.close();
+        await dir.delete(recursive: true);
+      });
+      await tester.pumpWidget(_homeApp(cubit, activeSource: active));
+      await tester.pumpAndSettle();
+
+      Future<void> choose(String key) async {
+        await tester.ensureVisible(find.byKey(ValueKey(key)));
+        await _changeCatalogue(tester, () {
+          tester.widget<TvFocusable>(find.byKey(ValueKey(key))).onTap();
+        });
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey(key)),
+            matching: find.byKey(const ValueKey('tv-home-selected-chip')),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('tv-home-selected-chip')),
+          findsOneWidget,
+        );
+        expect(active.state, 'cs:unchanged');
+        expect(tester.takeException(), isNull);
+      }
+
+      await choose('tv-home-tab-stremio');
+      expect(HomeCataloguePrefs.stremioSelected, isTrue);
+      expect(find.text('No addons added'), findsOneWidget);
+      expect(find.byType(SourceSwitcher), findsNothing);
+      await choose('tv-home-tab-source');
+      expect(HomeCataloguePrefs.sourceSelected, isTrue);
+      await choose('tv-home-tab-stremio');
+      await choose('tv-home-tab-anime');
+      expect(HomeCataloguePrefs.catalogueKind, HomeCatalogueKind.metadata);
+      expect(ZModePrefs.streamKind, StreamKind.anime);
+      await choose('tv-home-tab-stremio');
+      await choose('tv-home-tab-movie');
+      expect(HomeCataloguePrefs.catalogueKind, HomeCatalogueKind.metadata);
+      expect(ZModePrefs.streamKind, StreamKind.movie);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
@@ -470,7 +567,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Continue Watching'), findsOneWidget);
-    expect(find.text('Local Show'), findsOneWidget);
+    // The card has no title text under it; its focusable names the show.
+    expect(
+      tester
+          .widgetList<TvFocusable>(find.byType(TvFocusable))
+          .where((f) => f.semanticLabel?.startsWith('Local Show,') ?? false),
+      hasLength(1),
+    );
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() async {
@@ -607,35 +710,16 @@ void main() {
   });
 
   testWidgets(
-    'HomeScreenTv exposes semantics labels for hero buttons, See all and '
-    'poster rail items — with no duplicate-text nodes',
+    'HomeScreenTv exposes semantics labels for See all and poster rail '
+    'items — with no duplicate-text nodes',
     (tester) async {
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(_homeApp(cubit));
       await tester.pumpAndSettle();
 
-      // Hero Play / My List / Info buttons each carry their visible label,
-      // and read as a focusable button with a tap action. Play autofocuses.
-      // The focus action comes from the framework for anything focusable —
-      // matchesSemantics asserts every action it isn't told about is absent,
-      // so it has to be named here or the whole matcher fails.
-      for (final label in ['Play', 'My List', 'Info']) {
-        expect(
-          tester.getSemantics(find.bySemanticsLabel(label)),
-          matchesSemantics(
-            label: label,
-            isButton: true,
-            isFocusable: true,
-            isFocused: label == 'Play',
-            hasTapAction: true,
-            hasFocusAction: true,
-          ),
-        );
-      }
-
       // Rail poster: the focusable announces the title, and the sibling
       // title Text below it is excluded — only ONE node carries 'Anime Two'
-      // (it doesn't collide with the hero's title, which shows 'Anime One').
+      // (it doesn't collide with the backdrop title, which shows 'Anime One').
       expect(
         tester.getSemantics(find.bySemanticsLabel('Anime Two')),
         matchesSemantics(

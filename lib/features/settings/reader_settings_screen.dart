@@ -12,8 +12,10 @@ import '../../core/theme/app_text.dart';
 import '../../core/ui/app_toast.dart';
 import '../../l10n/l10n.dart';
 import '../../core/ui/settings_widgets.dart';
+import '../../core/ui/settings_search_target.dart';
 import '../reader/manga_page_translation_settings_sheet.dart';
 import '../reader/manga_translation_appearance_sheet.dart';
+import 'settings_route.dart';
 import 'tap_zones_screen.dart';
 
 /// Global reader defaults — manga and novel. These are the same
@@ -292,7 +294,7 @@ class _ReaderSettingsScreenState extends State<ReaderSettingsScreen> {
     required Future<void> Function(double) onChangeEnd,
   }) {
     double val = value.clamp(min, max);
-    return StatefulBuilder(
+    final slider = StatefulBuilder(
       builder: (context, setLocal) => Padding(
         padding: const EdgeInsets.fromLTRB(15, 10, 15, 6),
         child: Column(
@@ -344,6 +346,7 @@ class _ReaderSettingsScreenState extends State<ReaderSettingsScreen> {
         ),
       ),
     );
+    return SettingsSearchTarget.reveal(context, title, (_) => slider);
   }
 
   @override
@@ -352,7 +355,7 @@ class _ReaderSettingsScreenState extends State<ReaderSettingsScreen> {
     return Scaffold(
       backgroundColor: AppColors.bg,
       appBar: settingsAppBar(context.l10n.reader),
-      body: ListView(
+      body: SettingsSearchList(
         padding: const EdgeInsets.only(top: 4, bottom: 28),
         children: [
           SettingsSectionLabel(context.l10n.modeManga, first: true),
@@ -371,6 +374,15 @@ class _ReaderSettingsScreenState extends State<ReaderSettingsScreen> {
                 options: _fitOptions,
                 current: prefs.fitMode,
                 onPicked: prefs.setFitMode,
+              ),
+              _toggleRow(
+                icon: Icons.auto_stories_outlined,
+                title: context.l10n.paperPageTurn,
+                value: prefs.paperPageTurn,
+                onChanged: (v) async {
+                  await prefs.setPaperPageTurn(v);
+                  if (mounted) setState(() {});
+                },
               ),
               _toggleRow(
                 icon: Icons.format_list_numbered_rounded,
@@ -466,13 +478,17 @@ class _ReaderSettingsScreenState extends State<ReaderSettingsScreen> {
           SettingsSectionLabel(context.l10n.gestures),
           SettingsCard(
             children: [
-              SettingsTile(
-                icon: Icons.touch_app_outlined,
-                title: context.l10n.tapZones,
-                subtitle: context.l10n.whatTappingEachPartOfThePageDoes,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const TapZonesScreen(),
+              Builder(
+                builder: (rowContext) => SettingsTile(
+                  icon: Icons.touch_app_outlined,
+                  title: context.l10n.tapZones,
+                  subtitle: context.l10n.whatTappingEachPartOfThePageDoes,
+                  onTap: () => pushSettingsRoute<void>(
+                    context,
+                    SettingsContainerExpandRoute<void>(
+                      originRect: settingsNavigatorOriginRect(rowContext),
+                      builder: (_) => const TapZonesScreen(),
+                    ),
                   ),
                 ),
               ),
@@ -557,6 +573,16 @@ class _ReaderSettingsScreenState extends State<ReaderSettingsScreen> {
                   if (mounted) setState(() {});
                 },
               ),
+              if (prefs.novelPaginated)
+                _toggleRow(
+                  icon: Icons.auto_stories_outlined,
+                  title: context.l10n.paperPageTurn,
+                  value: prefs.novelPaperPageTurn,
+                  onChanged: (v) async {
+                    await prefs.setNovelPaperPageTurn(v);
+                    if (mounted) setState(() {});
+                  },
+                ),
               _toggleRow(
                 icon: Icons.screen_lock_portrait_outlined,
                 title: context.l10n.keepScreenOn,

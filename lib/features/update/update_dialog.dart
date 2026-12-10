@@ -15,9 +15,18 @@ Future<void> maybeShowUpdateDialog(
   bool manual = false,
 }) async {
   final service = UpdateService();
-  final info = await service.checkForUpdate(respectSkip: !manual);
+  final info = await service.checkForUpdate(
+    respectSkip: !manual,
+    automatic: !manual,
+  );
   if (!context.mounted) return;
   if (info == null) {
+    if (manual && service.lastCheckError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(service.lastCheckError!)),
+      );
+      return;
+    }
     if (manual) {
       final v = await service.currentVersion();
       if (!context.mounted) return;
@@ -33,11 +42,7 @@ Future<void> maybeShowUpdateDialog(
   }
   await showDialog<void>(
     context: context,
-    barrierDismissible: !info.mandatory,
-    builder: (_) => PopScope(
-      canPop: !info.mandatory,
-      child: _UpdateDialog(info: info, service: service),
-    ),
+    builder: (_) => _UpdateDialog(info: info, service: service),
   );
 }
 
@@ -135,7 +140,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       final file = await widget.service.downloadApk(
         widget.info.apkUrl,
         expectedSize: widget.info.apkSize,
-        expectedSha256: widget.info.sha256,
+        parts: widget.info.parts,
         onProgress: (p) {
           if (mounted) setState(() => _progress = p);
         },
@@ -193,11 +198,6 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                 ),
               ],
             ),
-            if (widget.info.mandatory) ...[
-              const SizedBox(height: 8),
-              Text('Required update — install this version to continue.',
-                style: AppText.caption.copyWith(color: AppColors.accent)),
-            ],
             const SizedBox(height: 4),
             Text(
               'Version ${widget.info.version}',
@@ -247,7 +247,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                 spacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (!_busy && !widget.info.mandatory)
+                  if (!_busy && !widget.info.isMandatory)
                     TextButton(
                       onPressed: () async {
                         await widget.service.skipVersion(widget.info.version);
@@ -260,7 +260,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                         ),
                       ),
                     ),
-                  if (!_busy && !widget.info.mandatory)
+                  if (!_busy)
                     TextButton(
                       onPressed: () => Navigator.of(context).pop(),
                       child: Text(

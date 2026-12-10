@@ -53,18 +53,25 @@ void applyMetaFilters(BuildContext context, MetaFilters filters) {
   );
 }
 
+/// The catalogue kind the filters apply to now (anime, movies, TV...), or
+/// null before the content mode is set up.
+ZKind? currentMetaFilterKind() {
+  if (!sl.isRegistered<ContentModeCubit>()) return null;
+  return browseKindFor(sl<ContentModeCubit>().state, ZModePrefs.streamKind);
+}
+
 /// Open the metadata catalogue filter picker. [useDialog] for TV D-pad layouts.
 Future<MetaFilters?> pickMetaFilters(
   BuildContext context,
   MetaFilters current, {
   bool useDialog = false,
+  bool? canFilter,
 }) async {
-  if (!sl.isRegistered<ContentModeCubit>()) return null;
-  final kind = browseKindFor(
-    sl<ContentModeCubit>().state,
-    ZModePrefs.streamKind,
-  );
-  if (!sl<MetadataRepository>().supportsFilters) {
+  final kind = currentMetaFilterKind();
+  if (kind == null) return null;
+  // [canFilter] lets a search run on another provider than the saved one
+  // (TV search target) say whether its filters will apply.
+  if (!(canFilter ?? sl<MetadataRepository>().supportsFilters)) {
     final needed = (kind == ZKind.movie || kind == ZKind.tv)
         ? 'TMDB'
         : 'AniList';

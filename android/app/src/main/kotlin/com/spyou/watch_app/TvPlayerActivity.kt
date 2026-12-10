@@ -15,6 +15,7 @@ import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
 import androidx.core.view.isVisible
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -39,7 +40,6 @@ import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
-import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.TimeBar
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
@@ -67,10 +67,15 @@ import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 class TvPlayerActivity : Activity() {
 
     companion object {
+        const val EXTRA_RESOLVE_ON_OPEN = "resolveOnOpen"
         const val EXTRA_URL = "url"
         const val EXTRA_HEADERS = "headers"        // flat String[]: k,v,k,v
         const val EXTRA_TITLE = "title"
+        const val EXTRA_CATALOGUE_FALLBACK = "catalogueFallback"
         const val EXTRA_EP_LABEL = "episodeLabel"
+        const val EXTRA_SYNOPSIS = "synopsis"      // pause sheet
+        const val EXTRA_YEAR = "year"
+        const val EXTRA_CAST = "cast"              // String[]
         const val EXTRA_POSITION = "positionMs"    // start (resume) position
         const val EXTRA_MIME = "mimeType"
         const val EXTRA_DRM_KID = "drmKid"          // clearkey key id (base64url)
@@ -83,12 +88,13 @@ class TvPlayerActivity : Activity() {
         const val DECODER_MODE_HARDWARE_FIRST = 1
         const val DECODER_MODE_SOFTWARE_FIRST = 2
         const val EXTRA_ACCENT = "accentColor"
-        // Buffer preset (Settings → Playback), resolved Dart-side. Absent/0 =
-        // ExoPlayer defaults, which is what this activity used before.
+        // Buffer presets from Settings, bounded to the device heap in loadControl().
         const val EXTRA_BUF_MIN_MS = "minBufferMs"
         const val EXTRA_BUF_MAX_MS = "maxBufferMs"
         const val EXTRA_BUF_BYTES = "targetBufferBytes"
         const val EXTRA_BUF_BACK_MS = "backBufferMs"
+        const val EXTRA_BUF_START_MS = "startBufferMs"
+        const val EXTRA_BUF_REBUFFER_MS = "rebufferMs"
         const val EXTRA_SPEED = "defaultSpeed"
         const val EXTRA_VOLUME = "volumeBoost"
         const val EXTRA_SUB_SCALE = "subtitleScale"
@@ -104,6 +110,7 @@ class TvPlayerActivity : Activity() {
         const val EXTRA_SUB_FONT = "subtitleFontPath"
         const val EXTRA_SUB_HAS_KEY = "subtitleApiKeySet"
         const val EXTRA_EP_LABELS = "episodeLabels"
+        const val EXTRA_EP_THUMBS = "episodeThumbs"  // up-next card pictures ("" = none)
         const val EXTRA_EP_COUNT = "episodeCount"
         const val EXTRA_START_INDEX = "startIndex"
         const val EXTRA_CATEGORY = "category"
@@ -123,15 +130,22 @@ class TvPlayerActivity : Activity() {
         const val RESULT_DURATION = "durationMs"
         const val RESULT_EP_INDEX = "episodeIndex"
         const val RESULT_PLAYBACK_ERROR = "playbackError"
+        const val RESULT_SOURCE_LOOKUP_FAILED = "sourceLookupFailed"
         private const val TAG = "TvPlayer"
         private const val SEEK_MS = 10_000L
         private const val AUTO_HIDE_MS = 4_000L
         private const val HOLD_MS = 500L
+        private const val PAUSE_SHEET_MS = 20_000L // paused this long → show the pause sheet; 3 s felt instant
+        private const val SCRUB_HIDE_MS = 700L    // scrub preview lingers after the last press
+        private const val UP_NEXT_SECS = 12L      // "Up next" card lead time
         private const val DEFAULT_ACCENT = 0xFFFF4D5E.toInt()
-        private const val UNFOCUSED_PILL = 0x59101014 // subtle dark glass (premium)
+        private const val GLASS_FILL = 0x33FFFFFF       // idle round button
+        private const val GLASS_STROKE = 0x2EFFFFFF
+        private const val POPOVER_FILL = 0xE61E1E24.toInt()
+        private const val ROW_FILL = 0x12FFFFFF
+        private const val ROW_SELECTED = 0x2EFFFFFF   // current choice (no checkmark)
         /** CloudStream-style chunk size — matches Dart [kEpisodeRangeChunk]. */
         private const val EPISODE_RANGE_CHUNK = 50
-        private const val RANGE_CHIP_SURFACE = 0xFF2A2A32.toInt()
 
         /** Foreground native player, so Dart can push late filler info. */
         @JvmStatic
@@ -149,16 +163,251 @@ class TvPlayerActivity : Activity() {
     private var lastVideoRatio: Float? = null
 
     private var player: ExoPlayer? = null
+
+    /**
+     * Fingerprint of the options the phone remote last saw (player instance,
+     * episode, url, track list). Source/track commands carry it back so a pick
+     * made from a stale list is rejected instead of selecting the wrong item.
+     */
+    private fun companionOptionsVersion() = "${System.identityHashCode(this)}:$currentIndex:${currentUrl?.hashCode()}:${player?.currentTracks?.hashCode()}"
+
+    /**
+     * Snapshots player capabilities, options and progress for contextual remote
+     * controls. [CompanionReceiver] sends this JSON to the phone as the reply to
+     * a state poll and after every command: title/episode, position/duration,
+     * playing/buffering, volume, skip availability, tracks, sources and the
+     * `optionsVersion` the phone must echo back. `player` and `settingsVersion`
+     * tell the phone which TV settings it can offer. Each source also carries
+     * optional `selected` (the one playing) and `kind` (sub/dub/raw, or null)
+     * that older phones ignore. Main thread only.
+     */
+    fun companionState(): org.json.JSONObject {
+        val p = player
+        val tracks = org.json.JSONArray()
+        p?.currentTracks?.groups?.forEachIndexed { groupIndex, group ->
+            for (i in 0 until group.length) {
+                if (!group.isTrackSupported(i)) continue
+                val format = group.getTrackFormat(i)
+                val label = if (group.type == C.TRACK_TYPE_VIDEO && format.height > 0) "${format.height}p"
+                    else format.label ?: format.language ?: "Track ${i + 1}"
+                tracks.put(org.json.JSONObject().put("group", groupIndex).put("track", i)
+                    .put("type", group.type).put("label", label).put("selected", group.isTrackSelected(i)))
+            }
+        }
+        return org.json.JSONObject().put("active", p != null)
+            .put("player", "native").put("settingsVersion", 1)
+            .put("appForeground", CompanionVisibility.foreground).put("playerForeground", CompanionVisibility.playerForeground)
+            .put("megaSkipEnabled", intent.getBooleanExtra(EXTRA_MEGASKIP, true)).put("megaSkipSeconds", megaSkipSecs)
+            .put("canSkipIntro", skipIntroEnabled && skipIntervals.any { (p?.currentPosition ?: -1) >= it.start && (p?.currentPosition ?: -1) < it.end })
+            .put("skipLabel", if (::skipTitle.isInitialized) skipTitle.text.toString() else getString(R.string.tv_skip_intro))
+            .put("title", intent.getStringExtra(EXTRA_TITLE) ?: "Zangetsu")
+            .put("episodeLabel", episodeLabels.getOrNull(currentIndex) ?: intent.getStringExtra(EXTRA_EP_LABEL) ?: "")
+            .put("episodeIndex", currentIndex).put("episodes", org.json.JSONArray(episodeLabels.toList()))
+            .put("optionsVersion", companionOptionsVersion())
+            .put("positionMs", p?.currentPosition ?: 0).put("durationMs", (p?.duration ?: 0).coerceAtLeast(0))
+            .put("bufferedMs", (p?.bufferedPosition ?: 0).coerceAtLeast(0)) // remote draws it behind the seek bar
+            .put("playing", p?.playWhenReady == true).put("buffering", switching || p?.playbackState == Player.STATE_BUFFERING)
+            .put("volume", ((p?.volume ?: 1f) * 100).toInt())
+            .put("playbackError", p?.playerError?.message ?: org.json.JSONObject.NULL)
+            .put("tracks", tracks).put("sources", org.json.JSONArray(episodeSources.mapIndexed { index, source ->
+                org.json.JSONObject().put("index", index).put("label", source["label"] ?: "Source ${index + 1}")
+                    .put("selected", source["url"] == (currentSourceUrl ?: currentUrl))
+                    .put("kind", (source["kind"] as? String)?.takeIf { it == "sub" || it == "dub" || it == "raw" }
+                        ?: if (availableCategories.size > 1) category else org.json.JSONObject.NULL)
+            }))
+            // The Info popover's rows, for the phone's quick Info sheet.
+            .put("info", org.json.JSONArray(infoEntries().mapNotNull { (label, value) ->
+                value?.takeIf { it.isNotBlank() }?.let {
+                    org.json.JSONObject().put("label", getString(label)).put("value", it)
+                }
+            }))
+    }
+
+    /**
+     * Applies allowlisted playback commands and rejects stale source/track selections.
+     * [command] is the phone's JSON with an `action` (toggle, seek, episode,
+     * source, track, ...) plus its fields. Called by
+     * [CompanionReceiver] on the main thread; invalid or stale requests throw,
+     * and the receiver turns the exception message into the phone's error text.
+     */
+    fun companionCommand(command: org.json.JSONObject) {
+        val p = player ?: error("Player is not ready")
+        when (command.getString("action")) {
+            "toggle" -> { userPaused = p.playWhenReady; if (userPaused) p.pause() else p.play(); reportTiming(playing = !userPaused) }
+            "rewind", "forward" -> seekBy(if (command.getString("action") == "rewind") -10000 else 10000)
+            "previous", "next" -> {
+                check(!switching) { "An episode is already loading" }
+                val index = currentIndex + if(command.getString("action") == "previous") -1 else 1
+                require(index in 0 until episodeCount) { "No episode in that direction" }; loadEpisode(index)
+            }
+            "skipIntro" -> { check(skipIntroEnabled) { "Skip Intro is disabled in settings." }; performIntroSkip() }
+            "megaSkip" -> { check(intent.getBooleanExtra(EXTRA_MEGASKIP, true)) { "Mega Skip is disabled in settings." }; seekBy(megaSkipSecs * 1000L) }
+            "playing" -> {
+                val playing = command.getBoolean("value")
+                userPaused = !playing
+                if (playing) p.play() else p.pause()
+                reportTiming(playing = playing)
+            }
+            "seek", "seekBy" -> {
+                check(p.isCurrentMediaItemSeekable) { "This stream cannot seek" }
+                val target = if (command.getString("action") == "seek") command.getLong("positionMs")
+                    else p.currentPosition + command.getLong("deltaMs").coerceIn(-60000, 60000)
+                p.seekTo(target.coerceIn(0, p.duration.coerceAtLeast(0)))
+            }
+            "volume" -> p.volume = command.getInt("value").coerceIn(0, 100) / 100f
+            // The phone's Info button: show the same Info popover on the TV.
+            "info" -> { showControls(); openInfoPanel() }
+            // The phone's Info sheet scrolled: move the TV's Info panel to the same spot
+            // (`fraction` 0 = top, 1 = bottom).
+            "infoScroll" -> if (menuOpen && menuOpener === btnInfo) {
+                val scroll = menuPanel as android.widget.ScrollView
+                val range = (menuContent.height - scroll.height + scroll.paddingTop + scroll.paddingBottom).coerceAtLeast(0)
+                scroll.smoothScrollTo(0, (command.optDouble("fraction", 0.0).coerceIn(0.0, 1.0) * range).toInt())
+            }
+            // The phone's Info sheet closed: close the TV's Info panel too, and leave the
+            // button row so the controls fade away again like after any other phone tap.
+            "infoClose" -> if (menuOpen && menuOpener === btnInfo) { closeMenu(); exitRow() }
+            "episode" -> {
+                val index = command.getInt("index")
+                require(index in 0 until episodeCount) { "No episode in that direction" }
+                check(!switching) { "An episode is already loading" }
+                loadEpisode(index)
+            }
+            "source" -> {
+                check(command.optString("optionsVersion") == companionOptionsVersion()) { "Player options changed. Open the source list again." }
+                check(command.getInt("episodeIndex") == currentIndex && !switching) { "Episode changed. Refresh and try again." }
+                val index = command.getInt("index")
+                require(index in episodeSources.indices) { "Source unavailable" }
+                loadSource(index)
+            }
+            "track" -> {
+                check(command.optString("optionsVersion") == companionOptionsVersion()) { "Player options changed. Open the track list again." }
+                check(command.getInt("episodeIndex") == currentIndex && !switching) { "Episode changed. Refresh and try again." }
+                val type = command.getInt("type")
+                require(type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_TEXT))
+                val index = command.getInt("group")
+                if (index < 0) {
+                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                        .clearOverridesOfType(type).setTrackTypeDisabled(type, type == C.TRACK_TYPE_TEXT).build()
+                } else {
+                    val group = p.currentTracks.groups.getOrNull(index) ?: error("Track list changed")
+                    val track = command.getInt("track")
+                    require(group.type == type && track in 0 until group.length && group.isTrackSupported(track))
+                    applyOverride(type, group, track)
+                }
+            }
+            else -> error("Unknown playback command")
+        }
+    }
+
+    /**
+     * Applies TV player settings sent from the phone remote (via Dart's
+     * `receiverPlayerSettings`). Only the keys present in [settings] change:
+     * subtitleScale, subtitlePosition, subtitleColorHex, subtitleBgOpacity,
+     * subtitleOutlineType (+ subtitleEdgeType), speed, sleepMinutes and
+     * subtitleFont. Dart has already saved the prefs, so nothing is echoed back
+     * except the font, which [applyCaptionFont] stages through Dart. Main thread only.
+     */
+    fun companionSettings(settings: org.json.JSONObject) {
+        var style = false
+        if (settings.has("subtitleScale")) {
+            subScale = settings.getDouble("subtitleScale").toFloat(); style = true
+        }
+        if (settings.has("subtitlePosition")) {
+            subPositionPref = settings.getInt("subtitlePosition").coerceIn(0, 100); style = true
+        }
+        if (settings.has("subtitleColorHex")) {
+            val hex = settings.getString("subtitleColorHex")
+            subColorHex = hex; subFg = parseColorHex(hex); style = true
+        }
+        if (settings.has("subtitleBgOpacity")) {
+            subBgOpacity = settings.getDouble("subtitleBgOpacity").toFloat().coerceIn(0f, 1f)
+            subBgColor = ((subBgOpacity * 255).toInt() shl 24); style = true
+        }
+        if (settings.has("subtitleOutlineType")) {
+            subOutlineId = settings.getString("subtitleOutlineType")
+            subEdgeType = settings.optInt("subtitleEdgeType", CaptionStyleCompat.EDGE_TYPE_OUTLINE); style = true
+        }
+        if (settings.has("speed")) {
+            speed = settings.getDouble("speed").toFloat().coerceIn(0.25f, 4f)
+            if (!speedEngaged) player?.playbackParameters = PlaybackParameters(speed)
+            if (::btnSpeed.isInitialized) updateSpeedPillLabel()
+        }
+        if (settings.has("sleepMinutes")) companionSleep(settings.getInt("sleepMinutes"))
+        if (style) applySubtitleStyleLive()
+        if (settings.has("subtitleFont")) {
+            val font = settings.getString("subtitleFont")
+            if (font != subFontFamily) applyCaptionFont(font)
+        }
+    }
+
+    /** Elapsed-realtime moment the remote's sleep timer pauses playback; 0 when no timed sleep is set. */
+    private var sleepEndsAt = 0L
+
+    /** True when the remote asked to pause at the end of the current episode instead of autoplaying the next. */
+    private var sleepEndOfEpisode = false
+
+    /** Pauses playback when the remote's sleep timer runs out. */
+    private val sleepRunnable = Runnable {
+        sleepEndsAt = 0L
+        player?.pause()
+        userPaused = true
+        reportTiming(playing = false)
+    }
+
+    /**
+     * Sets the remote's sleep timer: [minutes] 0 = off, -1 = stop at the end of
+     * this episode, 1..600 = pause after that many minutes. Replaces any timer
+     * already running. Main thread only.
+     */
+    fun companionSleep(minutes: Int) {
+        handler.removeCallbacks(sleepRunnable)
+        sleepEndsAt = 0L
+        sleepEndOfEpisode = minutes == -1
+        if (minutes > 0) {
+            val delay = minutes.coerceAtMost(600) * 60_000L
+            sleepEndsAt = android.os.SystemClock.elapsedRealtime() + delay
+            handler.postDelayed(sleepRunnable, delay)
+        }
+    }
+
+    /**
+     * Live values the TV settings snapshot reads from this player: `speed` and
+     * `sleepMinutes` (0 = off, -1 = end of episode, otherwise minutes left,
+     * rounded up). Main thread only; read via `receiverPlayerLive`.
+     */
+    fun companionLive(): Map<String, Any?> = mapOf(
+        "speed" to speed.toDouble(),
+        "sleepMinutes" to when {
+            sleepEndOfEpisode -> -1
+            sleepEndsAt > 0L -> kotlin.math.ceil((sleepEndsAt - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0) / 60000.0).toInt().coerceAtLeast(1)
+            else -> 0
+        },
+    )
+
     private var reported = false
     private var accent = DEFAULT_ACCENT
 
     private var currentIndex = 0
     private var episodeCount = 1
     private var episodeLabels: Array<String> = emptyArray()
+    private var episodeThumbs: Array<String> = emptyArray()
+    // Pause-sheet info: from the launch extras, topped up later by setPauseInfo.
+    private var pauseSynopsis = ""
+    private var pauseYear = ""
+    private var pauseCast: List<String> = emptyList()
+    private var pauseInfoAsked = false
     private var category = "sub"
     private var availableCategories: List<String> = emptyList()
     private var episodeSources: List<Map<String, Any?>> = emptyList() // mirrors for the Server picker
     private var currentUrl: String? = null
+    /** The playing source entry's own url (a torrent's magnet, not its local
+     *  stream address), set only once that source actually starts loading. */
+    private var currentSourceUrl: String? = null
+    /** The source map (episode payload or Server-picker mirror) now playing; read by the Info panel. */
+    private var currentSourceInfo: Map<String, Any?> = emptyMap()
+    /** Provider that served the current episode (Dart `providerName`); shown in the Info panel. */
+    private var providerName = ""
     // Cached loadStream args so an online-searched subtitle can be added by
     // reloading the SAME stream at the current position (reuses loadStream, the
     // proven episode-switch path). Only the new search feature reads these.
@@ -170,6 +419,15 @@ class TvPlayerActivity : Activity() {
     private var subtitleApiKeySet = false
     private var seekButtonsEnabled = true
     private var seekButtonDurationMs = 10_000L
+    private val failedMirrors = mutableSetOf<String>()
+    // Fresh links after an HTTP 403 are asked for at most once per episode/cut;
+    // forbiddenSeen remembers a 403 on any mirror of this episode.
+    private var refreshedForbidden = false
+    private var forbiddenSeen = false
+    // Active decoder mode. Starts as the user's pick (EXTRA_DECODER_MODE) and
+    // switches to software once per URL after a decoder error, like the phone.
+    private var decoderMode = DECODER_MODE_HARDWARE_FIRST
+    private var swRetriedUrl: String? = null
     private var switching = false // guards against overlapping episode switches
 
     private data class Skip(val start: Long, val end: Long, val type: String)
@@ -182,23 +440,38 @@ class TvPlayerActivity : Activity() {
     private lateinit var root: View
     private lateinit var playerView: PlayerView
     private lateinit var loading: View
+    private lateinit var startupArtwork: View
     private lateinit var controls: View
-    private lateinit var timeBar: DefaultTimeBar
+    private lateinit var timeBar: RoundedTimeBar
     private lateinit var positionText: TextView
     private lateinit var durationText: TextView
-    private lateinit var centerIcon: ImageView
-    private lateinit var seekIndicator: TextView
     private lateinit var speedBadge: TextView
-    private lateinit var skipButton: TextView
+    private lateinit var skipButton: android.widget.LinearLayout
+    private lateinit var skipIcon: ImageView
+    private lateinit var skipTitle: TextView
+    private lateinit var skipSub: TextView
     private lateinit var buttonRow: View
-    private lateinit var btnEpisodes: TextView
-    private lateinit var btnQuality: TextView
-    private lateinit var btnSources: TextView
-    private lateinit var btnAudioSubs: TextView
+    private lateinit var btnEpisodes: ImageView
+    private lateinit var btnQuality: ImageView
+    private lateinit var btnSources: ImageView
+    private lateinit var btnAudioSubs: ImageView
     private lateinit var btnNext: TextView
     private lateinit var btnAspectRatio: TextView
     private lateinit var btnMegaskip: TextView
-    private lateinit var btnSpeed: TextView
+    private lateinit var btnSpeed: ImageView
+    private lateinit var btnMore: ImageView
+    private lateinit var btnInfo: ImageView
+    private lateinit var btnHint: TextView
+    private lateinit var actionRow: View
+    private lateinit var bottomBlock: View
+    private lateinit var pauseSheet: View
+    private lateinit var nextCard: android.widget.LinearLayout
+    private lateinit var nextIcon: ImageView
+    private lateinit var nextThumb: ImageView
+    private lateinit var nextTitle: TextView
+    private lateinit var nextSub: TextView
+    private var seekPreview: TvSeekPreview? = null
+    private val circleButtons by lazy { listOf(btnEpisodes, btnSources, btnQuality, btnAudioSubs, btnSpeed, btnInfo, btnMore) }
     // ±N s seek pills on the bottom row (Settings toggle + duration).
     private lateinit var btnSeekBackward: TextView
     private lateinit var btnSeekForward: TextView
@@ -272,9 +545,22 @@ class TvPlayerActivity : Activity() {
     private var seekTarget = -1L
 
     private val handler = Handler(Looper.getMainLooper())
+    private val startupTimeout = Runnable {
+        if (!isFinishing && !isDestroyed && !switching) {
+            player?.pause()
+            recoverPlaybackError("ERROR_CODE_TIMEOUT", getString(R.string.phone_player_error_timeout))
+        }
+    }
     private val hideRunnable = Runnable { hideControls() }
     private val engage2x = Runnable { engageSpeed() }
-    private val hideSeekIndicator = Runnable { seekIndicator.visibility = View.GONE }
+    // The scrub preview + faded-out button row come back a moment after the last ◀▶.
+    private val endScrubUi = Runnable {
+        if (scrubbing) return@Runnable
+        seekPreview?.hide()
+        actionRow.animate().alpha(1f).setDuration(140).start()
+        updateHint(currentFocus?.takeIf { it in circleButtons })
+    }
+    private val showPauseSheetRunnable = Runnable { showPauseSheet() }
     // Commit the accumulated seek once the user stops pressing (debounced), so a
     // fast burst becomes one seek instead of a storm.
     private val commitSeek = Runnable {
@@ -318,11 +604,15 @@ class TvPlayerActivity : Activity() {
         goImmersive()
 
         val url = intent.getStringExtra(EXTRA_URL)
-        if (url.isNullOrEmpty()) { finish(); return }
+        if (url.isNullOrEmpty() && !intent.getBooleanExtra(EXTRA_RESOLVE_ON_OPEN, false)) { finish(); return }
         accent = intent.getIntExtra(EXTRA_ACCENT, DEFAULT_ACCENT)
         episodeCount = intent.getIntExtra(EXTRA_EP_COUNT, 1)
         currentIndex = intent.getIntExtra(EXTRA_START_INDEX, 0)
         episodeLabels = intent.getStringArrayExtra(EXTRA_EP_LABELS) ?: emptyArray()
+        episodeThumbs = intent.getStringArrayExtra(EXTRA_EP_THUMBS) ?: emptyArray()
+        pauseSynopsis = intent.getStringExtra(EXTRA_SYNOPSIS).orEmpty()
+        pauseYear = intent.getStringExtra(EXTRA_YEAR).orEmpty()
+        pauseCast = intent.getStringArrayExtra(EXTRA_CAST)?.toList().orEmpty()
         category = intent.getStringExtra(EXTRA_CATEGORY) ?: "sub"
         availableCategories = intent.getStringArrayExtra(EXTRA_AVAIL_CATS)?.toList() ?: emptyList()
         skipIntroEnabled = intent.getBooleanExtra(EXTRA_SKIP_INTRO, true)
@@ -361,6 +651,7 @@ class TvPlayerActivity : Activity() {
 
         setContentView(R.layout.tv_player)
         bindViews()
+        installStartupArtwork()
         styleControls()
         active = this
         // Android 13+ (the tester's Bravia) routes Back through the predictive-back
@@ -380,86 +671,12 @@ class TvPlayerActivity : Activity() {
         // keepScreenOn is managed by syncKeepScreenOn() — on while playing or
         // buffering, released on pause — not pinned on for the whole session.
 
-        val exo = ExoPlayer.Builder(this, renderersFactory())
-            .setLoadControl(
-                BufferPresets.loadControl(
-                    intent.getIntExtra(EXTRA_BUF_MIN_MS, 0),
-                    intent.getIntExtra(EXTRA_BUF_MAX_MS, 0),
-                    intent.getIntExtra(EXTRA_BUF_BYTES, 0),
-                    intent.getIntExtra(EXTRA_BUF_BACK_MS, 0),
-                ),
-            )
-            .build()
-        player = exo
-        playerView.player = exo
-
-        // Apply saved defaults: playback speed, volume boost, subtitle style.
+        // Apply saved defaults: playback speed, volume boost, subtitle style
+        // (createPlayer applies them to every player it builds).
         speed = intent.getFloatExtra(EXTRA_SPEED, 1f)
-        exo.playbackParameters = PlaybackParameters(speed)
-        applyVolume(intent.getIntExtra(EXTRA_VOLUME, 100))
-        applySubtitleStyleLive()
-
-        exo.addListener(object : Player.Listener {
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                lastVideoRatio = (videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height
-                updateAspectRatioButtonVisibility()
-            }
-
-            override fun onRenderedFirstFrame() {
-                Log.i(TAG, "onRenderedFirstFrame — native surface is showing video")
-            }
-            override fun onPlayerError(error: PlaybackException) {
-                Log.e(TAG, "onPlayerError: ${error.errorCodeName} — ${error.message}", error)
-                android.widget.Toast.makeText(
-                    this@TvPlayerActivity,
-                    "Playback error: ${error.errorCodeName}",
-                    android.widget.Toast.LENGTH_LONG,
-                ).show()
-                try {
-                    MainActivity.tvBridge?.invokeMethod(
-                        "playbackError",
-                        mapOf(
-                            "errorCode" to (error.errorCodeName ?: ""),
-                            "message" to (error.message ?: ""),
-                            "index" to currentIndex,
-                        ),
-                    )
-                } catch (_: Exception) {}
-                // The stream is dead — stop the frozen player and hand the
-                // result back so Dart can offer Try Next Source / Select Source.
-                if (!switching) {
-                    reportAndFinish(true)
-                }
-            }
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                syncKeepScreenOn()
-                updatePlayPauseIcon()
-                // Keep the controls (and the pause glyph) on screen while paused so
-                // it's obvious playback is stopped; resume re-arms the auto-hide.
-                if (isPlaying) bumpControls() else { showControls(); cancelAutoHide() }
-            }
-            override fun onPlaybackStateChanged(state: Int) {
-                syncKeepScreenOn()
-                updatePlayPauseIcon()
-                if (!switching) {
-                    loading.visibility =
-                        if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
-                }
-                // Duration is known once ready → fetch AniSkip for this episode.
-                if (state == Player.STATE_READY && skipsFetchedFor != currentIndex) fetchSkips()
-                if (state == Player.STATE_READY) reportTimingIfNeeded()
-                // Autoplay the next episode when this one finishes. Honour
-                // auto-skip filler the same way the Flutter player does.
-                if (state == Player.STATE_ENDED && !switching && currentIndex < episodeCount - 1) {
-                    loadEpisode(nextAutoplayIndex())
-                }
-            }
-            // PlayerView also writes cues; we register after it so this wins and
-            // can force vertical position (embedded cue lines ignore bottom pad).
-            override fun onCues(cueGroup: CueGroup) {
-                playerView.subtitleView?.setCues(repositionCues(cueGroup.cues))
-            }
-        })
+        volumePercent = intent.getIntExtra(EXTRA_VOLUME, 100)
+        decoderMode = startDecoderMode()
+        createPlayer(decoderMode)
 
         playerView.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
@@ -468,25 +685,235 @@ class TvPlayerActivity : Activity() {
             }
         }
 
-        // First episode: stream data comes straight from the intent (Dart resolved
-        // it before launching). Later switches come from the bridge.
-        loadStream(
-            url,
-            headersFromIntent(),
-            subtitleConfigs(),
-            intent.getStringExtra(EXTRA_MIME),
-            intent.getLongExtra(EXTRA_POSITION, 0L),
-            intent.getStringExtra(EXTRA_DRM_KID),
-            intent.getStringExtra(EXTRA_DRM_KEY),
-        )
-        fetchSources() // populate the Server picker for the current episode
+        if (url.isNullOrEmpty()) {
+            loadEpisode(currentIndex, opening = true)
+        } else {
+            loadStream(
+                url,
+                headersFromIntent(),
+                subtitleConfigs(),
+                intent.getStringExtra(EXTRA_MIME),
+                intent.getLongExtra(EXTRA_POSITION, 0L),
+                intent.getStringExtra(EXTRA_DRM_KID),
+                intent.getStringExtra(EXTRA_DRM_KEY),
+            )
+            fetchSources()
+        }
 
         handler.post(ticker)
         bumpControls()
     }
 
+    private fun startDecoderMode(): Int =
+        intent.getIntExtra(EXTRA_DECODER_MODE, DECODER_MODE_HARDWARE_FIRST)
+
+    /**
+     * Builds a player for [mode], makes it the active one and attaches it to
+     * [playerView]. Every listener callback ignores events from a player that
+     * has since been replaced (software-decoder retry).
+     */
+    private fun createPlayer(mode: Int): ExoPlayer {
+        val exo = ExoPlayer.Builder(this, renderersFactory(mode))
+            .setLoadControl(loadControl())
+            .build()
+        player = exo
+        playerView.player = exo
+
+        exo.playbackParameters = PlaybackParameters(speed)
+        applyVolume(volumePercent)
+        applySubtitleStyleLive()
+
+        exo.addListener(object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (player !== exo) return
+                lastVideoRatio = (videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height
+                updateAspectRatioButtonVisibility()
+            }
+
+            override fun onRenderedFirstFrame() {
+                if (player !== exo) return
+                handler.removeCallbacks(startupTimeout)
+                dismissStartupArtwork()
+                Log.i(TAG, "onRenderedFirstFrame — native surface is showing video")
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                if (player !== exo) return
+                Log.e(TAG, "onPlayerError: ${error.errorCodeName} — ${error.message}", error)
+                handler.removeCallbacks(startupTimeout)
+                if (switching) return
+                val failedUrl = currentUrl
+                if (PlaybackErrors.shouldRetryInSoftware(
+                        error.errorCode, decoderMode, switching, swRetriedUrl, failedUrl,
+                    )
+                ) {
+                    swRetriedUrl = failedUrl
+                    handler.post {
+                        if (player !== exo || isFinishing || isDestroyed) return@post
+                        if (switching || currentUrl != failedUrl) return@post
+                        retryInSoftware()
+                    }
+                    return
+                }
+                recoverPlaybackError(
+                    error.errorCodeName, error.message, PlaybackErrors.isForbidden(error),
+                )
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (player !== exo) return
+                syncKeepScreenOn()
+                updatePlayPauseIcon()
+                // Keep the controls (and the pause glyph) on screen while paused so
+                // it's obvious playback is stopped; resume re-arms the auto-hide.
+                if (isPlaying) bumpControls() else { showControls(); cancelAutoHide() }
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (player !== exo) return
+                syncKeepScreenOn()
+                updatePlayPauseIcon()
+                if (state == Player.STATE_READY &&
+                    !exo.currentTracks.containsType(C.TRACK_TYPE_VIDEO) &&
+                    exo.currentTracks.containsType(C.TRACK_TYPE_AUDIO)
+                ) {
+                    handler.removeCallbacks(startupTimeout)
+                    dismissStartupArtwork()
+                }
+                if (!switching) {
+                    loading.visibility =
+                        if (state == Player.STATE_BUFFERING && startupArtwork.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+                }
+                // Duration is known once ready → fetch AniSkip for this episode.
+                if (state == Player.STATE_READY && skipsFetchedFor != currentIndex) fetchSkips()
+                if (state == Player.STATE_READY) reportTimingIfNeeded()
+                // Autoplay the next episode when this one finishes. Honour
+                // auto-skip filler the same way the Flutter player does.
+                // A remote "end of episode" sleep timer stops here instead of autoplaying.
+                if (state == Player.STATE_ENDED && sleepEndOfEpisode) {
+                    sleepEndOfEpisode = false
+                } else if (state == Player.STATE_ENDED && !switching && currentIndex < episodeCount - 1) {
+                    loadEpisode(nextAutoplayIndex())
+                }
+            }
+            // PlayerView also writes cues; we register after it so this wins and
+            // can force vertical position (embedded cue lines ignore bottom pad).
+            override fun onCues(cueGroup: CueGroup) {
+                if (player !== exo) return
+                playerView.subtitleView?.setCues(repositionCues(cueGroup.cues))
+            }
+        })
+        return exo
+    }
+
+    /**
+     * Swaps the active player for a fresh one built with [mode], carrying the
+     * track picks, speed and volume over. The old player and its loudness
+     * effect are released first so nothing is attached twice.
+     */
+    private fun rebuildPlayer(mode: Int): ExoPlayer? {
+        val previous = player ?: return null
+        val trackParams = previous.trackSelectionParameters
+        val volume = previous.volume
+        playerView.player = null
+        try { loudness?.release() } catch (_: Exception) {}
+        loudness = null
+        previous.release()
+        val replacement = createPlayer(mode)
+        replacement.trackSelectionParameters = trackParams
+        replacement.volume = volume
+        return replacement
+    }
+
+    /**
+     * Phone parity (d1cdf4ea): a decoder error on a hardware mode replays the
+     * SAME url at the same position with software decoders before any mirror
+     * hop. If the software player fails too, the normal recovery path runs.
+     */
+    private fun retryInSoftware() {
+        val p = player ?: return
+        val url = currentUrl ?: return
+        val position = p.currentPosition.coerceAtLeast(0L)
+        val headers = currentHeaders
+        val mime = currentMime
+        val kid = currentDrmKid
+        val key = currentDrmKey
+        // Copy: loadStream clears currentSubs before re-adding the list.
+        val subs = currentSubs.toList().ifEmpty { null }
+        decoderMode = DECODER_MODE_SOFTWARE_FIRST
+        rebuildPlayer(decoderMode) ?: return
+        loadStream(url, headers, subs, mime, position, kid, key) // re-arms startupTimeout
+        toast(getString(R.string.phone_player_decoder_fallback))
+    }
+
     /** Loads a resolved stream into the current player and starts it. Reused for
      *  the first episode and every switch. */
+    // Live download speed on the startup loader: the app's received-bytes
+    // counter, sampled once a second (same approach as the phone player).
+    private var lastRxBytes = -1L
+    private var lastRxAt = 0L
+    private val speedTick = object : Runnable {
+        override fun run() {
+            val view = startupArtwork.findViewById<TextView>(R.id.loading_speed)
+            if (startupArtwork.visibility == View.VISIBLE) {
+                val rx = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid())
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (rx != android.net.TrafficStats.UNSUPPORTED.toLong() && lastRxBytes >= 0 && now > lastRxAt) {
+                    val perSec = (rx - lastRxBytes) * 1000.0 / (now - lastRxAt)
+                    if (perSec >= 1024) {
+                        view.text = if (perSec >= 1024 * 1024) "%.1f MB/s".format(perSec / (1024 * 1024))
+                        else "${(perSec / 1024).toInt()} KB/s"
+                        view.visibility = View.VISIBLE
+                    } else {
+                        view.visibility = View.GONE
+                    }
+                }
+                lastRxBytes = rx
+                lastRxAt = now
+                handler.postDelayed(this, 1000)
+            } else {
+                view.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun dismissStartupArtwork() {
+        if (startupArtwork.visibility != View.VISIBLE) return
+        startupArtwork.visibility = View.GONE
+        startupArtwork.findViewById<PlaybackTitlePulse>(R.id.loading_title_pulse).stopPulse()
+        for (id in listOf(R.id.loading_backdrop, R.id.loading_logo)) {
+            startupArtwork.findViewById<android.widget.ImageView>(id).apply {
+                tag = null
+                setImageDrawable(null)
+            }
+        }
+    }
+
+    private fun installStartupArtwork() {
+        val root = findViewById<android.widget.FrameLayout>(R.id.player_root)
+        startupArtwork = layoutInflater.inflate(R.layout.phone_player_loading_overlay, root, false)
+        root.addView(startupArtwork, root.indexOfChild(loading))
+        val title = startupArtwork.findViewById<TextView>(R.id.loading_title)
+        title.text = intent.getStringExtra(EXTRA_TITLE)
+        // Logo / show name + status only; the episode line stays off the loader.
+        startupArtwork.findViewById<TextView>(R.id.loading_episode).visibility = View.GONE
+        startupArtwork.findViewById<TextView>(R.id.loading_status)
+            .setText(R.string.phone_player_status_starting)
+        val headers = PhonePlayerIntent.headersFromArray(
+            intent.getStringArrayExtra("loadingArtworkHeaders"),
+        ).orEmpty()
+        startupArtwork.findViewById<android.widget.ImageView>(R.id.loading_backdrop)
+            .loadPlaybackArtwork(intent.getStringExtra("loadingArtwork"), headers)
+        val logo = startupArtwork.findViewById<android.widget.ImageView>(R.id.loading_logo)
+        val pulse = startupArtwork.findViewById<PlaybackTitlePulse>(R.id.loading_title_pulse)
+        val loadingLogoUrl = intent.getStringExtra("loadingLogo")
+        pulse.startPulse()
+        handler.postDelayed(speedTick, 1000)
+        logo.loadPlaybackArtwork(loadingLogoUrl) {
+            logo.contentDescription = title.text
+            logo.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            logo.visibility = View.VISIBLE
+            title.visibility = View.GONE
+        }
+    }
+
     private fun loadStream(
         url: String,
         headers: Map<String, String>?,
@@ -504,6 +931,11 @@ class TvPlayerActivity : Activity() {
         currentMime = mime
         currentDrmKid = drmKid
         currentDrmKey = drmKey
+        // Scrub thumbnails: plain http(s)/local files only (not DRM, not torrents).
+        seekPreview?.setSource(
+            if (drmKid.isNullOrEmpty() && !isTorrentUrl(url)) url else null,
+            headers,
+        )
         currentSubs.clear()
         if (subs != null) currentSubs.addAll(subs)
         val httpFactory = DefaultHttpDataSource.Factory()
@@ -531,6 +963,8 @@ class TvPlayerActivity : Activity() {
                 .build(LocalMediaDrmCallback(json.toByteArray(Charsets.UTF_8)))
             sourceFactory.setDrmSessionManagerProvider { drmManager }
         }
+        handler.removeCallbacks(startupTimeout)
+        handler.postDelayed(startupTimeout, 30_000L)
         p.setMediaSource(sourceFactory.createMediaSource(builder.build()))
         if (positionMs > 0) p.seekTo(positionMs)
         p.prepare()
@@ -538,9 +972,12 @@ class TvPlayerActivity : Activity() {
     }
 
     // ── Episode switching (via the native→Dart bridge) ───────────────────────
-    private fun loadEpisode(index: Int) {
+    private fun loadEpisode(index: Int, opening: Boolean = false) {
         if (index < 0 || index >= episodeCount || switching) return
-        val bridge = MainActivity.tvBridge ?: return
+        val bridge = MainActivity.tvBridge ?: run {
+            if (opening) reportAndFinish(sourceLookupFailed = true)
+            return
+        }
         // Persist the outgoing episode before leaving it.
         val p = player
         if (p != null && p.duration > 0) {
@@ -555,22 +992,75 @@ class TvPlayerActivity : Activity() {
         }
         p?.pause() // don't keep the old episode running under the spinner
         switching = true
-        loading.visibility = View.VISIBLE
+        if (opening) {
+            startupArtwork.findViewById<TextView>(R.id.loading_status)
+                .setText(R.string.phone_player_status_finding)
+        } else {
+            loading.visibility = View.VISIBLE
+        }
+
+        handler.removeCallbacks(startupTimeout)
+        requestEpisode(index, category, opening)
+    }
+
+    private fun requestEpisode(index: Int, requestedCategory: String, opening: Boolean = false) {
+        fun fail(timedOut: Boolean) {
+            switching = false
+            loading.visibility = View.GONE
+            when {
+                opening -> reportAndFinish(sourceLookupFailed = true)
+                timedOut -> android.widget.Toast.makeText(
+                    this, R.string.phone_player_error_timeout, android.widget.Toast.LENGTH_SHORT,
+                ).show()
+                else -> toastFail()
+            }
+        }
+
+        val bridge = MainActivity.tvBridge ?: run {
+            fail(false)
+            return
+        }
+        var completed = false
+        val timeout = Runnable {
+            completed = true
+            if (!isFinishing && !isDestroyed) fail(true)
+        }
+
+        fun complete(): Boolean {
+            if (completed || isFinishing || isDestroyed) return false
+            completed = true
+            handler.removeCallbacks(timeout)
+            return true
+        }
+
+        if (!intent.getBooleanExtra(EXTRA_CATALOGUE_FALLBACK, false)) {
+            handler.postDelayed(timeout, 65_000L)
+        }
         bridge.invokeMethod(
             "resolveEpisode",
-            mapOf("index" to index, "category" to category),
+            mapOf("index" to index, "category" to requestedCategory, "opening" to opening),
             object : MethodChannel.Result {
                 override fun success(result: Any?) {
+                    if (!complete()) return
                     @Suppress("UNCHECKED_CAST")
-                    val m = result as? Map<String, Any?>
-                    if (m == null) { switching = false; loading.visibility = View.GONE; toastFail() }
-                    else applyResolved(index, m)
+                    val resolved = result as? Map<String, Any?>
+                    if (resolved == null || (resolved["url"] as? String).isNullOrEmpty()) {
+                        fail(false)
+                        return
+                    }
+                    if (opening) {
+                        startupArtwork.findViewById<TextView>(R.id.loading_status)
+                            .setText(R.string.phone_player_status_starting)
+                    }
+                    applyResolved(index, resolved)
                 }
+
                 override fun error(code: String, msg: String?, details: Any?) {
-                    switching = false; loading.visibility = View.GONE; toastFail()
+                    if (complete()) fail(false)
                 }
+
                 override fun notImplemented() {
-                    switching = false; loading.visibility = View.GONE; toastFail()
+                    if (complete()) fail(false)
                 }
             },
         )
@@ -610,7 +1100,22 @@ class TvPlayerActivity : Activity() {
         val mime = m["mimeType"] as? String
         val positionMs = (m["positionMs"] as? Number)?.toLong() ?: 0L
         currentIndex = index
+        currentSourceInfo = m
+        currentSourceUrl = url
+        providerName = (m["providerName"] as? String).orEmpty()
+        failedMirrors.clear()
+        refreshedForbidden = false
+        forbiddenSeen = false
+        // New episode / cut: back to the user's decoder pick (phone 1934-1939).
+        swRetriedUrl = null
+        val startMode = startDecoderMode()
+        if (decoderMode != startMode) {
+            decoderMode = startMode
+            rebuildPlayer(startMode)
+        }
+        episodeSources = emptyList()
         skipIntervals = emptyList()
+        timeBar.setSegments(emptyList())
         skipsFetchedFor = -1
         timingReportedFor = -1
         autoSkipped.clear() // new episode → its OP/ED may auto-skip again
@@ -653,6 +1158,24 @@ class TvPlayerActivity : Activity() {
         btnNext.isEnabled = hasNext
         btnNext.isFocusable = hasNext
         btnNext.alpha = if (hasNext) 1f else 0.35f
+    }
+
+    /** Synopsis / year / cast aren't known on Home launches: ask Dart once, the first time the sheet is due. */
+    private fun requestPauseInfo() {
+        if (pauseInfoAsked || pauseSynopsis.isNotBlank() || pauseCast.isNotEmpty()) return
+        pauseInfoAsked = true
+        MainActivity.tvBridge?.invokeMethod("pauseInfo", null, object : MethodChannel.Result {
+            override fun success(result: Any?) {
+                val m = result as? Map<*, *> ?: return
+                (m["synopsis"] as? String)?.takeIf { it.isNotBlank() }?.let { pauseSynopsis = it }
+                (m["year"] as? String)?.takeIf { it.isNotBlank() }?.let { pauseYear = it }
+                @Suppress("UNCHECKED_CAST")
+                (m["cast"] as? List<String>)?.takeIf { it.isNotEmpty() }?.let { pauseCast = it }
+                if (pauseSheet.visibility == View.VISIBLE) fillPauseSheet()
+            }
+            override fun error(code: String, msg: String?, details: Any?) {}
+            override fun notImplemented() {}
+        })
     }
 
     /** Late filler info from Dart (Jikan fetch finished after launch). */
@@ -714,15 +1237,24 @@ class TvPlayerActivity : Activity() {
     ).show()
 
     /** Cache the current episode's mirror list for the Server picker. */
-    private fun fetchSources(onReady: (() -> Unit)? = null) {
+    /** [refresh] asks Dart for a full fresh resolve (expired links after a 403). */
+    private fun fetchSources(refresh: Boolean = false, onReady: (() -> Unit)? = null) {
         val bridge = MainActivity.tvBridge ?: run { onReady?.invoke(); return }
+        val index = currentIndex
+        val requestedCategory = category
         bridge.invokeMethod(
             "sourcesFor",
-            mapOf("index" to currentIndex, "category" to category),
+            mapOf("index" to index, "category" to requestedCategory, "refresh" to refresh),
             object : MethodChannel.Result {
                 override fun success(result: Any?) {
-                    @Suppress("UNCHECKED_CAST")
-                    episodeSources = (result as? List<Map<String, Any?>>) ?: emptyList()
+                    if (isFinishing || isDestroyed) return
+                    // Stale reply (episode or cut changed): keep the current
+                    // list but still release the waiter instead of letting it
+                    // sit out its 30 s timeout.
+                    if (currentIndex == index && category == requestedCategory) {
+                        @Suppress("UNCHECKED_CAST")
+                        episodeSources = (result as? List<Map<String, Any?>>) ?: emptyList()
+                    }
                     onReady?.invoke()
                 }
                 override fun error(code: String, msg: String?, details: Any?) { onReady?.invoke() }
@@ -731,16 +1263,18 @@ class TvPlayerActivity : Activity() {
         )
     }
 
-    /** Fetch AniSkip intro/outro intervals for the current episode (anime only). */
+    /** Fetch skip intervals for the current episode. */
     private fun fetchSkips() {
         val bridge = MainActivity.tvBridge ?: return
         val p = player ?: return
-        skipsFetchedFor = currentIndex
+        val index = currentIndex
+        skipsFetchedFor = index
         bridge.invokeMethod(
             "skipsFor",
-            mapOf("index" to currentIndex, "durationMs" to p.duration.coerceAtLeast(0)),
+            mapOf("index" to index, "durationMs" to p.duration.coerceAtLeast(0)),
             object : MethodChannel.Result {
                 override fun success(result: Any?) {
+                    if (currentIndex != index || player !== p) return
                     @Suppress("UNCHECKED_CAST")
                     val list = result as? List<Map<String, Any?>> ?: emptyList()
                     skipIntervals = list.mapNotNull {
@@ -748,6 +1282,7 @@ class TvPlayerActivity : Activity() {
                         val e = (it["end"] as? Number)?.toLong() ?: return@mapNotNull null
                         Skip(s, e, (it["type"] as? String) ?: "op")
                     }
+                    timeBar.setSegments(skipIntervals.map { it.start to it.end })
                 }
                 override fun error(code: String, msg: String?, details: Any?) {}
                 override fun notImplemented() {}
@@ -803,17 +1338,43 @@ class TvPlayerActivity : Activity() {
             return
         }
         activeSkipEnd = iv.end
-        skipButton.text = when {
-            iv.type == "recap" -> "Skip Recap"
-            iv.type.endsWith("ed") -> "Skip Ending"
-            else -> "Skip Intro"
-        }
+        skipTitle.text = getString(
+            when {
+                iv.type == "recap" -> R.string.tv_skip_recap
+                iv.type.endsWith("ed") -> R.string.tv_skip_ending
+                else -> R.string.tv_skip_intro
+            },
+        )
+        skipSub.text = getString(R.string.tv_ends_at, fmt(iv.end))
         if (skipButton.visibility != View.VISIBLE) {
             skipButton.visibility = View.VISIBLE
             // Auto-focus once so OK skips immediately. The D-pad can then move off it
             // and back — ▼ from the video reaches it, ▲ from the button row too.
             if (!rowFocused && !menuOpen) skipButton.requestFocus()
         }
+    }
+
+    /**
+     * Applies the shared skip settings so player and remote buttons have one configuration.
+     * [settings] holds `skipIntro`, `megaSkip` and `megaSkipSeconds` (clamped
+     * to 5..180); pushed from Dart via [RemoteCompanionBridge] (`receiverSkipPrefs`).
+     */
+    fun companionSkipPrefs(settings: org.json.JSONObject) {
+        skipIntroEnabled = settings.optBoolean("skipIntro", true)
+        megaSkipSecs = settings.optInt("megaSkipSeconds", 85).coerceIn(5, 180)
+        intent.putExtra(EXTRA_MEGASKIP, settings.optBoolean("megaSkip", true))
+        if (::btnMegaskip.isInitialized) {
+            btnMegaskip.text = "+${megaSkipSecs}s"
+            btnMegaskip.visibility = if (intent.getBooleanExtra(EXTRA_MEGASKIP, true)) View.VISIBLE else View.GONE
+        }
+        if (::skipButton.isInitialized) updateSkip()
+    }
+
+    /** Seeks past the skip interval under the playhead; used by the phone remote's Skip Intro. */
+    private fun performIntroSkip() {
+        val p = player ?: return
+        val interval = skipIntervals.firstOrNull { p.currentPosition >= it.start && p.currentPosition < it.end } ?: return
+        p.seekTo(interval.end); seekTarget = -1L; reportTiming(positionMs = interval.end); hideSkip()
     }
 
     private fun hideSkip() {
@@ -828,6 +1389,79 @@ class TvPlayerActivity : Activity() {
         return u.startsWith("magnet:") || u.endsWith(".torrent") || u.contains(".torrent?")
     }
 
+    /**
+     * Phone parity: walk EVERY untried mirror of this episode (no cap). When
+     * none is left and a mirror answered HTTP 403, ask Dart once for fresh
+     * links (`sourcesFor` with refresh:true) and try again. Ends only when no
+     * untried mirror remains or a 30 s wait for the list runs out.
+     */
+    private fun recoverPlaybackError(code: String, message: String?, forbidden: Boolean = false) {
+        val failedUrl = currentUrl ?: return finishPlaybackError(code, message)
+        failedMirrors.add(failedUrl)
+        if (forbidden) forbiddenSeen = true
+        val index = currentIndex
+        switching = true
+        loading.visibility = View.VISIBLE
+        var completed = false
+        val timeout = Runnable {
+            completed = true
+            if (!isFinishing && !isDestroyed) finishPlaybackError(code, message)
+        }
+        if (!intent.getBooleanExtra(EXTRA_CATALOGUE_FALLBACK, false)) {
+            handler.postDelayed(timeout, 30_000L)
+        }
+
+        fun nextUntried(): Int = episodeSources.indexOfFirst { source ->
+            val url = source["url"] as? String
+            url != null && url.isNotBlank() && url !in failedMirrors && !isTorrentUrl(url)
+        }
+
+        /** Returns false when the wait is over or no longer ours. */
+        fun stillWaiting(): Boolean {
+            if (completed || isFinishing || isDestroyed) return false
+            if (currentIndex != index) {
+                // The episode moved on underneath us: just let go.
+                completed = true
+                handler.removeCallbacks(timeout)
+                switching = false
+                return false
+            }
+            return true
+        }
+
+        fun settle(next: Int) {
+            completed = true
+            handler.removeCallbacks(timeout)
+            switching = false
+            if (next >= 0) loadSource(next) else finishPlaybackError(code, message)
+        }
+
+        fetchSources {
+            if (!stillWaiting()) return@fetchSources
+            val next = nextUntried()
+            if (next < 0 && forbiddenSeen && !refreshedForbidden) {
+                refreshedForbidden = true
+                // Re-arm the 30 s wait for the slower full resolve.
+                handler.removeCallbacks(timeout)
+                handler.postDelayed(timeout, 30_000L)
+                fetchSources(refresh = true) {
+                    if (!stillWaiting()) return@fetchSources
+                    settle(nextUntried())
+                }
+                return@fetchSources
+            }
+            settle(next)
+        }
+    }
+
+    private fun finishPlaybackError(code: String, message: String?) {
+        MainActivity.tvBridge?.invokeMethod(
+            "playbackError",
+            mapOf("errorCode" to code, "message" to message, "index" to currentIndex),
+        )
+        reportAndFinish(playbackError = true)
+    }
+
     /** Switch to a different mirror for the current episode, keeping position. A
      *  magnet/.torrent is streamed via Dart (TorrentService → local URL) first. */
     private fun loadSource(i: Int) {
@@ -840,7 +1474,12 @@ class TvPlayerActivity : Activity() {
         val pos = player?.currentPosition ?: 0L
         val kid = s["drmKid"] as? String
         val key = s["drmKey"] as? String
-        if (!isTorrentUrl(url)) { loadStream(url, headers, subs, mime, pos, kid, key); return }
+        if (!isTorrentUrl(url)) {
+            currentSourceInfo = s
+            currentSourceUrl = url
+            loadStream(url, headers, subs, mime, pos, kid, key)
+            return
+        }
         loading.visibility = View.VISIBLE
         MainActivity.tvBridge?.invokeMethod(
             "resolveTorrent",
@@ -849,7 +1488,13 @@ class TvPlayerActivity : Activity() {
                 override fun success(result: Any?) {
                     val local = result as? String
                     if (local == null) { loading.visibility = View.GONE; toastFail() }
-                    else loadStream(local, headers, subs, mime, pos)
+                    else {
+                        // Only now is this the source playing (a failed torrent
+                        // keeps the previous one on screen and in Info).
+                        currentSourceInfo = s
+                        currentSourceUrl = url
+                        loadStream(local, headers, subs, mime, pos)
+                    }
                 }
                 override fun error(code: String, msg: String?, details: Any?) {
                     loading.visibility = View.GONE; toastFail()
@@ -873,6 +1518,7 @@ class TvPlayerActivity : Activity() {
             )
         }
         p?.pause()
+        handler.removeCallbacks(startupTimeout)
         switching = true
         loading.visibility = View.VISIBLE
         category = cat
@@ -896,30 +1542,7 @@ class TvPlayerActivity : Activity() {
     }
 
     private fun resolveAfterCategory(cat: String) {
-        val bridge = MainActivity.tvBridge ?: run {
-            switching = false
-            loading.visibility = View.GONE
-            toastFail()
-            return
-        }
-        bridge.invokeMethod(
-            "resolveEpisode",
-            mapOf("index" to currentIndex, "category" to cat),
-            object : MethodChannel.Result {
-                override fun success(result: Any?) {
-                    @Suppress("UNCHECKED_CAST")
-                    val m = result as? Map<String, Any?>
-                    if (m == null) { switching = false; loading.visibility = View.GONE; toastFail() }
-                    else applyResolved(currentIndex, m)
-                }
-                override fun error(code: String, msg: String?, details: Any?) {
-                    switching = false; loading.visibility = View.GONE; toastFail()
-                }
-                override fun notImplemented() {
-                    switching = false; loading.visibility = View.GONE; toastFail()
-                }
-            },
-        )
+        if (!isFinishing && !isDestroyed) requestEpisode(currentIndex, cat)
     }
 
     // ── Options menu (Quality / Audio / Subtitles / Speed / Volume) ───────────
@@ -955,16 +1578,71 @@ class TvPlayerActivity : Activity() {
             overScrollMode = View.OVER_SCROLL_NEVER
         }
 
+    /** Opens the menu as a small popover right above the button that opened it. */
     private fun showPanel() {
-        // Hide the transport controls so the panel reads cleanly over the video.
-        controls.visibility = View.GONE
-        controlsVisible = false
+        // Controls stay up under the popover (the opener lights up); no blur, just
+        // flat translucent fills.
+        showControls()
         cancelAutoHide()
+        val scroll = menuPanel as LockedScrollView
+        val dm = resources.displayMetrics
+        val episodes = menuOpener === btnEpisodes
+        val info = menuOpener === btnInfo
+        val width = dp(
+            when {
+                episodes && episodeRangeCount() > 1 -> 520
+                episodes -> 340
+                info -> 360
+                else -> 300
+            },
+        )
+        val lp = scroll.layoutParams as android.widget.FrameLayout.LayoutParams
+        lp.width = width
+        lp.height = if (episodes) dp(260) else android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+        lp.gravity = Gravity.BOTTOM or Gravity.END
+        scroll.maxHeightPx = dp(if (info) 330 else 280)
+        // Right edge lines up with the opener's right edge; bottom sits above the row.
+        val opener = menuOpener
+        var endMargin = dp(44)
+        var bottomMargin = dp(130)
+        var openerCenterX = dm.widthPixels - dp(44) - width / 2f
+        if (opener != null && opener.isShown && opener.width > 0) {
+            val loc = IntArray(2)
+            opener.getLocationInWindow(loc)
+            openerCenterX = loc[0] + opener.width / 2f
+            endMargin = (dm.widthPixels - (loc[0] + opener.width))
+                .coerceIn(dp(24), (dm.widthPixels - width - dp(24)).coerceAtLeast(dp(24)))
+            val rowLoc = IntArray(2)
+            buttonRow.getLocationInWindow(rowLoc)
+            bottomMargin = (dm.heightPixels - rowLoc[1] + dp(10)).coerceAtLeast(dp(60))
+        }
+        lp.marginEnd = endMargin
+        lp.bottomMargin = bottomMargin
+        scroll.layoutParams = lp
+        scroll.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dp(24).toFloat()
+            setColor(POPOVER_FILL)
+            setStroke(dp(1), GLASS_STROKE)
+        }
+        // Row buttons must not steal focus from the open menu.
+        (buttonRow as android.view.ViewGroup).descendantFocusability =
+            android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        menuOpen = true
         menuPanel.visibility = View.VISIBLE
         menuPanel.scrollTo(0, 0)
+        // Springs open out of the button that opened it, so it is obvious where it came from.
+        menuPanel.animate().cancel()
         menuPanel.alpha = 0f
-        menuPanel.animate().alpha(1f).setDuration(150).start()
-        menuOpen = true
+        menuPanel.scaleX = 0.3f
+        menuPanel.scaleY = 0.3f
+        menuPanel.doOnLayout { v ->
+            v.pivotX = (openerCenterX - v.left).coerceIn(0f, v.width.toFloat())
+            v.pivotY = v.height.toFloat()
+            v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260)
+                .setInterpolator(android.view.animation.OvershootInterpolator(0.7f)).start()
+        }
+        circleButtons.forEach { applyCircleFocus(it, false) }
+        btnHint.visibility = View.INVISIBLE
     }
 
     /** Builds the menu content and shows the panel, landing focus on the last
@@ -1196,7 +1874,8 @@ class TvPlayerActivity : Activity() {
                 if (has) setRangeRailLocked(false)
                 v.background = rangeChipBg(selected, has)
                 (v as TextView).setTextColor(
-                    if (has || selected) android.graphics.Color.WHITE else 0xFFE8E8EC.toInt(),
+                    if (has) android.graphics.Color.BLACK
+                    else if (selected) android.graphics.Color.WHITE else 0xFFE8E8EC.toInt(),
                 )
             }
             bindSingleTapActivate { onSelect() }
@@ -1230,8 +1909,7 @@ class TvPlayerActivity : Activity() {
     private fun rangeChipBg(selected: Boolean, focused: Boolean): android.graphics.drawable.GradientDrawable {
         return android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = dp(20).toFloat()
-            setColor(if (selected) accent else RANGE_CHIP_SURFACE)
-            if (focused) setStroke(dp(2), android.graphics.Color.WHITE)
+            setColor(if (focused) android.graphics.Color.WHITE else if (selected) 0x57FFFFFF else ROW_FILL)
         }
     }
 
@@ -1244,20 +1922,20 @@ class TvPlayerActivity : Activity() {
     ) {
         val row = TextView(this).apply {
             tag = "ep-$index"
-            text = (if (selected) "✓   " else "     ") + label
+            text = label
             setTextColor(if (selected) android.graphics.Color.WHITE else 0xFFB6B6C0.toInt())
-            textSize = 16.5f
+            textSize = 14f
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             if (selected) setTypeface(typeface, android.graphics.Typeface.BOLD)
             isFocusable = true
-            setPadding(dp(16), dp(11), dp(16), dp(11))
-            background = pillBg(0x00000000)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            background = pillBg(if (selected) ROW_SELECTED else ROW_FILL)
             onFocusChangeListener = View.OnFocusChangeListener { v, has ->
                 if (has) setRangeRailLocked(true)
-                v.background = pillBg(if (has) accent else 0x00000000)
+                v.background = pillBg(if (has) android.graphics.Color.WHITE else if (selected) ROW_SELECTED else ROW_FILL)
                 (v as TextView).setTextColor(
-                    if (has) android.graphics.Color.WHITE
+                    if (has) android.graphics.Color.BLACK
                     else if (selected) android.graphics.Color.WHITE else 0xFFB6B6C0.toInt(),
                 )
             }
@@ -1283,7 +1961,7 @@ class TvPlayerActivity : Activity() {
             android.widget.LinearLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-            ),
+            ).apply { bottomMargin = dp(3) },
         )
     }
 
@@ -1318,6 +1996,9 @@ class TvPlayerActivity : Activity() {
         menuPanel.visibility = View.GONE
         menuContent.removeAllViews()
         resetMenuPanelLayout()
+        (buttonRow as android.view.ViewGroup).descendantFocusability =
+            android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
+        circleButtons.forEach { applyCircleFocus(it, false) }
         bumpControls()
         (menuOpener ?: root).requestFocus()
     }
@@ -1375,7 +2056,7 @@ class TvPlayerActivity : Activity() {
             sectionHeader("Sources")
             episodeSources.forEachIndexed { i, s ->
                 val label = (s["label"] as? String) ?: "Source ${i + 1}"
-                option(label, selected = (s["url"] as? String) == currentUrl) { loadSource(i) }
+                option(label, selected = (s["url"] as? String) == (currentSourceUrl ?: currentUrl)) { loadSource(i) }
             }
         } else {
             sectionHeader("Sources")
@@ -1440,17 +2121,18 @@ class TvPlayerActivity : Activity() {
 
     private fun menuTitle(title: String) {
         menuContent.addView(TextView(this).apply {
-            text = title
-            setTextColor(android.graphics.Color.WHITE)
-            textSize = 22f
+            text = title.uppercase()
+            setTextColor(0x80FFFFFF.toInt())
+            textSize = 12.5f
+            letterSpacing = 0.12f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(dp(4), dp(2), 0, dp(18))
+            setPadding(dp(10), dp(2), 0, dp(6))
         })
     }
 
     private fun buildAvRoot() {
         val p = player ?: return
-        menuTitle("Settings")
+        menuTitle(getString(R.string.tv_menu_audio_subs))
         val groups = p.currentTracks.groups
 
         val audioLabel = selectedTrackLabel(groups, C.TRACK_TYPE_AUDIO)
@@ -1988,7 +2670,7 @@ class TvPlayerActivity : Activity() {
     private fun sectionHeader(title: String) {
         menuContent.addView(TextView(this).apply {
             text = title.uppercase()
-            setTextColor(accent)
+            setTextColor(0x80FFFFFF.toInt())
             textSize = 12.5f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             letterSpacing = 0.09f
@@ -2003,12 +2685,13 @@ class TvPlayerActivity : Activity() {
             orientation = android.widget.LinearLayout.HORIZONTAL
             isFocusable = true
             isFocusableInTouchMode = true
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = pillBg(0x00000000)
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            background = pillBg(ROW_FILL)
             addView(TextView(this@TvPlayerActivity).apply {
                 text = label
+                tag = "label"
                 setTextColor(android.graphics.Color.WHITE)
-                textSize = 16.5f
+                textSize = 14f
                 layoutParams = android.widget.LinearLayout.LayoutParams(
                     0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
                 )
@@ -2017,14 +2700,16 @@ class TvPlayerActivity : Activity() {
                 addView(TextView(this@TvPlayerActivity).apply {
                     text = trailing
                     setTextColor(0x8CFFFFFF.toInt())
-                    textSize = 15f
+                    textSize = 13f
                     tag = "trailing"
                 })
             }
             onFocusChangeListener = View.OnFocusChangeListener { v, has ->
-                v.background = pillBg(if (has) accent else 0x00000000)
-                val trail = (v as android.widget.LinearLayout).findViewWithTag<TextView>("trailing")
-                trail?.setTextColor(if (has) android.graphics.Color.WHITE else 0x8CFFFFFF.toInt())
+                v.background = pillBg(if (has) android.graphics.Color.WHITE else ROW_FILL)
+                val lbl = (v as android.widget.LinearLayout).findViewWithTag<TextView>("label")
+                lbl?.setTextColor(if (has) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+                val trail = v.findViewWithTag<TextView>("trailing")
+                trail?.setTextColor(if (has) 0x99000000.toInt() else 0x8CFFFFFF.toInt())
             }
             bindSingleTapActivate {
                 lastFocusLabel = label
@@ -2037,7 +2722,7 @@ class TvPlayerActivity : Activity() {
             android.widget.LinearLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-            ),
+            ).apply { bottomMargin = dp(3) },
         )
     }
 
@@ -2048,17 +2733,17 @@ class TvPlayerActivity : Activity() {
         onSelect: () -> Unit,
     ) {
         val row = TextView(this).apply {
-            text = (if (selected) "✓   " else "     ") + label
+            text = label
             setTextColor(if (selected) android.graphics.Color.WHITE else 0xFFB6B6C0.toInt())
-            textSize = 16.5f
+            textSize = 14f
             if (selected) setTypeface(typeface, android.graphics.Typeface.BOLD)
             isFocusable = true
-            setPadding(dp(16), dp(11), dp(16), dp(11))
-            background = pillBg(0x00000000)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            background = pillBg(if (selected) ROW_SELECTED else ROW_FILL)
             onFocusChangeListener = View.OnFocusChangeListener { v, has ->
-                v.background = pillBg(if (has) accent else 0x00000000)
+                v.background = pillBg(if (has) android.graphics.Color.WHITE else if (selected) ROW_SELECTED else ROW_FILL)
                 (v as TextView).setTextColor(
-                    if (has) android.graphics.Color.WHITE
+                    if (has) android.graphics.Color.BLACK
                     else if (selected) android.graphics.Color.WHITE else 0xFFB6B6C0.toInt()
                 )
             }
@@ -2075,12 +2760,12 @@ class TvPlayerActivity : Activity() {
             android.widget.LinearLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-            ),
+            ).apply { bottomMargin = dp(3) },
         )
     }
 
     private fun pillBg(color: Int) = android.graphics.drawable.GradientDrawable().apply {
-        cornerRadius = dp(12).toFloat()
+        cornerRadius = dp(18).toFloat() // rows are full pills inside the rounded popover
         setColor(color)
     }
 
@@ -2089,16 +2774,18 @@ class TvPlayerActivity : Activity() {
     private fun bindViews() {
         root = findViewById(R.id.player_root)
         playerView = findViewById(R.id.player_view)
+        playerView.keepSubtitlesInViewport()
         loading = findViewById(R.id.loading)
         skipButton = findViewById(R.id.skip_button)
+        skipIcon = findViewById(R.id.skip_icon)
+        skipTitle = findViewById(R.id.skip_title)
+        skipSub = findViewById(R.id.skip_sub)
         menuPanel = findViewById(R.id.menu_panel)
         menuContent = findViewById(R.id.menu_content)
         controls = findViewById(R.id.controls)
         timeBar = findViewById(R.id.time_bar)
         positionText = findViewById(R.id.position)
         durationText = findViewById(R.id.duration)
-        centerIcon = findViewById(R.id.center_icon)
-        seekIndicator = findViewById(R.id.seek_indicator)
         speedBadge = findViewById(R.id.speed_badge)
         buttonRow = findViewById(R.id.button_row)
         btnEpisodes = findViewById(R.id.btn_episodes)
@@ -2109,6 +2796,23 @@ class TvPlayerActivity : Activity() {
         btnAspectRatio = findViewById(R.id.btn_ratio)
         btnMegaskip = findViewById(R.id.btn_megaskip)
         btnSpeed = findViewById(R.id.btn_speed)
+        btnMore = findViewById(R.id.btn_more)
+        btnInfo = findViewById(R.id.btn_info)
+        btnHint = findViewById(R.id.btn_hint)
+        actionRow = findViewById(R.id.action_row)
+        bottomBlock = findViewById(R.id.bottom_block)
+        pauseSheet = findViewById(R.id.pause_sheet)
+        nextCard = findViewById(R.id.next_card)
+        nextIcon = findViewById(R.id.next_icon)
+        nextThumb = findViewById(R.id.next_thumb)
+        nextThumb.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(0x14FFFFFF)
+            cornerRadius = dp(8).toFloat()
+        }
+        nextThumb.clipToOutline = true
+        nextTitle = findViewById(R.id.next_title)
+        nextSub = findViewById(R.id.next_sub)
+        seekPreview = TvSeekPreview(controls as android.widget.FrameLayout)
         btnSeekBackward = findViewById(R.id.btn_seek_backward)
         btnSeekForward = findViewById(R.id.btn_seek_forward)
         fillerBadge = findViewById(R.id.filler_badge)
@@ -2135,11 +2839,8 @@ class TvPlayerActivity : Activity() {
     }
 
     private fun styleControls() {
-        timeBar.setPlayedColor(accent)
-        timeBar.setScrubberColor(accent)
-        // Accent-tinted, clean loading spinner (premium, not the grey default).
-        (loading as? android.widget.ProgressBar)?.indeterminateTintList =
-            android.content.res.ColorStateList.valueOf(accent)
+        timeBar.setPlayedColor(android.graphics.Color.WHITE)
+        timeBar.setScrubberColor(android.graphics.Color.WHITE)
         // Not D-pad focusable (◀▶ keys still seek) but touch-scrubbable below.
         timeBar.isFocusable = false
         timeBar.addListener(object : TimeBar.OnScrubListener {
@@ -2149,15 +2850,22 @@ class TvPlayerActivity : Activity() {
                 handler.removeCallbacks(commitSeek)
                 cancelAutoHide()
                 showControls()
+                handler.removeCallbacks(endScrubUi)
+                actionRow.alpha = 0f
                 positionText.text = fmt(position)
+                placeElapsed(position, player?.duration ?: 0L)
+                showScrubPreview(position)
             }
 
             override fun onScrubMove(bar: TimeBar, position: Long) {
                 positionText.text = fmt(position)
+                placeElapsed(position, player?.duration ?: 0L)
+                showScrubPreview(position)
             }
 
             override fun onScrubStop(bar: TimeBar, position: Long, canceled: Boolean) {
                 scrubbing = false
+                handler.postDelayed(endScrubUi, 250)
                 if (!canceled) {
                     seekTarget = -1L
                     player?.seekTo(position)
@@ -2167,30 +2875,18 @@ class TvPlayerActivity : Activity() {
             }
         })
 
-        for (b in listOf(
-            btnEpisodes,
-            btnQuality,
-            btnSources,
-            btnAudioSubs,
-            btnNext,
-            btnAspectRatio,
-            btnMegaskip,
-            btnSpeed,
-            btnSeekBackward,
-            btnSeekForward,
-        )) {
+        for (b in circleButtons) {
             // Focusable even in touch mode so requestFocus() works on emulators
             // (real TVs are always in D-pad/non-touch mode anyway).
-            applyPillFocus(b, false)
+            applyCircleFocus(b, false)
             b.onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
-                applyPillFocus(v as TextView, hasFocus)
+                applyCircleFocus(v as ImageView, hasFocus)
                 if (hasFocus) {
-                    // Keep zone in sync for touch focus (D-pad uses enterZone).
-                    focusZone = when (v.id) {
-                        R.id.btn_quality, R.id.btn_sources, R.id.btn_audio_subs -> 1
-                        else -> 2 // episodes / seek / next / megaskip / speed bottom row
-                    }
+                    focusZone = 2
                     cancelAutoHide()
+                    updateHint(v)
+                } else if (currentFocus == null || currentFocus !in circleButtons) {
+                    updateHint(null)
                 }
             }
         }
@@ -2207,11 +2903,17 @@ class TvPlayerActivity : Activity() {
         btnSeekForward.bindSingleTapActivate { seekBy(seekButtonDurationMs) }
         btnMegaskip.bindSingleTapActivate { seekBy(megaSkipSecs * 1000L) }
         btnSpeed.bindSingleTapActivate { openSpeedMenu() }
+        btnMore.bindSingleTapActivate { openMoreMenu() }
+        btnInfo.bindSingleTapActivate { openInfoPanel() }
         updateSpeedPillLabel()
 
-        applyPillFocus(skipButton, false)
+        applyCardFocus(skipButton, skipIcon, false)
         skipButton.onFocusChangeListener =
-            View.OnFocusChangeListener { v, has -> applyPillFocus(v as TextView, has) }
+            View.OnFocusChangeListener { _, has -> applyCardFocus(skipButton, skipIcon, has) }
+        applyCardFocus(nextCard, nextIcon, false)
+        nextCard.onFocusChangeListener =
+            View.OnFocusChangeListener { _, has -> applyCardFocus(nextCard, nextIcon, has) }
+        nextCard.bindSingleTapActivate { loadEpisode(nextAutoplayIndex()) }
         skipButton.bindSingleTapActivate {
             if (activeSkipEnd > 0) {
                 val end = activeSkipEnd
@@ -2261,27 +2963,101 @@ class TvPlayerActivity : Activity() {
         }
     }
 
-    private fun applyPillFocus(b: TextView, focused: Boolean) {
-        // Minimal glass pill: subtle dark when idle, clean accent fill on focus,
-        // gentle scale — reads premium on a TV instead of chunky.
-        b.background = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = 100f * resources.displayMetrics.density // fully rounded ends
-            setColor(if (focused) accent else UNFOCUSED_PILL)
+    /** Skip / Up-next card: flat dark fill, thin border; focused = white outline and a solid white icon circle. */
+    private fun applyCardFocus(card: View, icon: ImageView, focused: Boolean) {
+        card.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dp(16).toFloat()
+            setColor(POPOVER_FILL)
+            setStroke(if (focused) dp(2) else dp(1), if (focused) android.graphics.Color.WHITE else GLASS_STROKE)
         }
-        b.alpha = if (focused) 1f else 0.92f
-        val scale = if (focused) 1.07f else 1f
-        b.animate().scaleX(scale).scaleY(scale).setDuration(140).start()
+        icon.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(if (focused) android.graphics.Color.WHITE else 0x24FFFFFF)
+        }
+        androidx.core.widget.ImageViewCompat.setImageTintList(
+            icon,
+            android.content.res.ColorStateList.valueOf(
+                if (focused) android.graphics.Color.BLACK else android.graphics.Color.WHITE,
+            ),
+        )
+        val scale = if (focused) 1.03f else 1f
+        card.animate().scaleX(scale).scaleY(scale).setDuration(140).start()
+    }
+
+    /** Round control-row button: translucent idle, solid white + black icon when
+     *  focused, brighter idle fill while its popover is open. */
+    private fun applyCircleFocus(b: ImageView, focused: Boolean) {
+        val open = menuOpen && b === menuOpener
+        b.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(if (focused || open) android.graphics.Color.WHITE else GLASS_FILL)
+            if (!focused && !open) setStroke(dp(1), GLASS_STROKE)
+        }
+        androidx.core.widget.ImageViewCompat.setImageTintList(
+            b,
+            android.content.res.ColorStateList.valueOf(
+                if (focused || open) android.graphics.Color.BLACK else android.graphics.Color.WHITE,
+            ),
+        )
+        val scale = if (focused || open) 1.06f else 1f
+        b.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
+    }
+
+    /** Elapsed time rides under the playhead; clamps so it never runs into -remaining. */
+    private fun placeElapsed(pos: Long, dur: Long) {
+        val w = timeBar.width
+        if (w <= 0 || dur <= 0) { positionText.translationX = 0f; return }
+        positionText.measure(0, 0)
+        val half = positionText.measuredWidth / 2f
+        val maxX = (w - positionText.measuredWidth - durationText.measuredWidth - dp(8)).coerceAtLeast(0).toFloat()
+        positionText.translationX = (w * (pos.toFloat() / dur) - half).coerceIn(0f, maxX)
+    }
+
+    /** Label of the focused round button, centred under it (null = hidden). */
+    private fun updateHint(v: View?) {
+        if (v == null || actionRow.alpha < 0.5f) {
+            btnHint.visibility = View.INVISIBLE
+            return
+        }
+        btnHint.text = v.contentDescription
+        btnHint.visibility = View.VISIBLE
+        bottomBlock.post {
+            val center = actionRow.left + buttonRow.left + v.left + v.width / 2f
+            val max = (bottomBlock.width - btnHint.width).coerceAtLeast(0).toFloat()
+            btnHint.translationX = (center - btnHint.width / 2f).coerceIn(0f, max)
+        }
+    }
+
+    /** Frame + time bubble above the playhead while scrubbing (◀▶ or touch). */
+    private fun showScrubPreview(positionMs: Long) {
+        val p = player ?: return
+        val dur = p.duration
+        if (dur <= 0) return
+        val host = controls as android.widget.FrameLayout
+        val hostLoc = IntArray(2)
+        val barLoc = IntArray(2)
+        host.getLocationInWindow(hostLoc)
+        timeBar.getLocationInWindow(barLoc)
+        val frac = (positionMs.toFloat() / dur).coerceIn(0f, 1f)
+        val cx = (barLoc[0] - hostLoc[0]) + timeBar.width * frac
+        val top = (barLoc[1] - hostLoc[1]).toFloat()
+        seekPreview?.show(positionMs, fmt(positionMs), cx, top)
+        handler.removeCallbacks(endScrubUi)
+        if (!scrubbing) handler.postDelayed(endScrubUi, SCRUB_HIDE_MS)
     }
 
     // ── Controls visibility ──────────────────────────────────────────────────
     private fun showControls() {
-        if (menuOpen) return // never draw the transport controls over an open menu
+        if (pauseSheet.visibility == View.VISIBLE) hidePauseSheet()
+        val wasHidden = controls.visibility != View.VISIBLE
         controls.visibility = View.VISIBLE
         controlsVisible = true
+        // First show after being hidden: pre-decode the frames around the playhead.
+        if (wasHidden) player?.let { seekPreview?.warm(it.currentPosition, it.duration) }
     }
 
     private fun hideControls() {
-        if (rowFocused || scrubbing) return // never yank chrome mid-row / mid-scrub
+        if (rowFocused || scrubbing || menuOpen) return // never yank chrome mid-row / mid-scrub / mid-menu
         controls.visibility = View.GONE
         controlsVisible = false
     }
@@ -2336,7 +3112,9 @@ class TvPlayerActivity : Activity() {
             positionText.text = fmt(pos)
         }
         timeBar.setBufferedPosition(p.bufferedPosition.coerceAtLeast(0))
-        durationText.text = fmt(dur)
+        durationText.text = "-" + fmt((dur - pos).coerceAtLeast(0))
+        placeElapsed(pos, dur)
+        updateNextCard(pos, dur)
     }
 
     // Keep the screen on only while actively playing or buffering, released on
@@ -2350,21 +3128,103 @@ class TvPlayerActivity : Activity() {
                         p.playbackState == Player.STATE_BUFFERING)
     }
 
+    /** Paused (and ready) for a few seconds → show the pause sheet; playing → drop it. */
     private fun updatePlayPauseIcon() {
-        val playing = player?.isPlaying == true
-        if (playing) {
-            if (centerIcon.visibility == View.VISIBLE) {
-                centerIcon.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(160)
-                    .withEndAction { centerIcon.visibility = View.GONE }.start()
-            }
-        } else if (centerIcon.visibility != View.VISIBLE) {
-            centerIcon.visibility = View.VISIBLE
-            centerIcon.alpha = 0f
-            centerIcon.scaleX = 0.6f
-            centerIcon.scaleY = 0.6f
-            centerIcon.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220)
-                .setInterpolator(android.view.animation.OvershootInterpolator(2f)).start()
+        val p = player
+        handler.removeCallbacks(showPauseSheetRunnable)
+        if (p != null && !p.playWhenReady && p.playbackState == Player.STATE_READY) {
+            handler.postDelayed(showPauseSheetRunnable, PAUSE_SHEET_MS)
+        } else if (pauseSheet.visibility == View.VISIBLE) {
+            pauseSheet.visibility = View.GONE
         }
+    }
+
+    /** Writes the current title / episode / synopsis / cast into the pause sheet. */
+    private fun fillPauseSheet() {
+        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        val epLabel = episodeLabels.getOrNull(currentIndex).orEmpty()
+        findViewById<TextView>(R.id.pause_title).text = title
+        findViewById<TextView>(R.id.pause_meta).apply {
+            text = pauseYear
+            visibility = if (text.isBlank()) View.GONE else View.VISIBLE
+        }
+        findViewById<TextView>(R.id.pause_episode).apply {
+            text = epLabel
+            visibility = if (epLabel.isBlank()) View.GONE else View.VISIBLE
+        }
+        findViewById<TextView>(R.id.pause_synopsis).apply {
+            text = pauseSynopsis.trim()
+            visibility = if (text.isBlank()) View.GONE else View.VISIBLE
+        }
+        val cast = pauseCast.filter { it.isNotBlank() }.take(5)
+        val chips = findViewById<android.widget.LinearLayout>(R.id.pause_cast)
+        chips.removeAllViews()
+        for (name in cast) {
+            chips.addView(TextView(this).apply {
+                text = name
+                setTextColor(android.graphics.Color.WHITE)
+                textSize = 13f
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                background = pillBg(0x1FFFFFFF).apply { cornerRadius = dp(10).toFloat() }
+            }, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+        }
+        val hasCast = cast.isNotEmpty()
+        chips.visibility = if (hasCast) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.pause_cast_label).visibility = if (hasCast) View.VISIBLE else View.GONE
+    }
+
+    private fun showPauseSheet() {
+        val p = player ?: return
+        if (p.playWhenReady || switching || isFinishing) return
+        // Mid-navigation (row focused, menu open, scrubbing): try again later.
+        if (menuOpen || rowFocused || scrubbing || seekTarget >= 0) {
+            handler.postDelayed(showPauseSheetRunnable, PAUSE_SHEET_MS)
+            return
+        }
+        requestPauseInfo()
+        fillPauseSheet()
+
+        cancelAutoHide()
+        controls.visibility = View.GONE
+        controlsVisible = false
+        pauseSheet.alpha = 0f
+        pauseSheet.visibility = View.VISIBLE
+        pauseSheet.animate().alpha(1f).setDuration(220).start()
+    }
+
+    /** Drop the sheet; if still paused it returns after the next quiet spell. */
+    private fun hidePauseSheet() {
+        handler.removeCallbacks(showPauseSheetRunnable)
+        pauseSheet.animate().cancel()
+        pauseSheet.visibility = View.GONE
+        val p = player
+        if (p != null && !p.playWhenReady) handler.postDelayed(showPauseSheetRunnable, PAUSE_SHEET_MS * 2)
+    }
+
+    /** "Up next" info card for the last few seconds of an episode. */
+    private fun updateNextCard(pos: Long, dur: Long) {
+        val remaining = dur - pos
+        val show = dur > 0 && currentIndex < episodeCount - 1 && remaining in 1..(UP_NEXT_SECS * 1000) &&
+            !menuOpen && pauseSheet.visibility != View.VISIBLE && skipButton.visibility != View.VISIBLE
+        if (!show) {
+            if (nextCard.visibility == View.VISIBLE) {
+                val wasFocused = nextCard.isFocused
+                nextCard.visibility = View.GONE
+                if (wasFocused) root.requestFocus()
+            }
+            return
+        }
+        val nextIdx = nextAutoplayIndex()
+        nextTitle.text = episodeLabels.getOrNull(nextIdx).orEmpty().ifBlank { getString(R.string.tv_next_episode) }
+        nextSub.text = getString(R.string.tv_up_next, ((remaining / 1000) + 1).toInt())
+        val thumb = episodeThumbs.getOrNull(nextIdx).orEmpty()
+        if (thumb.isBlank()) {
+            nextThumb.visibility = View.GONE
+        } else {
+            nextThumb.visibility = View.VISIBLE
+            if (nextThumb.tag != thumb) { nextThumb.setImageDrawable(null); nextThumb.loadPlaybackArtwork(thumb) }
+        }
+        if (nextCard.visibility != View.VISIBLE) nextCard.visibility = View.VISIBLE
     }
 
     // ── Playback actions ─────────────────────────────────────────────────────
@@ -2399,10 +3259,11 @@ class TvPlayerActivity : Activity() {
         // Jump the bar + times to the target immediately (updateProgress keeps
         // showing seekTarget until the debounced seek commits), so it feels live.
         updateProgress()
-        seekIndicator.text = fmt(seekTarget)
-        seekIndicator.visibility = View.VISIBLE
-        handler.removeCallbacks(hideSeekIndicator)
-        handler.postDelayed(hideSeekIndicator, 900)
+        // Buttons + title fade out; the preview card rides the playhead.
+        actionRow.animate().cancel()
+        actionRow.alpha = 0f
+        btnHint.visibility = View.INVISIBLE
+        showScrubPreview(seekTarget)
         handler.removeCallbacks(commitSeek)
         handler.postDelayed(commitSeek, 260)
         bumpControls()
@@ -2425,10 +3286,187 @@ class TvPlayerActivity : Activity() {
     }
 
     private fun updateSpeedPillLabel() {
-        btnSpeed.text = if (kotlin.math.abs(speed - 1f) < 0.001f) "1×" else "${speed}×"
+        val label = if (kotlin.math.abs(speed - 1f) < 0.001f) "1×" else "${speed}×"
+        btnSpeed.contentDescription = getString(R.string.tv_btn_speed_fmt, label)
+        if (btnSpeed.isFocused) updateHint(btnSpeed)
     }
 
-    /** Playback speed — same right-side panel as Quality / Audio & Subs. */
+    /**
+     * Info (ⓘ): a read-only popover with what is playing right now — provider,
+     * server, Sub/Dub, quality and the decoded stream details. Built once when
+     * opened (no refresh timer); Back closes it like any other popover.
+     */
+    private fun openInfoPanel() = showMenu(btnInfo) { buildInfoPanel() }
+
+    /** Fills the Info popover from [infoEntries]. */
+    private fun buildInfoPanel() {
+        menuTitle(getString(R.string.tv_menu_info))
+        for ((label, value) in infoEntries()) infoRow(label, value)
+    }
+
+    /**
+     * What the Info popover shows, as (label string, value) pairs in order,
+     * from the current source map and ExoPlayer's selected formats. Blank
+     * values are dropped by the readers. Shared with the phone remote's Info
+     * sheet (see [companionState]).
+     */
+    private fun infoEntries(): List<Pair<Int, String?>> {
+        val rows = mutableListOf<Pair<Int, String?>>()
+        val src = currentSourceInfo
+        val p = player
+        rows += R.string.tv_info_source to providerName
+        rows += R.string.tv_info_server to currentServerName()
+        val audioTag = (src["audioTag"] as? String).orEmpty()
+        rows += R.string.tv_info_audio to audioTag.ifBlank { category.replaceFirstChar { it.uppercaseChar() } }
+        val quality = (src["quality"] as? String).orEmpty()
+        if (!quality.equals("auto", ignoreCase = true)) rows += R.string.tv_info_quality to quality
+        val video = p?.videoFormat
+        if (video != null) {
+            if (video.width > 0 && video.height > 0) {
+                rows += R.string.tv_info_resolution to "${video.width}×${video.height}"
+            }
+            rows += R.string.tv_info_video_codec to codecName(video)
+            if (video.frameRate > 0f) {
+                rows += R.string.tv_info_frame_rate to String.format(java.util.Locale.US, "%.2f fps", video.frameRate)
+            }
+            val bitrate = if (video.bitrate > 0) video.bitrate else video.averageBitrate
+            if (bitrate > 0) rows += R.string.tv_info_bitrate to bitrateLabel(bitrate)
+        }
+        val audio = p?.audioFormat
+        if (audio != null) {
+            val channels = if (audio.channelCount > 0) " · ${audio.channelCount} ch" else ""
+            rows += R.string.tv_info_audio_codec to codecName(audio) + channels
+        }
+        val groups = p?.currentTracks?.groups.orEmpty()
+        rows += R.string.tv_info_audio_track to selectedTrackLabel(groups, C.TRACK_TYPE_AUDIO)
+        rows += R.string.tv_info_subtitle_track to
+            (selectedTrackLabel(groups, C.TRACK_TYPE_TEXT) ?: getString(R.string.tv_info_off))
+        rows += R.string.tv_info_decoder to when (decoderMode) {
+            DECODER_MODE_HARDWARE_ONLY -> "Hardware"
+            DECODER_MODE_SOFTWARE_FIRST -> "Software first"
+            else -> "Hardware first"
+        }
+        rows += R.string.tv_info_speed to if (kotlin.math.abs(speed - 1f) < 0.001f) "1×" else "${speed}×"
+        return rows
+    }
+
+    /** The playing server's own name, else its label in the Server picker, else null. */
+    private fun currentServerName(): String? {
+        (currentSourceInfo["serverName"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
+        val url = currentSourceInfo["url"] as? String ?: return null
+        return episodeSources.firstOrNull { it["url"] == url }?.get("label") as? String
+    }
+
+    /** Short codec name ("H.264", "HEVC", "AAC") for [f], else its raw codecs / MIME string. */
+    private fun codecName(f: androidx.media3.common.Format): String = when (f.sampleMimeType) {
+        MimeTypes.VIDEO_H264 -> "H.264"
+        MimeTypes.VIDEO_H265 -> "HEVC"
+        MimeTypes.VIDEO_AV1 -> "AV1"
+        MimeTypes.VIDEO_VP9 -> "VP9"
+        MimeTypes.VIDEO_MPEG2 -> "MPEG-2"
+        MimeTypes.AUDIO_AAC -> "AAC"
+        MimeTypes.AUDIO_AC3 -> "AC-3"
+        MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "E-AC-3"
+        MimeTypes.AUDIO_OPUS -> "Opus"
+        MimeTypes.AUDIO_MPEG -> "MP3"
+        MimeTypes.AUDIO_FLAC -> "FLAC"
+        MimeTypes.AUDIO_DTS -> "DTS"
+        else -> f.codecs ?: f.sampleMimeType?.substringAfter('/') ?: "—"
+    }
+
+    /** Bits per second as "4.2 Mbps" / "640 kbps". */
+    private fun bitrateLabel(bps: Int): String =
+        if (bps >= 1_000_000) String.format(java.util.Locale.US, "%.1f Mbps", bps / 1_000_000f)
+        else "${bps / 1000} kbps"
+
+    /**
+     * One read-only Info row: name on the left, value on the right (wraps to two
+     * lines when long). Skipped when [value] is blank. Focusable so the D-pad can
+     * scroll a long panel; focus is the same white pill as the menu rows.
+     */
+    private fun infoRow(labelRes: Int, value: String?) {
+        if (value.isNullOrBlank()) return
+        val row = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            isFocusable = true
+            isFocusableInTouchMode = true
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            background = pillBg(ROW_FILL)
+            addView(TextView(this@TvPlayerActivity).apply {
+                text = getString(labelRes)
+                tag = "label"
+                setTextColor(0x99FFFFFF.toInt())
+                textSize = 12.5f
+                maxLines = 1
+            })
+            addView(TextView(this@TvPlayerActivity).apply {
+                text = value
+                tag = "value"
+                setTextColor(android.graphics.Color.WHITE)
+                textSize = 13f
+                gravity = Gravity.END
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                ).apply { marginStart = dp(12) }
+            })
+            onFocusChangeListener = View.OnFocusChangeListener { v, has ->
+                v.background = pillBg(if (has) android.graphics.Color.WHITE else ROW_FILL)
+                v.findViewWithTag<TextView>("label")
+                    ?.setTextColor(if (has) 0x99000000.toInt() else 0x99FFFFFF.toInt())
+                v.findViewWithTag<TextView>("value")
+                    ?.setTextColor(if (has) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+            }
+        }
+        menuContent.addView(
+            row,
+            android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(3) },
+        )
+    }
+
+    /** Settings (⋯): aspect ratio, next episode, MegaSkip and the ± seek jumps. */
+    private fun openMoreMenu() = showMenu(btnMore) { buildMoreMenu() }
+
+    private fun rebuildMoreMenu() {
+        focusTarget = null
+        menuContent.removeAllViews()
+        buildMoreMenu()
+        menuContent.post { (focusTarget ?: firstFocusable(menuContent))?.requestFocus() }
+    }
+
+    private fun buildMoreMenu() {
+        menuTitle(getString(R.string.tv_menu_settings))
+        // Only when the video doesn't already fill the screen (else the toggle is a no-op).
+        if (btnAspectRatio.isVisible) {
+            navRow(getString(R.string.tv_aspect_ratio), aspectRatios[currentAspectRatio].first) {
+                changeAspectRatio()
+                rebuildMoreMenu()
+            }
+        }
+        if (currentIndex < episodeCount - 1) {
+            navRow(getString(R.string.tv_next_episode), episodeLabels.getOrNull(nextAutoplayIndex())) {
+                closeMenu()
+                loadEpisode(nextAutoplayIndex())
+            }
+        }
+        if (btnMegaskip.visibility == View.VISIBLE) {
+            navRow(getString(R.string.tv_skip_ahead), "+${megaSkipSecs}s") {
+                closeMenu()
+                seekBy(megaSkipSecs * 1000L)
+            }
+        }
+        if (seekButtonsEnabled) {
+            val secs = (seekButtonDurationMs / 1000L).coerceAtLeast(1L)
+            navRow(getString(R.string.tv_back_secs, secs.toInt()), null) { closeMenu(); seekBy(-seekButtonDurationMs) }
+            navRow(getString(R.string.tv_forward_secs, secs.toInt()), null) { closeMenu(); seekBy(seekButtonDurationMs) }
+        }
+    }
+
+    /** Playback speed — same popover as Quality / Audio & Subs. */
     private fun openSpeedMenu() = showMenu(btnSpeed) { buildSpeedMenu() }
 
     private fun buildSpeedMenu() {
@@ -2454,7 +3492,7 @@ class TvPlayerActivity : Activity() {
         showControls()
         focusZone = zone
         cancelAutoHide()
-        (if (zone == 1) btnQuality else btnEpisodes).requestFocus()
+        btnEpisodes.requestFocus()
     }
 
     private fun exitRow() {
@@ -2465,6 +3503,17 @@ class TvPlayerActivity : Activity() {
 
     // ── Key handling ─────────────────────────────────────────────────────────
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Pause sheet up: Back dismisses it; any other key drops it and acts normally.
+        if (pauseSheet.visibility == View.VISIBLE) {
+            if (isBack(event.keyCode)) {
+                if (event.action == KeyEvent.ACTION_UP) handleBack()
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                hidePauseSheet()
+                showControls()
+            }
+        }
         // Options menu open → native focus drives the D-pad. Back closes the menu
         // RIGHT HERE (consuming it).
         if (menuOpen) {
@@ -2476,7 +3525,7 @@ class TvPlayerActivity : Activity() {
         }
         // Skip pill focused: OK jumps past the interval; anything else leaves it
         // and is handled normally (so seeking/controls still work).
-        if (skipButton.isFocused) {
+        if (skipButton.isFocused || nextCard.isFocused) {
             val a = event.action
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
@@ -2523,17 +3572,20 @@ class TvPlayerActivity : Activity() {
 
             // ▼ : video → Skip pill (if up) else bottom row · top row → video.
             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (down) when (focusZone) {
-                    0 -> if (skipButton.visibility == View.VISIBLE) skipButton.requestFocus() else enterZone(2)
-                    1 -> exitRow()
+                if (down && focusZone == 0) {
+                    if (skipButton.visibility == View.VISIBLE) skipButton.requestFocus()
+                    else if (nextCard.visibility == View.VISIBLE) nextCard.requestFocus()
+                    else enterZone(2)
                 }
                 return true
             }
             // ▲ : video → top row · bottom row → Skip pill (if up) else video.
             KeyEvent.KEYCODE_DPAD_UP -> {
-                if (down) when (focusZone) {
-                    0 -> enterZone(1)
-                    2 -> if (skipButton.visibility == View.VISIBLE) { focusZone = 0; skipButton.requestFocus() } else exitRow()
+                if (down) {
+                    if (focusZone == 0) bumpControls()
+                    else if (skipButton.visibility == View.VISIBLE) { focusZone = 0; skipButton.requestFocus() }
+                    else if (nextCard.visibility == View.VISIBLE) { focusZone = 0; nextCard.requestFocus() }
+                    else exitRow()
                 }
                 return true
             }
@@ -2581,15 +3633,23 @@ class TvPlayerActivity : Activity() {
         }
     }
 
-    /**
-     * The TV-only preference selects renderer priority. Hardware-only remains
-     * the default; extension decoders are available only when explicitly
-     * selected, with either hardware-first (ON) or software-first (PREFER)
-     * ordering. Decoder fallback allows ExoPlayer to try the other renderer if
-     * the preferred decoder cannot initialize.
-     */
-    private fun renderersFactory(): RenderersFactory =
-        when (intent.getIntExtra(EXTRA_DECODER_MODE, DECODER_MODE_HARDWARE_ONLY)) {
+    private fun loadControl() = BufferPresets.loadControl(
+        intent.getIntExtra(EXTRA_BUF_MIN_MS, 0),
+        intent.getIntExtra(EXTRA_BUF_MAX_MS, 0),
+        intent.getIntExtra(EXTRA_BUF_BYTES, 0),
+        intent.getIntExtra(EXTRA_BUF_BACK_MS, 0),
+        maxHeapBytes = Runtime.getRuntime().maxMemory(),
+        startBufferMs = intent.getIntExtra(EXTRA_BUF_START_MS, 0),
+        rebufferMs = intent.getIntExtra(EXTRA_BUF_REBUFFER_MS, 0),
+    )
+
+    /** Hardware-first by default; explicit TV decoder choices keep their priority. */
+    // No-arg form kept for TvPlayerDecoderTest (reads the user's start mode).
+    @Suppress("unused")
+    private fun renderersFactory(): RenderersFactory = renderersFactory(startDecoderMode())
+
+    private fun renderersFactory(mode: Int): RenderersFactory =
+        when (mode) {
             DECODER_MODE_HARDWARE_FIRST -> NextRenderersFactory(this)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
                 .setEnableDecoderFallback(true)
@@ -2599,6 +3659,7 @@ class TvPlayerActivity : Activity() {
                 .setEnableDecoderFallback(true)
 
             else -> DefaultRenderersFactory(this)
+                .setEnableDecoderFallback(true)
         }
 
     private fun fmt(ms: Long): String {
@@ -2624,7 +3685,7 @@ class TvPlayerActivity : Activity() {
     }
 
     /** Hand the final position back so Flutter saves resume + Continue Watching. */
-    private fun reportAndFinish(playbackError: Boolean = false) {
+    private fun reportAndFinish(playbackError: Boolean = false, sourceLookupFailed: Boolean = false) {
         if (!reported) {
             reported = true
             val p = player
@@ -2633,6 +3694,7 @@ class TvPlayerActivity : Activity() {
                 .putExtra(RESULT_DURATION, (p?.duration ?: 0L).coerceAtLeast(0L))
                 .putExtra(RESULT_EP_INDEX, currentIndex)
                 .putExtra(RESULT_PLAYBACK_ERROR, playbackError)
+                .putExtra(RESULT_SOURCE_LOOKUP_FAILED, sourceLookupFailed)
             setResult(RESULT_OK, data)
         }
         finish()
@@ -2655,6 +3717,8 @@ class TvPlayerActivity : Activity() {
     // close an open menu, else hide the controls, else exit the player.
     private fun handleBack() {
         when {
+            pauseSheet.visibility == View.VISIBLE -> { hidePauseSheet(); bumpControls() }
+            switching && currentUrl == null -> reportAndFinish()
             menuPanel.visibility == View.VISIBLE && avMenuActive && avStack.isNotEmpty() -> popAvOrClose()
             menuPanel.visibility == View.VISIBLE -> closeMenu()
             controls.visibility == View.VISIBLE -> {
@@ -2678,6 +3742,8 @@ class TvPlayerActivity : Activity() {
         if (active === this) active = null
         super.onDestroy()
         handler.removeCallbacksAndMessages(null)
+        seekPreview?.close()
+        seekPreview = null
         try { loudness?.release() } catch (_: Exception) {}
         loudness = null
         player?.release()

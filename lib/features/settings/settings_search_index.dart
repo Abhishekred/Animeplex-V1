@@ -46,8 +46,12 @@ class SettingsLeaf {
   /// English search, while the localized [title] carries every other language.
   final String keywords;
 
-  bool matches(String q, AppLocalizations l10n) =>
-      '${title(l10n)} $keywords'.toLowerCase().contains(q);
+  static final _spacing = RegExp(r'[\s-]+');
+
+  bool matches(String q, AppLocalizations l10n) => '${title(l10n)} $keywords'
+      .toLowerCase()
+      .replaceAll(_spacing, ' ')
+      .contains(q.replaceAll(_spacing, ' '));
 }
 
 /// Every setting reachable one level below the category rows.
@@ -146,8 +150,18 @@ final settingsLeaves = <SettingsLeaf>[
   ),
   SettingsLeaf(
     LeafParent.playback,
+    (l) => l.showNextEpisodePopup,
+    keywords: 'up next card popup countdown',
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
+    (l) => l.nextEpisodeCountdown,
+    keywords: 'up next timer seconds delay countdown',
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
     (l) => l.autoSkipFillerEpisodes,
-    keywords: 'filler jikan',
+    keywords: 'filler tenrai',
   ),
   SettingsLeaf(
     LeafParent.playback,
@@ -206,6 +220,11 @@ final settingsLeaves = <SettingsLeaf>[
   ),
   SettingsLeaf(
     LeafParent.playback,
+    (l) => l.inAppMiniPlayer,
+    keywords: 'minimize dock pinch resize',
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
     (l) => l.autoPictureInPicture,
     keywords: 'pip floating window',
   ),
@@ -223,6 +242,11 @@ final settingsLeaves = <SettingsLeaf>[
     LeafParent.playback,
     (l) => l.orientationLock,
     keywords: 'rotate portrait landscape default player',
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
+    (l) => l.seekbarStyle,
+    keywords: 'wavy normal seek bar progress',
   ),
   SettingsLeaf(
     LeafParent.playback,
@@ -246,13 +270,13 @@ final settingsLeaves = <SettingsLeaf>[
   ),
   SettingsLeaf(
     LeafParent.playback,
-    (l) => l.videoBufferSize,
-    keywords: 'cache memory mb',
+    (l) => l.bufferAndCache,
+    keywords: 'buffer cache memory disk mb seconds minutes length size stall android player custom',
   ),
   SettingsLeaf(
     LeafParent.playback,
-    (l) => l.videoBufferLength,
-    keywords: 'cache seconds',
+    (l) => l.cacheNextEpisodeEarly,
+    keywords: 'cache next episode early 4-10s buffer',
   ),
   SettingsLeaf(
     LeafParent.playback,
@@ -293,6 +317,19 @@ final settingsLeaves = <SettingsLeaf>[
     LeafParent.playback,
     (l) => l.translateSubtitlesTo,
     keywords: 'subs language translate',
+  ),
+
+  SettingsLeaf(LeafParent.playback, (l) => l.tvDecoderMode),
+  SettingsLeaf(LeafParent.playback, (l) => l.autoPlayerFallback),
+  SettingsLeaf(
+    LeafParent.playback,
+    (l) => l.portraitVideoEdgeToEdge,
+    keywords: 'portrait video full width mini player',
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
+    (l) => l.ambientPlayer,
+    keywords: 'glow portrait',
   ),
 
   // Reading → ReaderSettingsScreen
@@ -397,7 +434,12 @@ final settingsLeaves = <SettingsLeaf>[
     keywords: 'novel pages scroll book',
   ),
 
+  SettingsLeaf(LeafParent.reader, (l) => l.showPageNumber),
+  SettingsLeaf(LeafParent.reader, (l) => l.mangaTranslationSettings),
+  SettingsLeaf(LeafParent.reader, (l) => l.mangaTranslationAppearance),
+
   // Interface → AppearanceScreen
+  SettingsLeaf(LeafParent.appearance, (l) => l.customColour),
   SettingsLeaf(
     LeafParent.appearance,
     (l) => l.materialYou,
@@ -422,13 +464,6 @@ final settingsLeaves = <SettingsLeaf>[
     LeafParent.appearance,
     (l) => l.animationStyle,
     keywords: 'transition motion',
-  ),
-  SettingsLeaf(
-    LeafParent.appearance,
-    (l) => l.homeRows,
-    keywords:
-        'home screen rows reorder hide customize arrangement sections '
-        'discover tracker continue watching',
   ),
 
   // Advanced → PrivacySettingsScreen

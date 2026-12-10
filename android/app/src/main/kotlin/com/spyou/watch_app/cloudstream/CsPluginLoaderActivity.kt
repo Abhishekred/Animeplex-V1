@@ -21,8 +21,8 @@ import java.io.File
 class CsPluginLoaderActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ExtensionDonationDialogs.install(supportFragmentManager)
         super.onCreate(savedInstanceState)
-        PhisherPopupGuard.attach(this)
         overridePendingTransition(0, 0)
         val paths = intent.getStringArrayExtra(EXTRA_PATHS) ?: emptyArray()
         val act = this

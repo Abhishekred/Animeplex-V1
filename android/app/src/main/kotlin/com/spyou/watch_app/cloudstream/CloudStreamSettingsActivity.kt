@@ -27,8 +27,8 @@ class CloudStreamSettingsActivity : AppCompatActivity() {
     private var dialogTookFocus = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ExtensionDonationDialogs.install(supportFragmentManager)
         super.onCreate(savedInstanceState)
-        PhisherPopupGuard.attach(this)
 
         val apiName = intent.getStringExtra(EXTRA_API_NAME)
         if (apiName == null) {

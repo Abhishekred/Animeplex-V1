@@ -1,0 +1,3 @@
+# Yuki brain configuration
+
+Add `GROQ_API_KEY` as an encrypted Worker secret on animeplex-yuki. Do not place keys in the APK, repository or logs. One valid Groq key is enough. The default model order is GPT-OSS 120B, Qwen 3.8 27B, GPT-OSS 20B. An optional `GROQ_MODEL` variable can prioritize one of those three. If Groq is unavailable, the existing optional Gemini configuration is tried, then Workers AI. No credentials are required for the existing Cloudflare fallback. Model/provider quotas still apply. Invalid credentials are not retried against other Groq models. Only chat text is sent to the brain, not microphone audio or account credentials. No voice output changes.

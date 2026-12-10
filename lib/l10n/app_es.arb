@@ -508,7 +508,7 @@
 	"cardsFadeInAsYouScroll": "Las tarjetas aparecen al hacer scroll",
 	"animationStyle": "Estilo de animación",
 	"turnOffMaterialYouToPickAColourYourself": "Desactiva Material You para elegir un color tú",
-	"downloadsZangetsu": "Downloads › AnimePlex",
+	"downloadsZangetsu": "Descargas › AnimePlex",
 	"removableDrive": "Unidad extraíble",
 	"chooseFolder": "Elegir carpeta…",
 	"resetToDefault": "Restablecer predeterminado",
@@ -1722,7 +1722,7 @@
 		}
 	},
 	"cloudBackupFailed": "La copia de seguridad en la nube falló. Comprueba que estás conectado a internet; si sigue fallando, es posible que el servicio de copia de seguridad en la nube aún no esté configurado.",
-	"savedToDownloadsZangetsu": "Guardado en Descargas › Zangetsu",
+	"savedToDownloadsZangetsu": "Guardado en Descargas › AnimePlex",
 	"restoreFailed": "Error al restaurar: {error}",
 	"@restoreFailed": {
 		"placeholders": {
@@ -2862,5 +2862,17 @@
 	"shaderTierHighHeavy": "GPU de gama alta: más pesada, más nítida",
 	"closeConfirmDoubleBackLabel": "Retroceda dos veces: pulse atrás dos veces para salir.",
 	"closeConfirmAskLabel": "Confirmación de cierre: pregunte antes de irse.",
-	"closeConfirmExitImmediatelyLabel": "Cierre directo: salida inmediata"
+	"closeConfirmExitImmediatelyLabel": "Cierre directo: salida inmediata",
+	"bufferSectionPrefetch": "Precarga de enlaces y caché previa",
+	"nextUpHeader": "A CONTINUACIÓN · {seconds}s",
+	"nextUpEpisodePrefix": "Ep {number}",
+	"nextEpisodeCountdown": "Cuenta regresiva del siguiente episodio",
+	"showNextEpisodePopup": "Mostrar aviso de siguiente episodio",
+	"remainingMinutesLeft": "quedan {minutes}m",
+	"remainingHoursMinutesLeft": "quedan {hours}h {minutes}m",
+	"remainingHoursLeft": "quedan {hours}h",
+	"continueSeasonEpisode": "S{season} E{episode}",
+	"seekbarStyle": "Estilo de la barra de progreso",
+	"seekbarStyleWavy": "Ondulado",
+	"seekbarStyleNormal": "Normal"
 }

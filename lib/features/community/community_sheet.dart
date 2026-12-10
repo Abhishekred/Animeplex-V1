@@ -8,6 +8,7 @@ import '../../core/app_mode.dart';
 import '../../core/di/injector.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import '../../core/tv/tv_alert_dialog.dart' show TvFocusClaim;
 import '../../core/tv/tv_list_focusable.dart';
 
 const _telegramUrl = 'https://t.me/ZangetsuStream';
@@ -20,7 +21,19 @@ const _seenKey = 'communitySheetSeen';
 /// independent of the per-id announcement system, so future announcements still
 /// show. Fire-and-forget; never throws (a welcome must not block startup).
 Future<void> maybeShowCommunitySheet(BuildContext context) async {
-  // Community welcome prompt disabled for AnimePlex.
+  try {
+    final box = Hive.isBoxOpen(_flagsBox)
+        ? Hive.box(_flagsBox)
+        : await openBoxSafely(_flagsBox);
+    if (box.get(_seenKey) == true) return;
+    if (!context.mounted) return;
+    await showCommunitySheet(context);
+    // Mark seen after it's shown; if the app is killed mid-sheet it may show
+    // once more next launch — acceptable, and safer than never showing it.
+    await box.put(_seenKey, true);
+  } catch (_) {
+    // Never break launch on the welcome sheet.
+  }
 }
 
 /// Show the community sheet directly (bypasses the seen-flag) — e.g. a future
@@ -38,8 +51,21 @@ Future<void> showCommunitySheet(BuildContext context) {
   );
 }
 
-class _CommunitySheet extends StatelessWidget {
+class _CommunitySheet extends StatefulWidget {
   const _CommunitySheet();
+
+  @override
+  State<_CommunitySheet> createState() => _CommunitySheetState();
+}
+
+class _CommunitySheetState extends State<_CommunitySheet> {
+  final FocusNode _firstNode = FocusNode(debugLabel: 'community-telegram');
+
+  @override
+  void dispose() {
+    _firstNode.dispose();
+    super.dispose();
+  }
 
   Future<void> _open(String url) async {
     final uri = Uri.tryParse(url);
@@ -54,7 +80,7 @@ class _CommunitySheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isTv = sl<AppMode>().isTv;
-    return SafeArea(
+    final sheet = SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 16, 24, 20),
@@ -131,6 +157,10 @@ class _CommunitySheet extends StatelessWidget {
         ),
       ),
     );
+    if (!isTv) return sheet;
+    // Home behind the sheet can mount autofocused rows late; keep the D-pad
+    // here so "Maybe later" stays reachable.
+    return TvFocusClaim(targets: [_firstNode], child: sheet);
   }
 
   Widget _linkButton(
@@ -160,7 +190,13 @@ class _CommunitySheet extends StatelessWidget {
     );
     if (!isTv) return button;
     // On TV the D-pad drives focus; TvFocusable handles OK-key activation.
-    return TvListFocusable( autofocus: autofocus, onTap: go, child: button);
+    // ExcludeFocus: one D-pad stop per button, always the one with the ring.
+    return TvListFocusable(
+      autofocus: autofocus,
+      focusNode: autofocus ? _firstNode : null,
+      onTap: go,
+      child: ExcludeFocus(child: button),
+    );
   }
 
   Widget _laterButton(BuildContext context, {required bool isTv}) {
@@ -171,6 +207,6 @@ class _CommunitySheet extends StatelessWidget {
           style: AppText.body.copyWith(color: AppColors.textTertiary)),
     );
     if (!isTv) return button;
-    return TvListFocusable( onTap: dismiss, child: button);
+    return TvListFocusable(onTap: dismiss, child: ExcludeFocus(child: button));
   }
 }

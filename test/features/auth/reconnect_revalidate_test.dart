@@ -1,10 +1,15 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:watch_app/core/appwrite/appwrite_service.dart';
+import 'package:get_it/get_it.dart';
+import 'package:watch_app/core/models/media_item.dart';
+import 'package:watch_app/core/playback/my_list.dart';
+import 'package:watch_app/core/playback/watch_history.dart';
+import 'package:watch_app/core/supabase/auth_user.dart';
+import 'package:watch_app/features/auth/reconnect.dart';
 import 'package:watch_app/core/supabase/supabase_service.dart';
 import 'package:watch_app/features/auth/auth_cubit.dart';
-import 'package:watch_app/features/auth/migration_bridge.dart';
 
 /// The startup session check cannot tell "your session expired" from "there was
 /// no network for a second", so a blink offline raises the Reconnect banner —
@@ -17,20 +22,10 @@ class _Sb implements SupabaseService {
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
-class _Aw implements AppwriteService {
-  @override
-  noSuchMethod(Invocation i) => super.noSuchMethod(i);
-}
-
-class _Bridge implements MigrationBridge {
-  @override
-  noSuchMethod(Invocation i) => super.noSuchMethod(i);
-}
-
 /// AuthCubit with the one network call stubbed — everything under test here is
 /// the guarding around it, not Supabase.
 class _Cubit extends AuthCubit {
-  _Cubit() : super(_Sb(), _Aw(), _Bridge());
+  _Cubit() : super(_Sb());
 
   int calls = 0;
   bool succeed = true;
@@ -47,7 +42,116 @@ class _Cubit extends AuthCubit {
   void flagIt() => emit(state.copyWith(needsReconnect: true));
 }
 
+class _SignedInCubit extends _Cubit {
+  _SignedInCubit() {
+    emit(
+      const AuthState(
+        status: AuthStatus.authenticated,
+        user: AuthUser(
+          id: 'test',
+          name: 'Viewer',
+          email: 'viewer@example.test',
+        ),
+      ),
+    );
+  }
+
+  int logouts = 0;
+
+  @override
+  bool get hasLiveSession => true;
+
+  @override
+  Future<void> logout() async => logouts++;
+}
+
+class _HistoryWithFailedUpload implements WatchHistory {
+  @override
+  List<HistoryEntry> all() => [
+    HistoryEntry(
+      sourceId: 'test',
+      showId: 'show',
+      showTitle: 'Test show',
+      showUrl: '',
+      category: 'anime',
+      episodeId: 'episode',
+      episodeNumber: 1,
+      episodeUrl: '',
+      position: Duration.zero,
+      duration: Duration.zero,
+      updatedAt: 1,
+    ),
+  ];
+
+  @override
+  Future<({int pushed, int failed})> pushAllLocalToCloud() async =>
+      (pushed: 0, failed: 1);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _EmptyList implements MyListStore {
+  @override
+  List<MediaItem> all() => const [];
+
+  @override
+  Future<({int pushed, int failed})> pushAllLocalToCloud() async =>
+      (pushed: 0, failed: 0);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
+  testWidgets('partial sync reports failure and blocks logout', (tester) async {
+    final auth = _SignedInCubit();
+    final sl = GetIt.instance
+      ..registerSingleton<AuthCubit>(auth)
+      ..registerSingleton<WatchHistory>(_HistoryWithFailedUpload())
+      ..registerSingleton<MyListStore>(_EmptyList());
+    addTearDown(sl.reset);
+    addTearDown(auth.close);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Column(
+              children: [
+                TextButton(
+                  onPressed: () => syncLibraryNow(context),
+                  child: const Text('Sync'),
+                ),
+                TextButton(
+                  onPressed: () => safeLogout(context),
+                  child: const Text('Log out'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Sync'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Library sync incomplete. Please try again.'),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Log out'));
+    await tester.pumpAndSettle();
+    expect(auth.logouts, 0);
+    expect(
+      find.text('Library backup incomplete. Please try again.'),
+      findsOneWidget,
+    );
+  });
+
   test('does nothing at all when the banner is not showing', () async {
     final c = _Cubit();
     await c.revalidateIfFlagged();

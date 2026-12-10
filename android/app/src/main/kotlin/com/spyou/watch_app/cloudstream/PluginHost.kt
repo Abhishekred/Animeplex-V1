@@ -124,7 +124,6 @@ class PluginHost(private val context: Context) {
 
     init {
         INSTANCE = this
-        PhisherPopupGuard.suppress(context)
         // Plugins reach for the global app context via CloudStreamApp; set it
         // before any plugin loads so requiresResources/settings plugins work.
         com.lagradost.cloudstream3.CloudStreamApp.setContext(context)
@@ -173,6 +172,7 @@ class PluginHost(private val context: Context) {
                 .addNetworkInterceptor(CfClearance.interceptor)
                 // Flags a challenge so the UI can offer a solve — see above.
                 .addNetworkInterceptor(cfChallengeInterceptor)
+                .addInterceptor(CloudStreamHlsFilter.responseCacheInterceptor)
             app.baseClient = Doh.apply(b, dnsChoice()).build()
             android.util.Log.i("PluginHost", "cs client ready, dns=${dnsChoice()}")
         }.onFailure {
@@ -296,9 +296,17 @@ class PluginHost(private val context: Context) {
             val loadError = runCatching {
                 if (instance is Plugin) instance.load(loadCtx) else instance.load()
             }.exceptionOrNull()
-            val registered = APIHolder.allProviders.any { it.sourcePlugin == fileId }
+            // The popup manager is bundled inside some Phisher98 .cs3s, not
+            // inside AnimePlex. Suppress only its own modal state; keep APIs
+            // and plugin initialization unchanged.
+            PhisherDonationBlocker.suppressManager(loader)
+            val registeredCount = APIHolder.allProviders.count { it.sourcePlugin == fileId }
+            val registered = registeredCount > 0
             if (loadError != null && !registered) throw loadError
+            apisAtLoad[fileId] = registeredCount
             loaded.add(file.absolutePath)
+            dormant.remove(fileId)
+            dormantApis.remove(fileId)
             // Remember Plugin instances so we can surface/invoke their own
             // settings UI (openSettings, set during load()) later.
             if (instance is Plugin) {
@@ -327,6 +335,7 @@ class PluginHost(private val context: Context) {
             // passes an activity) doesn't re-flag on some later failure.
             if (loadCtx === context && t.message?.contains("AppCompatActivity") == true) {
                 needsActivityLoad.add(file.absolutePath)
+                neededActivity.add(file.nameWithoutExtension)
             }
             Log.w(TAG, "loadPlugin failed for ${file.name}: ${t.message}")
             false
@@ -351,6 +360,164 @@ class PluginHost(private val context: Context) {
 
     fun loadAll(files: List<File>): Int = files.count { loadPlugin(it) }
 
+    // ── Lazy loading ────────────────────────────────────────────────────────
+    // Loading every installed plugin at launch opens and verifies ~100 dex files
+    // on every start. On a 1.5 GB Android TV that filled RAM and swap within a
+    // minute, froze the UI and got the app killed while on screen. Instead, the
+    // sources each plugin registered are remembered in [apiCacheFile]; at launch
+    // a plugin with a valid cache entry stays "dormant" (listed from the cache,
+    // not loaded) and is loaded the first time one of its sources is used.
+
+    /** Lazy loading is a TV-only memory fix; phones load every plugin eagerly. */
+    private val lazyEnabled: Boolean by lazy { com.spyou.watch_app.isTelevision(context) }
+
+    private val apiCacheFile: File by lazy { File(context.filesDir, "cs3_api_cache.json") }
+
+    /** Serializes on-demand loads: reads run on several threads at once. */
+    private val lazyLock = Any()
+
+    /** fileId -> plugin file, for plugins listed from the cache but not loaded. */
+    private val dormant = java.util.concurrent.ConcurrentHashMap<String, File>()
+
+    /** fileId -> the source maps (same shape as [installedApis]) a dormant plugin registers. */
+    private val dormantApis =
+        java.util.concurrent.ConcurrentHashMap<String, List<Map<String, Any?>>>()
+
+    /** fileId -> how many sources the plugin registered straight from load().
+     *  0 means it registers later from afterPluginsLoadedEvent, which fires once
+     *  per session, so such a plugin must always load eagerly. */
+    private val apisAtLoad = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** File ids that ever needed an activity-context retry; kept eager too. */
+    private val neededActivity =
+        java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /**
+     * Startup replacement for [loadAll]: plugins with a valid cache entry stay
+     * dormant, the rest (new, updated, or eager-only) load now. The caller then
+     * runs the activity retries and [firePluginsLoaded], and finally
+     * [saveApiCache] so the next launch can skip what loaded here.
+     */
+    fun prepareSources(files: List<File>): Int {
+        // Phones keep the original behaviour: load everything at launch.
+        if (!lazyEnabled) return loadAll(files)
+        val cache = readApiCache()
+        var loadedNow = 0
+        for (file in files) {
+            val id = file.nameWithoutExtension
+            if (loaded.contains(file.absolutePath)) continue
+            val entry = cache.optJSONObject(id)
+            val apis = entry?.optJSONArray("apis")
+            val valid = entry != null && apis != null && apis.length() > 0 &&
+                !entry.optBoolean("eager") &&
+                entry.optLong("size") == file.length() &&
+                entry.optLong("mtime") == file.lastModified()
+            if (valid) {
+                dormant[id] = file
+                dormantApis[id] = (0 until apis!!.length()).map { i ->
+                    val o = apis.getJSONObject(i)
+                    val types = o.optJSONArray("types")
+                    mapOf(
+                        "name" to o.optString("name"),
+                        "lang" to o.optString("lang"),
+                        "hasMainPage" to o.optBoolean("hasMainPage"),
+                        "types" to (0 until (types?.length() ?: 0)).map { types!!.getString(it) },
+                        "sourcePlugin" to id,
+                        "mainUrl" to o.optString("mainUrl"),
+                    )
+                }
+            } else if (loadPlugin(file)) {
+                loadedNow++
+                // Save as we go: if the system kills the app part-way through a
+                // big first load, the next launch still skips what got cached.
+                if (loadedNow % 10 == 0) saveApiCache(files)
+            }
+        }
+        Log.i(TAG, "prepareSources: ${files.size} plugins, $loadedNow loaded now, ${dormant.size} dormant")
+        return loadedNow
+    }
+
+    /** Writes the source list of every loaded plugin in [files] to the cache,
+     *  keeps entries of still-dormant plugins and drops files that are gone. */
+    fun saveApiCache(files: List<File>) {
+        if (!lazyEnabled) return
+        runCatching {
+            val old = readApiCache()
+            val out = JSONObject()
+            val byFile = APIHolder.allProviders.groupBy { it.sourcePlugin }
+            for (file in files) {
+                val id = file.nameWithoutExtension
+                if (dormant.containsKey(id)) {
+                    old.optJSONObject(id)?.let { out.put(id, it) }
+                    continue
+                }
+                if (!loaded.contains(file.absolutePath)) continue
+                val apis = org.json.JSONArray()
+                for (api in byFile[id].orEmpty()) {
+                    apis.put(
+                        JSONObject()
+                            .put("name", api.name)
+                            .put("lang", api.lang)
+                            .put("hasMainPage", api.hasMainPage)
+                            .put("types", org.json.JSONArray(api.supportedTypes.map { it.name }))
+                            .put("mainUrl", api.mainUrl),
+                    )
+                }
+                out.put(
+                    id,
+                    JSONObject()
+                        .put("size", file.length())
+                        .put("mtime", file.lastModified())
+                        .put("eager", (apisAtLoad[id] ?: 0) == 0 || neededActivity.contains(id))
+                        .put("apis", apis),
+                )
+            }
+            apiCacheFile.writeText(out.toString())
+        }.onFailure { Log.w(TAG, "saveApiCache failed: ${it.message}") }
+    }
+
+    /** The cache file as JSON, or an empty object when missing or unreadable. */
+    private fun readApiCache(): JSONObject =
+        runCatching { JSONObject(apiCacheFile.readText()) }.getOrElse { JSONObject() }
+
+    /** Loads the dormant plugin that owns [key] (any key shape [apiByName]
+     *  accepts). True when a plugin was loaded, so the lookup is worth retrying. */
+    private fun wakeFor(key: String): Boolean {
+        if (dormant.isEmpty()) return false
+        val sep = key.indexOf('\u0001')
+        val id = if (sep >= 0) {
+            key.substring(0, sep).takeIf { dormant.containsKey(it) }
+                ?: dormantIdByName(key.substring(sep + 1))
+        } else {
+            key.takeIf { dormant.containsKey(it) } ?: dormantIdByName(key)
+        } ?: return false
+        synchronized(lazyLock) {
+            val file = dormant[id] ?: return true // another thread just loaded it
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            val ok = loadPlugin(file)
+            if (!ok) {
+                // Couldn't load on demand: forget it for this session so every
+                // call doesn't retry; the next launch loads it eagerly.
+                dormant.remove(id)
+                dormantApis.remove(id)
+            }
+            Log.i(TAG, "lazy-loaded $id ok=$ok in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
+            return ok
+        }
+    }
+
+    /** The dormant plugin id whose cached sources include one named [name]. */
+    private fun dormantIdByName(name: String): String? =
+        dormantApis.entries.firstOrNull { (_, apis) -> apis.any { it["name"] == name } }?.key
+
+    /** Deletes dormant plugin files whose id matches, and forgets them. */
+    private fun dropDormant(matches: (String) -> Boolean) {
+        for (id in dormant.keys.filter(matches)) {
+            dormant.remove(id)?.let { runCatching { it.delete() } }
+            dormantApis.remove(id)
+        }
+    }
+
     // Resolve a source from the key Dart sends. Three key shapes are handled:
     //   1. "<fileId>\u0001<name>" — the bundle-safe key. One `.cs3` can register
     //      MANY sources under ONE file id (e.g. CNC Verse → Netflix, Disney, …),
@@ -359,6 +526,15 @@ class PluginHost(private val context: Context) {
     //   2. bare "<fileId>" — a unique file id (disambiguated same-named forks).
     //   3. bare "<name>" — legacy callers; name match.
     private fun apiByName(key: String): MainAPI? {
+        // An exact "<fileId>\u0001<name>" key whose plugin is still dormant must
+        // wake THAT plugin, not fall through to a same-named loaded source.
+        val sep0 = key.indexOf('\u0001')
+        if (sep0 >= 0 && dormant.containsKey(key.substring(0, sep0))) wakeFor(key)
+        return loadedApiByName(key) ?: if (wakeFor(key)) loadedApiByName(key) else null
+    }
+
+    /** [apiByName] over the plugins that are loaded right now. */
+    private fun loadedApiByName(key: String): MainAPI? {
         val sep = key.indexOf('\u0001')
         if (sep >= 0) {
             val sp = key.substring(0, sep)
@@ -524,6 +700,7 @@ class PluginHost(private val context: Context) {
         val providers = APIHolder.allProviders
         val before = synchronized(providers) { providers.toList() }
         instance.load(activity) // binds openSettings against the real activity
+        PhisherDonationBlocker.suppressManager(loader)
         synchronized(providers) {
             providers.filter { it !in before }.forEach { dup ->
                 providers.remove(dup)
@@ -548,11 +725,12 @@ class PluginHost(private val context: Context) {
                 "sourcePlugin" to api.sourcePlugin,
                 "mainUrl" to api.mainUrl,
             )
-        }
+        } + dormantApis.values.flatten()
 
-    /** The file ids ("internalName@version") of every currently-loaded plugin. */
+    /** The file ids ("internalName@version") of every installed plugin, loaded
+     *  or still dormant. */
     fun installedFileIds(): Set<String> =
-        APIHolder.allProviders.mapNotNull { it.sourcePlugin }.toSet()
+        APIHolder.allProviders.mapNotNull { it.sourcePlugin }.toSet() + dormant.keys
 
     /** Unregister + delete the cached `.cs3`s for a repo (by their file ids,
      * e.g. "VegaMovies@80"). Returns how many MainAPIs were removed. */
@@ -574,6 +752,7 @@ class PluginHost(private val context: Context) {
             loaded.remove(p)
         }
         fileNames.forEach { pluginsByFile.remove(it) }
+        dropDormant { fileNames.contains(it) }
         return removed
     }
 
@@ -605,6 +784,7 @@ class PluginHost(private val context: Context) {
             pluginsByFile.keys.filter { internalNames.contains(internalOf(it)) }
                 .forEach { pluginsByFile.remove(it) }
         }
+        dropDormant { internalNames.contains(internalOf(it)) }
         return removed
     }
 
@@ -637,6 +817,7 @@ class PluginHost(private val context: Context) {
         synchronized(pluginsByFile) {
             pluginsByFile.keys.filter { matches(it) }.toList().forEach { pluginsByFile.remove(it) }
         }
+        dropDormant { matches(it) }
         return removed
     }
 
@@ -855,6 +1036,12 @@ class PluginHost(private val context: Context) {
         @Volatile
         var job: kotlinx.coroutines.Job? = null
 
+        val startedAt: Long = android.os.SystemClock.elapsedRealtime()
+
+        /** Proxy URL per link, so every poll hands back the same one. */
+        val proxied: MutableMap<ExtractorLink, String> =
+            Collections.synchronizedMap(java.util.IdentityHashMap())
+
         /** The resolve stopped (finished, capped or cancelled) — no more links. */
         @Volatile
         var done = false
@@ -892,7 +1079,7 @@ class PluginHost(private val context: Context) {
                 "subtitles" to emptyList<Any?>(),
                 "done" to true,
             )
-        return sessionResult(session, done = session.done)
+        return sessionResult(session, apiByName(apiName), done = session.done)
     }
 
     /** Stops a resolve the viewer walked away from (back during "Finding…").
@@ -909,32 +1096,47 @@ class PluginHost(private val context: Context) {
     fun loadLinks(apiName: String, data: String, fast: Boolean = false): Map<String, Any?> {
         val empty = mapOf("sources" to emptyList<Any?>(), "subtitles" to emptyList<Any?>())
         val api = apiByName(apiName) ?: return empty
-        // A fresh session per call; any previous one for this episode is replaced
-        // (and its job cancelled) so a re-open never reads half-stale links.
         val key = "$apiName|$data"
-        val session = LinkSession()
-        synchronized(linkSessions) {
-            linkSessions.put(key, session)?.job?.cancel()
+        // A second call for the same episode while the first is still resolving
+        // (a prefetch then the real play, or a quick retry) used to REPLACE it and
+        // cancel its job. That tore down requests mid-flight and started them all
+        // again, doubling the load on the source — which is how a rate-limited
+        // site (XD Movies: HTTP 429 on every session) never got to answer. Share
+        // the running resolve instead; only a finished, failed or old one is replaced.
+        //
+        // Check, replace and launch happen under ONE lock so two simultaneous
+        // callers can't both start a resolve, and no caller can see a session
+        // whose job hasn't been set yet.
+        //
+        // The job runs on [linkScope], NOT inside the runBlocking below:
+        // runBlocking waits for its own children, so the early return the fast
+        // path needs would force a cancel — throwing away mirrors that were
+        // seconds away. Here the resolve simply carries on filling the session
+        // afterwards. Capped so a call that never finishes (the normal case for
+        // these plugins) can't run forever.
+        val session = synchronized(linkSessions) {
+            val existing = linkSessions[key]
+            if (existing != null && !existing.done && existing.job?.isActive == true &&
+                android.os.SystemClock.elapsedRealtime() - existing.startedAt < LINK_SESSION_REUSE_MS
+            ) {
+                existing
+            } else {
+                val fresh = LinkSession()
+                linkSessions.put(key, fresh)?.job?.cancel()
+                fresh.job = linkScope.launch {
+                    withTimeoutOrNull(LINK_SESSION_CAP_MS) {
+                        runCatching {
+                            api.loadLinks(data, false, { sf -> fresh.subs.add(sf) }, { el -> fresh.links.add(el) })
+                        }.onFailure {
+                            android.util.Log.w("PluginHost", "loadLinks failed for $apiName: $it", it)
+                        }
+                    }
+                    fresh.done = true
+                }
+                fresh
+            }
         }
         val links = session.links
-        val subs = session.subs
-
-        // Started on [linkScope], NOT inside the runBlocking below: runBlocking
-        // waits for its own children, so the early return the fast path needs
-        // would force a cancel — throwing away mirrors that were seconds away.
-        // Here the resolve simply carries on filling the session afterwards.
-        // Capped so a call that never finishes (the normal case for these
-        // plugins) can't run forever.
-        session.job = linkScope.launch {
-            withTimeoutOrNull(LINK_SESSION_CAP_MS) {
-                runCatching {
-                    api.loadLinks(data, false, { sf -> subs.add(sf) }, { el -> links.add(el) })
-                }.onFailure {
-                    android.util.Log.w("PluginHost", "loadLinks failed for $apiName: $it", it)
-                }
-            }
-            session.done = true
-        }
 
         runBlocking {
             val job = session.job
@@ -953,26 +1155,102 @@ class PluginHost(private val context: Context) {
                 job?.join() // wait for ALL servers (now bounded by the cap above)
             }
         }
-        return sessionResult(session, done = session.done)
+        return sessionResult(session, api, done = session.done)
     }
+
+    /**
+     * A plugin can ship its own request hook (`getVideoInterceptor`) that CloudStream's
+     * player runs on every stream request — Re:ANIME uses it to unscramble segments that
+     * are disguised as .png/.webp. Our players fetch on their own and never ran it, so
+     * such streams had no usable audio/video. For those links only, play through the
+     * on-device proxy with the hook attached. Plugins without a hook are untouched.
+     */
+    private fun playbackUrl(
+        session: LinkSession,
+        api: MainAPI?,
+        el: ExtractorLink,
+        headers: Map<String, String>,
+    ): Pair<String, Boolean> {
+        session.proxied[el]?.let { cached ->
+            val cachedIsHls = el.isM3u8 ||
+                (!el.isDash && el.audioTracks.isNotEmpty() && cached.endsWith(".m3u8", ignoreCase = true))
+            return cached to cachedIsHls
+        }
+        val hook = api?.let { runCatching { it.getVideoInterceptor(el) }.getOrNull() }
+        val videoUrl = if (hook != null) {
+            com.spyou.watch_app.ExternalStreamProxy.proxyUrl(el.url, headers, hook, onDevice = true)
+        } else {
+            el.url
+        }
+        val finalUrl = if (!el.isDash && el.audioTracks.isNotEmpty()) {
+            val audioPairs = el.audioTracks.mapIndexed { i, af ->
+                val audioHdrs = af.headers?.takeIf { it.isNotEmpty() }
+                    ?.let { enrichLinkHeaders(af.url, el.referer, it) }
+                val audioUrl = if (hook != null || audioHdrs != null) {
+                    com.spyou.watch_app.ExternalStreamProxy.proxyUrl(
+                        af.url,
+                        audioHdrs ?: headers,
+                        hook,
+                        onDevice = true,
+                    )
+                } else {
+                    af.url
+                }
+                audioUrl to "Audio ${i + 1}"
+            }
+            com.spyou.watch_app.HlsAudioMaster.build(videoUrl, audioPairs)
+                ?.let { com.spyou.watch_app.ExternalStreamProxy.staticPlaylistUrl(it, onDevice = true) }
+                ?: videoUrl
+        } else {
+            videoUrl
+        }
+        if (finalUrl != el.url) {
+            session.proxied[el] = finalUrl
+        }
+        val isHls = el.isM3u8 || finalUrl != videoUrl
+        return finalUrl to isHls
+    }
+
+    private fun probeMasterPlaylist(
+        url: String,
+        headers: Map<String, String>,
+    ): CloudStreamHlsFilter.MasterInfo? = runCatching {
+        val hb = okhttp3.Headers.Builder()
+        headers.forEach { (k, v) -> hb.add(k, v) }
+        val req = okhttp3.Request.Builder().url(url).headers(hb.build()).build()
+        val client = com.lagradost.cloudstream3.app.baseClient.newBuilder()
+            .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            val body = resp.body?.string() ?: return@runCatching null
+            CloudStreamHlsFilter.parseMaster(body, resp.request.url.toString())
+        }
+    }.getOrNull()
 
     /** Serialises a session's links + subtitles for the Flutter bridge. Shared by
      *  [loadLinks] and [polledLinks] so the two can never drift apart. */
-    private fun sessionResult(session: LinkSession, done: Boolean): Map<String, Any?> =
-        mapOf(
-            "sources" to session.links.toList().map { el ->
+    private fun sessionResult(session: LinkSession, api: MainAPI?, done: Boolean): Map<String, Any?> {
+        val collapsed = CloudStreamHlsFilter.collapseLinks(session.links.toList()) { candidate ->
+            val hdrs = enrichLinkHeaders(candidate.url, candidate.referer, candidate.headers)
+            probeMasterPlaylist(candidate.url, hdrs)
+        }
+        return mapOf(
+            "sources" to collapsed.map { el ->
                 // ClearKey-DRM sources (DrmExtractorLink — e.g. CNC/PlayzTV live
                 // channels' CENC/DASH streams) carry a key id + key. mpv can't
                 // decrypt DRM, so pass them through and let Dart route the source
                 // to the native ExoPlayer player (which does clearkey natively).
                 val drm = el as? com.lagradost.cloudstream3.utils.DrmExtractorLink
+                val hdrs = enrichLinkHeaders(el.url, el.referer, el.headers)
+                val (url, isHls) = playbackUrl(session, api, el, hdrs)
                 mapOf(
-                    "url" to el.url,
+                    "url" to url,
                     "name" to el.name,
                     "referer" to el.referer,
                     "quality" to el.quality,
-                    "headers" to enrichLinkHeaders(el.url, el.referer, el.headers),
-                    "isM3u8" to el.isM3u8,
+                    "headers" to hdrs,
+                    "isM3u8" to isHls,
                     "drmKid" to drm?.kid,
                     "drmKey" to drm?.key,
                 )
@@ -983,6 +1261,7 @@ class PluginHost(private val context: Context) {
             // batch (today's behaviour) simply ignore it.
             "done" to done,
         )
+    }
 
     // A real browser UA for mpv, matching what CloudStream's OkHttp already sends.
     // mpv would otherwise fetch with ffmpeg's default UA, which anti-leech CDNs 403.
@@ -1126,6 +1405,8 @@ class PluginHost(private val context: Context) {
             "plot" to plot,
             "year" to year,
             "type" to type?.name,
+            // Live channels play in the native player (DRM + live controls).
+            "live" to (this is LiveStreamLoadResponse || type == com.lagradost.cloudstream3.TvType.Live),
             "apiName" to apiName,
             "episodes" to episodes,
             "subCount" to subCount,
@@ -1189,6 +1470,8 @@ class PluginHost(private val context: Context) {
          *  after 70s), so the cap is what stops one browsing session leaving work
          *  running indefinitely. */
         private const val LINK_SESSION_CAP_MS = 60_000L
+        /** A resolve younger than this is shared by a repeat call, not restarted. */
+        private const val LINK_SESSION_REUSE_MS = 30_000L
         private const val LINK_SESSIONS_MAX = 4
     }
 }

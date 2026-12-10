@@ -13,6 +13,8 @@ import '../../core/mode/content_mode_cubit.dart';
 import '../../core/models/media_item.dart';
 import '../../core/anilist/anilist_service.dart';
 import '../../core/playback/category_store.dart';
+import '../../core/playback/playback_prefs.dart';
+import '../../core/profiles/profile_scope.dart';
 import '../../l10n/ui_strings.dart';
 import '../../core/ui/reveal_item.dart';
 import '../../core/ui/global_messenger.dart';
@@ -20,6 +22,7 @@ import '../../core/ui/anilist_custom_lists_sheet.dart';
 import '../../core/prefs/list_sort.dart';
 import '../../core/models/watch_status.dart';
 import '../../core/playback/my_list.dart';
+import '../../core/playback/series_groups.dart';
 import '../../core/stremio/stremio_library_badge.dart';
 import '../../core/stremio/stremio_ref.dart';
 import '../../core/playback/list_status_store.dart';
@@ -32,7 +35,12 @@ import '../../core/tracker/tracker_switch_prefs.dart';
 import 'tracker_switch_popup.dart';
 import '../../core/ui/buttons.dart';
 import '../../core/ui/list_status_sheet.dart';
+import '../../core/ui/placement_slide.dart';
+import 'animated_library_grid.dart';
+import '../../core/ui/disintegrating_poster.dart';
 import '../../core/ui/poster_card.dart';
+import '../../core/poster_source/custom_poster_prefs.dart';
+import '../../core/ui/series_stacked_cover.dart';
 import '../../core/models/provider_info.dart';
 import '../../core/ui/states.dart';
 import '../../core/ui/tracker_entry_sheet.dart';
@@ -41,11 +49,18 @@ import '../auth/auth_cubit.dart';
 import '../auth/auth_screens.dart';
 import '../detail/detail_screen.dart';
 import 'cubit/my_list_cubit.dart';
+import 'series_screen.dart';
 import 'cubit/tracker_list_cubit.dart';
+import 'arrange_tabs_screen.dart';
 import 'library_filter.dart';
 import 'library_tabs.dart';
 import 'my_list_screen_tv.dart';
 import 'search_screen.dart';
+
+/// How much smaller a grouped-series card renders than a normal poster, so
+/// the fanned side peeks have margin to show inside the cell instead of
+/// overflowing it and getting clipped by the grid.
+const double _stackedCoverScale = 0.85;
 
 /// My List — one library the user browses by source (their own saved list plus
 /// each connected tracker) via a segmented control, and by status via tabs.
@@ -83,7 +98,11 @@ class MyListScreen extends StatelessWidget {
     return MultiBlocProvider(
       providers: [
         BlocProvider(
-          create: (_) => MyListCubit(sl<MyListStore>(), sl<ListStatusStore>()),
+          create: (_) => MyListCubit(
+            sl<MyListStore>(),
+            sl<ListStatusStore>(),
+            sl<SeriesGroupStore>(),
+          ),
         ),
         BlocProvider(
           create: (_) {
@@ -124,6 +143,8 @@ class _MyListView extends StatefulWidget {
 
 class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
   late WatchStatus? _statusFilter = widget.initialStatus; // null = All
+  // Until a tab is tapped, the first tab (Watching by default) is on screen.
+  bool _pickedTab = false;
 
   /// Selected AniList custom list, or null. Separate from [_categoryFilter]:
   /// that one is ours and local, this one is AniList's own and lives on their
@@ -159,6 +180,73 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
   ContentMode _kind = sl<ContentModeCubit>().state;
   bool _sortDesc = ListSortPrefs.descending;
   VoidCallback? _shuffleAction;
+
+  /// Keys (plain `sourceId::id`) of own-list posters currently crumbling.
+  /// The entry stays in the cubit state while it animates and is only
+  /// removed from the store in [_commitExiting] — same shape as Nuvio's
+  /// exiting-retention, so the ash plays in place instead of the grid
+  /// snapping shut under the closing sheet.
+  final _exiting = <String>{};
+  final _pendingCommits = <String, Future<void> Function()>{};
+
+  /// Keys committed but not yet confirmed gone by the cubit's reload. The
+  /// grid hides these the instant the commit starts, so the slot glides shut
+  /// the moment the ash ends — instead of flashing the poster (or a hole)
+  /// until the reload lands, which on tracker tabs is a network round-trip
+  /// away. Unhidden by the rule in [_grid] the moment the key is back with
+  /// no commit in flight (re-added).
+  final _gone = <String>{};
+
+  /// Identity for the exiting set. Plain `sourceId::id` — the set only lives
+  /// for the 1.5s of the animation inside one profile's grid, so it needs a
+  /// stable string, not the store's profile-scoped key (which would also
+  /// drag the service locator into every cell build).
+  String _entryKey(MyListEntry e) => '${e.item.sourceId}::${e.item.id}';
+
+  /// Long-press → Remove now plays the Thanos dissolve on the poster, then
+  /// commits the exact removal the sheet used to do immediately.
+  Future<void> _animatedRemove(
+    MyListEntry entry,
+    Future<void> Function() commit,
+  ) async {
+    final key = _entryKey(entry);
+    if (_exiting.contains(key)) {
+      await commit();
+      return;
+    }
+    _exiting.add(key);
+    _pendingCommits[key] = commit;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _commitExiting(String key) async {
+    // Belt-and-braces against double commits (the store write also syncs to
+    // the tracker over the network): without a pending commit this key
+    // already went through.
+    final commit = _pendingCommits[key];
+    if (commit == null) return;
+    _exiting.remove(key);
+    // Hide the slot NOW — the neighbours glide shut while the store (and
+    // the tracker's network refresh) catch up.
+    _gone.add(key);
+    safeRebuild(this);
+    try {
+      await commit();
+    } catch (e) {
+      // Remote (tracker) removes can fail offline — the entry never left the
+      // store, so it slides back in and the user gets told instead of
+      // watching it vanish and reappear.
+      _gone.remove(key);
+      _pendingCommits.remove(key);
+      if (!mounted) return;
+      safeRebuild(this);
+      showGlobalSnack(context.l10n.removeFailed(e.toString()));
+      return;
+    }
+    _pendingCommits.remove(key);
+    // No rebuild needed: the entry is already hidden by _gone, and the
+    // cubit's reload drops it for good (pruning _gone in _grid on the way).
+  }
 
   ListSort _sortFor({required bool isMyList}) {
     final chosen = _sort;
@@ -208,6 +296,13 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _categoryCounts?.store.revision.removeListener(_onCategoriesChanged);
+    // Screen popped mid-dissolve: the delete was already confirmed, so commit
+    // instead of resurrecting the item on the way back in.
+    for (final commit in _pendingCommits.values) {
+      unawaited(commit());
+    }
+    _pendingCommits.clear();
+    _exiting.clear();
     _searchController.dispose();
     super.dispose();
   }
@@ -365,15 +460,14 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
         // Pinned screens name their tracker; the open screen follows the
         // switcher instead (cubit tracker or the own list).
         final pinned = widget.pinnedTracker;
-        final active =
-            pinned ?? context.read<TrackerListCubit>().state.tracker;
+        final active = pinned ?? context.read<TrackerListCubit>().state.tracker;
         // Opened for one tracker: name it. Saying "Library / My List + 3
         // trackers" on a screen showing only AniList was just wrong.
         // Whose list this is: the account name earns its place here, where the
         // avatar did not — it says the same thing in less space and reads.
         final who = active?.viewerName;
         final title = active == null
-            ? 'Zangetsu List'
+            ? 'AnimePlex List'
             : (who == null || who.isEmpty
                   ? active.displayName
                   : '${active.displayName} · $who');
@@ -555,6 +649,54 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
             );
           },
         ),
+        // Tracker lists only: the own list carries no watched counts,
+        // so there is nothing to count down and the toggle hides itself.
+        if (!isMyList)
+          Builder(
+            builder: (menuContext) {
+              final showBehind = sl<PlaybackPrefs>().posterBehindBadge;
+              return MenuItemButton(
+                onPressed: () => unawaited(
+                  sl<PlaybackPrefs>().setPosterBehindBadge(!showBehind),
+                ),
+                leadingIcon: showBehind
+                    ? Icon(
+                        Icons.check_rounded,
+                        color: AppColors.accent,
+                        size: 18,
+                      )
+                    : const SizedBox(width: 18),
+                child: Text(menuContext.l10n.newEpisodeBadges),
+              );
+            },
+          ),
+        if (isMyList)
+          MenuItemButton(
+            onPressed: () async {
+              final mode = _selectedKind(context);
+              final entries = context.read<MyListCubit>().state;
+              final counts =
+                  _categoryCounts?.forEntries(entries, mode) ??
+                  const <String, int>{};
+              final categories = (_cats?.all() ?? const <ListCategory>[])
+                  .where(_categoryFitsKind(counts))
+                  .toList();
+              final profileId = _cats?.profileId ?? kDefaultProfileId;
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ArrangeTabsScreen(
+                    reading: mode.isReading,
+                    categories: categories,
+                    profileId: profileId,
+                  ),
+                ),
+              );
+              if (mounted) setState(() {});
+            },
+            style: _libraryMenuItemStyle(),
+            leadingIcon: const Icon(Icons.swap_horiz_rounded, size: 18),
+            child: const Text('Arrange tabs'),
+          ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Divider(color: AppColors.hairline, height: 1),
@@ -908,7 +1050,10 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
                   alignment: Alignment(
                     kinds.length == 1
                         ? 0
-                        : -1 + 2 * (kinds.indexOf(selected) / (kinds.length - 1)),
+                        : -1 +
+                              2 *
+                                  (kinds.indexOf(selected) /
+                                      (kinds.length - 1)),
                     0,
                   ),
                   child: Container(
@@ -964,31 +1109,39 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
   Widget _myListBody(BuildContext context) {
     return BlocBuilder<MyListCubit, List<MyListEntry>>(
       builder: (context, entries) {
-        if (entries.isEmpty) _shuffleAction = null;
-        final child = entries.isEmpty
-            ? _empty(context)
-            : _grid(
-                context,
-                entries,
-                onTap: (item) => _openItem(context, item),
-                onMore: (entry) =>
-                    showListStatusSheet(context, item: entry.item),
-              );
+        if (entries.isEmpty) {
+          _shuffleAction = null;
+          final empty = _empty(context);
+          return RefreshIndicator(
+            color: AppColors.accent,
+            backgroundColor: AppColors.surface,
+            onRefresh: () => sl<MyListStore>().pullFromCloud(),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                SizedBox(
+                  height: MediaQuery.of(context).size.height * 0.6,
+                  child: empty,
+                ),
+              ],
+            ),
+          );
+        }
+        final grid = _grid(
+          context,
+          entries,
+          onTap: (item) => _openItem(context, item),
+          onMore: (entry) => showListStatusSheet(
+            context,
+            item: entry.item,
+            onRemove: (item, commit) => _animatedRemove(entry, commit),
+          ),
+        );
         return RefreshIndicator(
           color: AppColors.accent,
           backgroundColor: AppColors.surface,
           onRefresh: () => sl<MyListStore>().pullFromCloud(),
-          child: entries.isEmpty
-              ? ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  children: [
-                    SizedBox(
-                      height: MediaQuery.of(context).size.height * 0.6,
-                      child: child,
-                    ),
-                  ],
-                )
-              : child,
+          child: grid,
         );
       },
     );
@@ -1032,6 +1185,7 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
                   tmdbIsTv: entry.tmdbIsTv,
                   customLists: entry.customLists,
                   isPrivate: entry.isPrivate,
+                  onRemove: (item, commit) => _animatedRemove(entry, commit),
                   onFind: () => _openTrackerItem(context, entry.item),
                   onChanged: () => context.read<TrackerListCubit>().refresh(),
                 ),
@@ -1067,6 +1221,27 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
     void Function(MyListEntry)? onMore,
   }) {
     final cellW = _cellW(context);
+    // Optimistic hiding (see _gone): a committed key stays hidden until the
+    // reload confirms it; a key back in the list with no commit in flight was
+    // re-added — show it again at once. Mutating the set here triggers no
+    // rebuild; it only narrows the hidden set toward correctness for this
+    // frame, and the next build recomputes from scratch.
+    //
+    // Fast path: with nothing hidden the cubit's own list passes straight
+    // through, so identity-based caches below (category counts) keep hitting
+    // instead of recomputing on every rebuild.
+    var live = entries;
+    if (_gone.isNotEmpty) {
+      _gone.removeWhere(
+        (k) => libraryKeyVisible(
+          commitInFlight: _pendingCommits.containsKey(k),
+          presentInStore: entries.any((e) => _entryKey(e) == k),
+        ),
+      );
+      if (_gone.isNotEmpty) {
+        live = entries.where((e) => !_gone.contains(_entryKey(e))).toList();
+      }
+    }
     // Fixed tab order (All is prepended in _statusTabs): Watching first, then
     // Plan to Watch, Completed, Paused, Dropped — regardless of enum order.
     const tabOrder = [
@@ -1087,7 +1262,7 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
     // tabs is seeing all three without leaving the mode you're browsing in.
     // A tracker screen has no tabs and keeps following the app mode.
     final mode = _selectedKind(context);
-    final modeEntries = entries
+    final modeEntries = live
         .where((e) => mode.matchesProvider(e.item.type))
         .toList();
 
@@ -1100,7 +1275,7 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
     final trackerState = context.read<TrackerListCubit>().state;
     final isMyList = trackerState.isMyList;
     final categoryCounts = isMyList
-        ? (_categoryCounts?.forEntries(entries, mode) ?? const <String, int>{})
+        ? (_categoryCounts?.forEntries(live, mode) ?? const <String, int>{})
         : const <String, int>{};
 
     // The account's own list names first — a list created but not yet filled
@@ -1117,7 +1292,7 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
     // One entry per tab, in the order the row draws them. Each carries its own
     // test rather than a shared filter field, so the pages can live side by
     // side in a TabBarView and be swiped between.
-    final views = <LibraryTab>[
+    final builtViews = <LibraryTab>[
       LibraryTab(
         id: 'all',
         label: context.l10n.all,
@@ -1127,15 +1302,12 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
       for (final st in presentStatuses)
         LibraryTab(
           id: 'status:${st.name}',
-          label: shortLabelFor(
-            st,
-            reading: mode.isReading,
-          ),
+          label: shortLabelFor(st, reading: mode.isReading),
           count: modeEntries.where((e) => e.status == st).length,
           test: (e) => e.status == st,
         ),
-      // User-made categories come after the statuses, in their own order.
-      // Long-press one to rename, delete or reorder it.
+      // User-made categories follow the statuses by default.
+      // Long-press one to rename or delete it.
       //
       // Only the ones that mean something for the kind on screen: a category
       // is not tied to a kind, so one made under Streaming used to appear
@@ -1164,6 +1336,16 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
             test: (e) => e.customLists.contains(name),
           ),
     ];
+    final views = isMyList
+        ? orderLibraryTabs(
+            builtViews,
+            (t) => t.id,
+            profileId: _cats?.profileId ?? kDefaultProfileId,
+          )
+        : builtViews;
+    final selectedId = (_pickedTab || widget.initialStatus != null || !isMyList)
+        ? _selectedTabId
+        : views.first.id;
 
     // The + creates a list on the AniList account; on My List it makes a local
     // category. Same gesture, different home. Parked beside the row rather
@@ -1175,7 +1357,7 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
               ? () => _createAniListList(context, tracker)
               : null);
     final selectedView = views.firstWhere(
-      (view) => view.id == _selectedTabId,
+      (view) => view.id == selectedId,
       orElse: () => views.first,
     );
     final shuffleCandidates = modeEntries
@@ -1195,12 +1377,15 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
 
     return LibraryTabs(
       tabs: views,
-      selectedId: _selectedTabId,
+      selectedId: selectedId,
       onSelected: _selectTab,
       onAdd: onAdd,
       bodyFor: (view) {
+        final filtered = modeEntries
+            .where((e) => view.test(e) && _matchesQuery(e))
+            .toList();
         final shown = sortLibrary(
-          modeEntries.where((e) => view.test(e) && _matchesQuery(e)).toList(),
+          filtered,
           _sortFor(isMyList: isMyList),
           _sortDesc,
         );
@@ -1210,8 +1395,17 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
             message: myListFilteredEmptyMessage(context.l10n, mode),
           );
         }
-        return GridView.builder(
+        // Animated membership: the grid flips to its final layout the moment
+        // the commit lands, and every moved card glides from its old slot —
+        // same-row neighbours slide horizontally, row-boundary ones
+        // diagonally. No exit widget, no fade: a collapsing slot can't move
+        // a full row by itself, and anything visible there read as the card
+        // flashing back. Resorting still snaps — the key below remounts the
+        // grid, exactly like today's instant grid.
+        return AnimatedLibraryGrid<MyListEntry>(
           key: ValueKey('${view.id}|${_sort?.name}|$_sortDesc'),
+          items: shown,
+          keyOf: _entryKey,
           // Bottom: clear the floating dock, which overlays content
           // (extendBody reserves it no space of its own).
           padding: EdgeInsets.fromLTRB(
@@ -1221,45 +1415,114 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
             MediaQuery.paddingOf(context).bottom,
           ),
           physics: const AlwaysScrollableScrollPhysics(),
-          cacheExtent: 800,
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: posterGridColumns(context),
             childAspectRatio: posterGridAspect(context),
             crossAxisSpacing: 12,
             mainAxisSpacing: 16,
           ),
-          itemCount: shown.length,
-          itemBuilder: (context, i) {
-            final entry = shown[i];
+          itemBuilder: (context, i, entry, slide) {
+            // Keyed by entry: the whole card (image element included) travels
+            // to its new slot instead of a fresh card remounting there with
+            // a fade-in. findChildIndexCallback on the grid makes the match.
             return RevealItem(
+              key: ValueKey('cell:${_entryKey(entry)}'),
               index: i,
-              child: PosterCard(
-                title: entry.item.title,
-                logoItem: entry.item,
-                topRightBadge:
-                    isMyList && entry.item.sourceId == stremioSourceId
-                    ? const StremioLibraryBadge()
-                    : entry.isPrivate
-                    ? const PrivateTrackerBadge()
-                    : null,
-                imageUrl: entry.item.cover,
-                wideImageUrl: entry.item.banner,
-                genres: entry.item.genres,
-                isAdult: entry.item.isAdult,
-                progressBadge: entry.progress == null
-                    ? null
-                    : '${entry.item.type == ProviderType.manga || entry.item.type == ProviderType.novel ? 'Ch' : 'EP'} ${entry.progress}',
-                headers: entry.item.coverHeaders,
-                cellWidth: cellW,
-                onTap: () => onTap(entry.item),
-                // Long-press opens the per-card edit sheet (own list →
-                // status/remove; tracker → the tracker editor).
-                onLongPress: onMore == null ? null : () => onMore(entry),
+              child: _posterCell(
+                entry,
+                slide: slide,
+                onTap: onTap,
+                onMore: onMore,
+                cellW: cellW,
+                isMyList: isMyList,
               ),
             );
           },
         );
       },
+    );
+  }
+
+  /// One library poster with its Thanos wrapper. The placement [slide] goes
+  /// INSIDE the RevealItem above (applied by the caller): wrapping outside
+  /// would destroy the entrance state and every moved card would replay its
+  /// fade-in — which reads exactly like appearing out of nowhere. The slide
+  /// is always mounted (zero travel when still) so the subtree shape never
+  /// changes and the cached image never remounts.
+  Widget _posterCell(
+    MyListEntry entry, {
+    required SlideSpec slide,
+    required void Function(MediaItem) onTap,
+    required void Function(MyListEntry)? onMore,
+    required double cellW,
+    required bool isMyList,
+  }) {
+    final exitingKey = _entryKey(entry);
+    final exiting = _exiting.contains(exitingKey);
+    // A stacked card needs margin inside the cell for the rotated side
+    // peeks to show — at full cell size the front poster leaves none, so
+    // the peeks were overflowing the cell and getting clipped by the grid.
+    // Shrinking the whole ensemble (front card AND cellWidth together, so
+    // text/badge sizing inside PosterCard stays consistent) opens that
+    // margin up.
+    final stacked = entry is SeriesCardEntry && entry.memberItems.length > 1;
+    final effectiveCellW = stacked ? cellW * _stackedCoverScale : cellW;
+    final card = PosterCard(
+      title: entry.item.title,
+      logoItem: entry.item,
+      surface: CustomPosterSurface.library,
+      topLeftBadge: behindLabel(entry, context.l10n.comingSoonShort),
+      topRightBadge: entry is SeriesCardEntry
+          ? null
+          : isMyList && entry.item.sourceId == stremioSourceId
+          ? const StremioLibraryBadge()
+          : entry.isPrivate
+          ? const PrivateTrackerBadge()
+          : null,
+      imageUrl: entry.item.cover,
+      wideImageUrl: entry.item.banner,
+      genres: entry.item.genres,
+      isAdult: entry.item.isAdult,
+      progressBadge: entry.progress == null
+          ? null
+          : '${entry.item.type == ProviderType.manga || entry.item.type == ProviderType.novel ? 'Ch' : 'EP'} ${entry.progress}',
+      headers: entry.item.coverHeaders,
+      cellWidth: effectiveCellW,
+      onTap: () => entry is SeriesCardEntry
+          ? Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => SeriesScreen(
+                  group: entry.group,
+                  members: entry.memberItems,
+                ),
+              ),
+            )
+          : onTap(entry.item),
+      // Long-press opens the per-card edit sheet (own list →
+      // status/remove; tracker → the tracker editor).
+      onLongPress: onMore == null ? null : () => onMore(entry),
+    );
+    final visual = stacked
+        ? Center(
+            child: FractionallySizedBox(
+              widthFactor: _stackedCoverScale,
+              heightFactor: _stackedCoverScale,
+              child: SeriesStackedCover(
+                covers: entry.memberItems,
+                child: card,
+              ),
+            ),
+          )
+        : card;
+    return PlacementSlide(
+      from: slide.from,
+      duration: slide.duration,
+      onDone: slide.unplace,
+      child: DisintegratingPoster(
+        disintegrating: exiting,
+        onDisintegrated: () => _commitExiting(exitingKey),
+        child: visual,
+      ),
     );
   }
 
@@ -1284,6 +1547,7 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
 
   void _selectTab(String id) {
     setState(() {
+      _pickedTab = true;
       _statusFilter = null;
       _categoryFilter = null;
       _customListFilter = null;
@@ -1311,13 +1575,14 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
   /// a lot of them — took the search fallback despite having an `al:` id the
   /// catalogue resolves perfectly well.
   void _openTrackerItem(BuildContext context, MediaItem stub) {
+    final tracker = context.read<TrackerListCubit>().state.tracker;
     final item = playableTrackerItem(
       stub,
       // Saved from here, it stays this tracker's title.
-      savedFrom: widget.pinnedTracker?.displayName,
+      savedFrom: tracker?.displayName,
     );
     if (item != null) {
-      _openItem(context, prefer: _providerOf(widget.pinnedTracker), item);
+      _openItem(context, prefer: _providerOf(tracker), item);
       return;
     }
     Navigator.of(context).push(

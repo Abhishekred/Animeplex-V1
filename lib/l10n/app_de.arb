@@ -1722,7 +1722,7 @@
 		}
 	},
 	"cloudBackupFailed": "Die Cloud-Sicherung ist fehlgeschlagen. Überprüfen Sie Ihre Internetverbindung. Sollte die Sicherung weiterhin fehlschlagen, ist der Cloud-Speicher möglicherweise noch nicht eingerichtet.",
-	"savedToDownloadsZangetsu": "Unter Downloads gespeichert › Zangetsu",
+	"savedToDownloadsZangetsu": "Unter Downloads gespeichert › AnimePlex",
 	"restoreFailed": "Wiederherstellung fehlgeschlagen: {error}",
 	"@restoreFailed": {
 		"placeholders": {
@@ -2862,5 +2862,17 @@
 	"shaderTierHighHeavy": "High-End-GPU – schwerer, schärfste",
 	"closeConfirmDoubleBackLabel": "Zurück – zweimal die Zurück-Taste drücken, um das Programm zu beenden",
 	"closeConfirmAskLabel": "Abschlussbestätigung – vor dem Verlassen des Hauses nachfragen.",
-	"closeConfirmExitImmediatelyLabel": "Direkt schließen – sofort verlassen"
+	"closeConfirmExitImmediatelyLabel": "Direkt schließen – sofort verlassen",
+	"bufferSectionPrefetch": "Vorabruf & Pre-Caching",
+	"nextUpHeader": "ALS NÄCHSTES · {seconds}s",
+	"nextUpEpisodePrefix": "Ep {number}",
+	"nextEpisodeCountdown": "Countdown für nächste Folge",
+	"showNextEpisodePopup": "„Nächste Folge“-Popup anzeigen",
+	"remainingMinutesLeft": "noch {minutes}m",
+	"remainingHoursMinutesLeft": "noch {hours}h {minutes}m",
+	"remainingHoursLeft": "noch {hours}h",
+	"continueSeasonEpisode": "S{season} E{episode}",
+	"seekbarStyle": "Stil der Suchleiste",
+	"seekbarStyleWavy": "Wellig",
+	"seekbarStyleNormal": "Normal"
 }

@@ -1,9 +1,6 @@
 import 'dart:io';
-import 'dart:convert';
-import 'package:crypto/crypto.dart';
 import 'package:watch_app/core/hive/safe_box.dart';
 
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:hive/hive.dart';
 import 'package:open_filex/open_filex.dart';
@@ -11,7 +8,11 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-/// A newer release found on GitHub.
+import 'apk_parts.dart';
+
+export 'apk_parts.dart' show UpdatePart, MultipartUpdate;
+
+/// A newer release explicitly published from the AnimePlex Admin dashboard.
 class UpdateInfo {
   const UpdateInfo({
     required this.version,
@@ -20,14 +21,14 @@ class UpdateInfo {
     required this.assetName,
     required this.apkSize,
     this.isPrerelease = false,
-    this.mandatory = false,
-    this.sha256 = '',
+    this.isMandatory = false,
+    this.parts = const <UpdatePart>[],
   });
 
   /// Normalised version, e.g. "1.3.0".
   final String version;
 
-  /// Release notes (the GitHub release body).
+  /// Release notes set by the AnimePlex release manager.
   final String notes;
 
   /// Direct download URL of the chosen .apk asset.
@@ -36,114 +37,208 @@ class UpdateInfo {
   /// File name of the chosen asset (shown while downloading).
   final String assetName;
 
-  /// Expected byte size of the asset (from the GitHub API), used to verify the
+  /// Expected byte size entered by the admin, used to verify the
   /// download completed intact. 0 when unknown.
   final int apkSize;
 
-  /// True when the admin release belongs to the beta channel.
+  /// Upload-only: download, verify and join these pieces before installation.
+  final List<UpdatePart> parts;
+
+  /// True when the admin published this release on the beta channel.
   final bool isPrerelease;
-  final bool mandatory;
-  final String sha256;
+
+  /// Admin-marked required release; hide the optional version-skip action.
+  final bool isMandatory;
 }
 
-/// In-app updater: checks published releases from the AnimePlex admin API,
-/// compares versions, downloads the APK and opens the Android installer.
+/// Update feed controlled exclusively through the AnimePlex Admin dashboard.
+/// No GitHub Releases are checked or announced automatically. Draft and paused
+/// releases are invisible via Supabase row-level security.
 class UpdateService {
-  static const String _releasesUrl =
-      'https://animeplex-admin-control.vercel.app/api/app/releases';
+  static const String fallbackRepositoryUrl =
+      'https://github.com/Abhishekred/Animeplex-V1';
   static const String _boxName = 'updates';
   static const String _skipKey = 'skippedVersion';
   static const String _betaKey = 'betaOptIn';
 
+  // Separate public update feed: the app's login Supabase can use a DIFFERENT
+  // project, VPS auth route or be temporarily uninitialized. Never query
+  // release metadata through Supabase.instance.client.
+  static const String _feedBaseUrl =
+      'https://iwiujqjipotwvigvaaid.supabase.co/rest/v1';
+  // Public publishable key: safe to ship in the client; RLS only exposes
+  // published release metadata. Do NOT use a service-role key here.
+  static const String _feedPublishableKey = 'sb_publishable_A436wPL9-Bfc6mg4dtUkQQ_2WLkfY9t';
+
   final Dio _dio = Dio();
 
-  /// Query the AnimePlex admin API. Returns an [UpdateInfo] when it is
-  /// newer than the installed version (and, when [respectSkip] is true, not the
-  /// version the user chose to skip). Returns null on no-update or any error —
-  /// callers must treat null as "nothing to do" (never throws).
-  Future<UpdateInfo?> checkForUpdate({bool respectSkip = false}) async {
-    try {
-      final beta = await betaOptIn();
-      final release = await _latestAdminRelease(beta: beta);
-      if (release == null) return null;
-
-      final version = ((release['version'] as String?) ?? '').trim();
-      if (version.isEmpty) return null;
-
-      final pkg = await PackageInfo.fromPlatform();
-      final installedCode = int.tryParse(pkg.buildNumber) ?? 0;
-      final remoteCode = (release['version_code'] as num?)?.toInt() ?? 0;
-      if (remoteCode > 0 && installedCode > 0) {
-        if (remoteCode <= installedCode) return null;
-      } else if (compareVersions(version, pkg.version) <= 0) return null;
-      if (respectSkip && await _skippedVersion() == version &&
-          release['mandatory'] != true) return null;
-
-      final apkUrl = (release['download_url'] as String?) ?? '';
-      final uri = Uri.tryParse(apkUrl);
-      if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
-      final apkSize = (release['file_size'] as num?)?.toInt() ?? 0;
-      final assetName = uri.pathSegments.isEmpty ? 'animeplex-update.apk' : uri.pathSegments.last;
-      return UpdateInfo(
-        version: version,
-        notes: ((release['release_notes'] as String?) ?? '').trim(),
-        apkUrl: apkUrl,
-        assetName: assetName,
-        apkSize: apkSize,
-        isPrerelease: release['channel'] == 'beta',
-        mandatory: release['mandatory'] == true,
-        sha256: (release['sha256'] as String? ?? '').toLowerCase(),
-      );
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Read only published releases from the AnimePlex admin API.
-  /// Beta opt-in accepts stable and beta; stable users never receive beta.
-  Future<Map<String, dynamic>?> _latestAdminRelease({required bool beta}) async {
-    final res = await _dio.get<Map<String, dynamic>>(
-      _releasesUrl,
-      queryParameters: {'channel': beta ? 'beta' : 'stable'},
+  Future<List<Map<String, dynamic>>> _publicRows(
+    String table, Map<String, String> query,
+  ) async {
+    final response = await _dio.get<List<dynamic>>(
+      '$_feedBaseUrl/$table',
+      queryParameters: query,
       options: Options(
+        headers: const {
+          'apikey': _feedPublishableKey,
+          'Accept': 'application/json',
+        },
         receiveTimeout: const Duration(seconds: 12),
         sendTimeout: const Duration(seconds: 12),
       ),
     );
-    final list = res.data?['releases'];
-    if (list is! List) return null;
-    final pkg = await PackageInfo.fromPlatform();
-    final installedCode = int.tryParse(pkg.buildNumber) ?? 0;
-    final device = await _rolloutDeviceId();
-    Map<String, dynamic>? best;
-    for (final item in list) {
-      if (item is! Map) continue;
-      final release = Map<String, dynamic>.from(item);
-      final remoteCode = (release['version_code'] as num?)?.toInt() ?? 0;
-      if (remoteCode > 0 && installedCode > 0 && remoteCode <= installedCode) continue;
-      final rollout = ((release['rollout_percent'] as num?)?.toInt() ?? 100).clamp(0, 100);
-      if (release['mandatory'] != true && rollout < 100) {
-        final cohort = sha256.convert(utf8.encode('$device:${release['id']}')).bytes;
-        final bucket = ((cohort[0] << 8) | cohort[1]) % 100;
-        if (bucket >= rollout) continue;
-      }
-      if (best == null ||
-          (release['version_code'] as num? ?? 0) >
-              (best['version_code'] as num? ?? 0)) {
-        best = release;
-      }
-    }
-    return best;
+    return (response.data ?? const <dynamic>[])
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList(growable: false);
   }
 
-  /// Stable per-install rollout cohort; no personal identifiers are sent.
-  Future<String> _rolloutDeviceId() async {
-    final box = await _box();
-    final existing = box.get('rolloutDeviceId');
-    if (existing is String && existing.isNotEmpty) return existing;
-    final id = '${DateTime.now().microsecondsSinceEpoch}-${identityHashCode(box)}';
-    await box.put('rolloutDeviceId', id);
-    return id;
+  /// Accept public HTTPS APK download endpoints even when the URL does not
+  /// end in .apk (e.g. /download?id=123 or a 302 redirect). The downloaded
+  /// bytes, not the URL suffix, are checked before Android installation.
+  /// Byte counts such as 24 (meaning MB) are still rejected.
+  static bool validUpdatePackage(String url, int byteSize) {
+    final trimmed = url.trim();
+    final uri = Uri.tryParse(trimmed);
+    return uri != null &&
+        uri.scheme == 'https' &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty &&
+        !trimmed.contains(RegExp(r'\s')) &&
+        (byteSize == 0 || byteSize >= 1000000);
+  }
+
+  /// Non-null if a check failed, so manual checks don't claim "latest" on
+  /// network or authentication errors. Auto checks intentionally stay silent.
+  String? lastCheckError;
+
+  /// About → GitHub follows the update admin's repository setting.
+  Future<String> repositoryUrl() async {
+    try {
+      final rows = await _publicRows('animeplex_update_config', {
+        'select': 'repository_url',
+        'id': 'eq.true',
+        'limit': '1',
+      });
+      final url = rows.isEmpty
+          ? ''
+          : ((rows.first['repository_url'] as String?) ?? '').trim();
+      final uri = Uri.tryParse(url);
+      if (uri != null && uri.scheme == 'https' &&
+          uri.host.isNotEmpty && uri.userInfo.isEmpty) {
+        return url;
+      }
+    } catch (_) {}
+    return fallbackRepositoryUrl;
+  }
+
+  /// A release is eligible only after admin Publish, with global delivery ON.
+  /// Beta requires both admin availability and the viewer's beta opt-in.
+  Future<UpdateInfo?> checkForUpdate({
+    bool respectSkip = false,
+    bool automatic = false,
+  }) async {
+    lastCheckError = null;
+    try {
+      final configs = await _publicRows('animeplex_update_config', {
+        'select': 'enabled,auto_check,beta_enabled',
+        'id': 'eq.true',
+        'limit': '1',
+      });
+      if (configs.isEmpty || configs.first['enabled'] != true) return null;
+      final settings = configs.first;
+      if (automatic && settings['auto_check'] != true) return null;
+
+      final allowBeta =
+          settings['beta_enabled'] == true && await betaOptIn();
+      final current = (await PackageInfo.fromPlatform()).version;
+      final skipped = respectSkip ? await _skippedVersion() : null;
+
+      final releases = await _publicRows('animeplex_update_releases', {
+        'select': 'version,channel,release_notes,apk_url,apk_size,mandatory,delivery_method,apk_parts',
+        'status': 'eq.published',
+        'order': 'published_at.desc',
+        'limit': '100',
+      });
+
+      Map<String, dynamic>? best;
+      String bestVersion = '';
+      var invalidEligibleApks = 0;
+      for (final r in releases) {
+        final channel = (r['channel'] as String?) ?? '';
+        if (channel != 'stable' && !(allowBeta && channel == 'beta')) {
+          continue;
+        }
+        final version = ((r['version'] as String?) ?? '').trim();
+        if (version.isEmpty || compareVersions(version, current) <= 0) {
+          continue;
+        }
+        if (skipped == version && r['mandatory'] != true) continue;
+
+        final url = ((r['apk_url'] as String?) ?? '').trim();
+        final apkSize = (r['apk_size'] as num?)?.toInt() ?? 0;
+        final method = (r['delivery_method'] as String?) ?? 'link';
+        final rawParts = r['apk_parts'];
+        final valid = method == 'upload'
+            ? rawParts is List<dynamic> &&
+                MultipartUpdate.validManifest(rawParts, apkSize)
+            : method == 'link' && validUpdatePackage(url, apkSize);
+        if (!valid) {
+          invalidEligibleApks++;
+          continue;
+        }
+        if (best == null || compareVersions(version, bestVersion) > 0) {
+          best = r;
+          bestVersion = version;
+        }
+      }
+      if (best == null) {
+        if (invalidEligibleApks > 0) {
+          lastCheckError =
+              'Admin published an incomplete APK upload or an invalid '
+              'APK link/size. Please correct it in the Admin Panel.';
+        }
+        return null;
+      }
+
+      final uploaded = best['delivery_method'] == 'upload';
+      final apkUrl = uploaded ? '' : (best['apk_url'] as String).trim();
+      final asset = uploaded
+          ? 'AnimePlex-' + bestVersion + '.apk'
+          : (() {
+              // Many valid APK URLs use extensionless paths or redirects;
+              // always display a meaningful .apk name for those sources.
+              final segments = Uri.parse(apkUrl).pathSegments;
+              final name = segments.isEmpty
+                  ? ''
+                  : Uri.decodeComponent(segments.last);
+              return name.toLowerCase().endsWith('.apk')
+                  ? name
+                  : 'AnimePlex-' + bestVersion + '.apk';
+            })();
+      final parts = uploaded
+          ? MultipartUpdate.parse(best['apk_parts'] as List<dynamic>)
+          : const <UpdatePart>[];
+      return UpdateInfo(
+        version: bestVersion,
+        notes: ((best['release_notes'] as String?) ?? '').trim(),
+        apkUrl: apkUrl,
+        assetName: asset.isEmpty ? 'AnimePlex-update.apk' : asset,
+        apkSize: (best['apk_size'] as num?)?.toInt() ?? 0,
+        parts: parts,
+        isPrerelease: best['channel'] == 'beta',
+        isMandatory: best['mandatory'] == true,
+      );
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      lastCheckError = status != null
+          ? 'AnimePlex update server returned HTTP $status.'
+          : 'Unable to reach AnimePlex update server. Check your connection.';
+      return null;
+    } catch (_) {
+      lastCheckError = 'Unable to check AnimePlex updates. Please retry.';
+      return null;
+    }
   }
 
   /// The installed version string (e.g. "1.2.0"), for display.
@@ -155,52 +250,77 @@ class UpdateService {
     }
   }
 
+  /// Admin link-mode size is an approximate MB value, whereas uploaded APK
+  /// parts have an exact byte manifest. Preserve strict verification for
+  /// uploads without rejecting a valid link download over MB rounding.
+  static bool validDownloadedSize(
+    int actualBytes,
+    int expectedBytes, {
+    required bool multipart,
+  }) =>
+      actualBytes >= 1000000 &&
+      (!multipart || expectedBytes <= 0 || actualBytes == expectedBytes);
+
   /// Download the APK to the cache dir, reporting 0..1 progress. Throws on
   /// failure so the dialog can surface an error.
   Future<File> downloadApk(
     String url, {
     int expectedSize = 0,
-    String expectedSha256 = '',
+    List<UpdatePart> parts = const <UpdatePart>[],
     void Function(double progress)? onProgress,
   }) async {
     final dir = await getTemporaryDirectory();
     final path = '${dir.path}/animeplex-update.apk';
     final file = File(path);
     if (await file.exists()) await file.delete(); // drop any stale partial
-    await _dio.download(
-      url,
-      path,
-      onReceiveProgress: (received, total) {
-        if (total > 0) onProgress?.call(received / total);
-      },
-    );
-    // Integrity guard: a truncated/corrupt download would otherwise be handed to
-    // the installer and rejected as "package appears to be invalid". Fail loudly
-    // instead so the user just retries the download.
-    if (expectedSize > 0) {
-      final actual = await file.length();
-      if (actual != expectedSize) {
-        await file.delete();
-        throw Exception(
-          'Download incomplete ($actual/$expectedSize bytes) — please retry.',
+    if (parts.isNotEmpty) {
+      try {
+        await MultipartUpdate.download(
+          dio: _dio,
+          parts: parts,
+          destination: file,
+          expectedSize: expectedSize,
+          onProgress: onProgress,
         );
+      } catch (_) {
+        if (await file.exists()) await file.delete();
+        rethrow;
       }
+    } else {
+      if (!validUpdatePackage(url, expectedSize)) {
+        throw const FormatException('Invalid direct APK download URL.');
+      }
+      await _dio.download(
+        url,
+        path,
+        onReceiveProgress: (received, total) {
+          if (total > 0) onProgress?.call(received / total);
+        },
+      );
     }
-    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(expectedSha256)) {
+    // Block HTML redirects and fake APK payloads. Multipart uploads retain
+    // exact-size checks; link-mode MB is informational/approximate.
+    // Android also validates APK structure, package id and signing at install.
+    final actual = await file.length();
+    if (!validDownloadedSize(
+      actual, expectedSize, multipart: parts.isNotEmpty,
+    )) {
       await file.delete();
-      throw const FormatException('Missing valid APK SHA-256 checksum');
+      throw Exception('Downloaded APK size is invalid ($actual bytes).');
     }
-    final digest = await sha256.bind(file.openRead()).first;
-    if (digest.toString().toLowerCase() != expectedSha256.toLowerCase()) {
+    final header = await file.openRead(0, 4).first;
+    if (header.length < 4 ||
+        header[0] != 0x50 || header[1] != 0x4b ||
+        header[2] != 0x03 || header[3] != 0x04) {
       await file.delete();
-      throw const FormatException('APK checksum mismatch');
+      throw Exception('Download is not an APK file.');
     }
     return file;
   }
 
-  /// Hand the APK to the system installer. Requests the install permission first.
-  /// Returns false when denied or the installer cannot be launched.
-
+  /// Hand the APK to the system installer. Requests the "install unknown apps"
+  /// permission first. Returns false if the permission was denied or the
+  /// installer couldn't be launched.
   Future<bool> installApk(File apk) async {
     if (Platform.isAndroid) {
       final status = await Permission.requestInstallPackages.request();
@@ -232,50 +352,6 @@ class UpdateService {
   Future<Box> _box() async => Hive.isBoxOpen(_boxName)
       ? Hive.box(_boxName)
       : await openBoxSafely(_boxName);
-
-  /// This device's supported ABIs, best-first (e.g. ["arm64-v8a","armeabi-v7a"]).
-  /// Empty on non-Android or any error — callers fall back to the universal APK.
-  Future<List<String>> _deviceAbis() async {
-    try {
-      if (!Platform.isAndroid) return const [];
-      final info = await DeviceInfoPlugin().androidInfo;
-      return info.supportedAbis;
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  /// Pick the asset to download. Prefer the per-ABI APK matching THIS device
-  /// (in the device's own ABI-preference order) — it's ~40% smaller than the
-  /// fat universal, so the download is faster and far less likely to truncate,
-  /// and the smaller package installs more reliably (a partial/oversized APK is
-  /// what surfaces as "package appears to be invalid"). Fall back to the
-  /// universal APK, then any .apk. Returns (name, url, size) or null.
-  (String, String, int)? _pickApk(List assets, List<String> abis) {
-    final apks = <(String, String, int)>[];
-    for (final a in assets) {
-      if (a is! Map) continue;
-      final name = (a['name'] as String?) ?? '';
-      final url = (a['browser_download_url'] as String?) ?? '';
-      final size = (a['size'] as num?)?.toInt() ?? 0;
-      if (name.toLowerCase().endsWith('.apk') && url.isNotEmpty) {
-        apks.add((name, url, size));
-      }
-    }
-    if (apks.isEmpty) return null;
-    (String, String, int)? withFrag(String frag) {
-      for (final x in apks) {
-        if (x.$1.toLowerCase().contains(frag.toLowerCase())) return x;
-      }
-      return null;
-    }
-
-    for (final abi in abis) {
-      final match = withFrag(abi);
-      if (match != null) return match;
-    }
-    return withFrag('universal') ?? apks.first;
-  }
 
   /// Compare two version strings with semver pre-release ordering.
   /// Returns <0 if [a] < [b], 0 if equal, >0 if [a] > [b].

@@ -35,12 +35,37 @@ class ReadStore {
   String _key(String sourceId, String showId, String chapterId) =>
       profileScopedKey(_profileId, hiveKey('$sourceId::$showId::$chapterId'));
 
+  // Separate records keep bookmarks out of resume lookups and let library
+  // backups merge them independently of reading positions.
+  String _bookmarkKey(String sourceId, String showId, String chapterId) =>
+      profileScopedKey(
+        _profileId,
+        'bookmark:${hiveKey('$sourceId::$showId::$chapterId', maxBytes: 0)}',
+      );
+
+  bool isBookmarked(String sourceId, String showId, String chapterId) =>
+      Hive.isBoxOpen(boxName) &&
+      _box.containsKey(_bookmarkKey(sourceId, showId, chapterId));
+
+  Future<void> setBookmarked(
+    String sourceId,
+    String showId,
+    String chapterId, {
+    required bool bookmarked,
+  }) {
+    final key = _bookmarkKey(sourceId, showId, chapterId);
+    return bookmarked
+        ? _box.put(key, const <String, dynamic>{})
+        : _box.delete(key);
+  }
+
   Future<void> save(
     String sourceId,
     String showId,
     String chapterId, {
     required int pos,
     required int total,
+    int? sentenceIndex,
   }) async {
     if (IncognitoMode.on) return; // incognito: don't remember reading position
     final key = _key(sourceId, showId, chapterId);
@@ -48,11 +73,13 @@ class ReadStore {
     // this, marking a chapter read and then scrolling a single pixel wiped the
     // flag on the next autosave and the chapter quietly un-marked itself.
     final prev = _box.get(key);
-    final wasMarkedRead = prev is Map && prev['read'] == true;
+    final wasMarkedRead = prev?['read'] == true;
+    final sentence = sentenceIndex ?? prev?['sentenceIndex'];
     await _box.put(key, {
       'pos': pos,
       'total': total,
       if (wasMarkedRead) 'read': true,
+      'sentenceIndex': ?sentence,
     });
   }
 
@@ -69,6 +96,10 @@ class ReadStore {
       total: (m['total'] as num?)?.toInt() ?? 0,
     );
   }
+
+  int? sentenceIndex(String sourceId, String showId, String chapterId) =>
+      (_box.get(_key(sourceId, showId, chapterId))?['sentenceIndex'] as num?)
+          ?.toInt();
 
   /// True when the chapter is effectively done: last page (manga) or ≥95%
   /// scrolled (novel, where total is always 1000).
@@ -98,6 +129,7 @@ class ReadStore {
       m['read'] = true;
     } else {
       m.remove('read');
+      m.remove('sentenceIndex');
       m['pos'] = 0;
     }
     await _box.put(key, m);

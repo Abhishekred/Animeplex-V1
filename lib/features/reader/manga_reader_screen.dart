@@ -56,6 +56,7 @@ import 'reader_comfort.dart';
 import '../../l10n/l10n.dart';
 import 'reader_pull_chapter.dart';
 import 'manga_page_translation_settings_sheet.dart';
+import 'paper_turn_pager.dart';
 import 'manga_translation_floating_control.dart';
 
 /// Image reader for manga chapters — the paged/webtoon counterpart of
@@ -604,9 +605,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   int _webtoonDecodeWidth(BuildContext context) {
     final mq = MediaQuery.of(context);
     final device = (mq.size.width * mq.devicePixelRatio).round();
+    final animating =
+        _doubleTapZoomAnimation != null && _animatedZoomTarget == null;
     return readerDecodeWidth(
       device,
-      zoomHeadroom: webtoonZoomHeadroom(_wZooming ? 1.0 : _wScale),
+      zoomHeadroom: webtoonZoomHeadroom(_wZooming || animating ? 1.0 : _wScale),
     );
   }
 
@@ -637,14 +640,21 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     // The visible page goes in at [PagePriority.current] so it always wins;
     // the rest queue behind it in reading order. Anything still waiting that
     // the reader has since scrolled away from is dropped.
-    final keep = <String>{for (final i in window) pages[i].url};
+    final prefs = sl<ReaderPrefs>();
+    final inspect =
+        prefs.cropBorders ||
+        const {'smart', 'height', 'original'}.contains(_effectiveFit(prefs));
+    String queueKey(PageImage page) =>
+        inspect ? 'inspect:${prefs.cropBorders}:$width:${page.url}' : page.url;
+    final keep = <String>{for (final i in window) queueKey(pages[i])};
     _pageQueue.keepOnly(keep);
     for (final i in window) {
       final p = pages[i];
       // add starts the worker synchronously, so its task must already exist.
-      _queueTasks[p.url] = () => _fetchPageBytes(p, i, width);
+      final key = queueKey(p);
+      _queueTasks[key] = () => _fetchPageBytes(p, i, width);
       _pageQueue.add(
-        p.url,
+        key,
         i == index ? PagePriority.current : PagePriority.adjacent,
       );
     }
@@ -781,7 +791,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     // Trimming borders means looking at the pixels, which the header-only
     // path below deliberately never does. Opting in to the crop is opting in
     // to that decode.
-    if (_drawnLocally(p) || sl<ReaderPrefs>().cropBorders) {
+    if (_drawnLocally(p) ||
+        sl<ReaderPrefs>().cropBorders ||
+        _effectiveFit(sl<ReaderPrefs>()) == 'smart' ||
+        _effectiveFit(sl<ReaderPrefs>()) == 'height' ||
+        _effectiveFit(sl<ReaderPrefs>()) == 'original') {
       await _measureFromProvider(p, width);
       return;
     }
@@ -811,25 +825,26 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// then drawing a cropped image would just move the flat band from inside
   /// the picture to underneath it.
   Future<void> _recordShape(String url, ui.Image image, int w, int h) async {
-    var aspect = h / w;
-    if (sl<ReaderPrefs>().cropBorders) {
+    if (sl<ReaderPrefs>().cropBorders && !_cropChecked.contains(url)) {
       try {
         final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-        final bytes = data?.buffer.asUint8List();
-        if (bytes != null) {
-          final r = findContentRect(bytes, w, h);
+        if (!mounted || !sl<ReaderPrefs>().cropBorders) return;
+        if (data != null) {
+          final r = findContentRect(data.buffer.asUint8List(), w, h);
           final cw = r.right - r.left, ch = r.bottom - r.top;
           if (cw > 0 && ch > 0 && (cw != w || ch != h)) {
             _crop[url] = (x: r.left / w, y: r.top / h, w: cw / w, h: ch / h);
-            aspect = ch / cw;
           }
+          _cropChecked.add(url);
         }
       } catch (_) {
-        // Un-inspectable page: draw it whole, which is what used to happen.
+        // Keep displaying the full image if reading its pixels fails.
       }
     }
-    if (!mounted || _aspect.containsKey(url)) return;
-    _aspect[url] = aspect;
+    if (!mounted) return;
+    _decodedSize[url] = Size(w.toDouble(), h.toDouble());
+    final crop = sl<ReaderPrefs>().cropBorders ? _crop[url] : null;
+    _aspect[url] = crop == null ? h / w : (h * crop.h) / (w * crop.w);
     _flushAspects();
   }
 
@@ -841,18 +856,28 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// anyway, and why [ReaderImageBudget] raises the image cache while a chapter
   /// is open.
   Future<void> _measureFromProvider(PageImage p, int width) async {
-    if (!mounted || _aspect.containsKey(p.url)) return;
+    if (!mounted ||
+        (_decodedSize.containsKey(p.url) &&
+            (!sl<ReaderPrefs>().cropBorders || _cropChecked.contains(p.url)))) {
+      return;
+    }
     final done = Completer<void>();
     final stream = _pageProvider(p, width).resolve(ImageConfiguration.empty);
     late final ImageStreamListener listener;
     listener = ImageStreamListener(
       (info, _) {
         final w = info.image.width, h = info.image.height;
-        if (mounted && w > 0 && h > 0 && !_aspect.containsKey(p.url)) {
-          unawaited(_recordShape(p.url, info.image, w, h));
-        }
         stream.removeListener(listener);
-        if (!done.isCompleted) done.complete();
+        unawaited(() async {
+          try {
+            if (mounted && w > 0 && h > 0) {
+              await _recordShape(p.url, info.image, w, h);
+            }
+          } finally {
+            info.dispose();
+            if (!done.isCompleted) done.complete();
+          }
+        }());
       },
       onError: (_, _) {
         stream.removeListener(listener);
@@ -1626,6 +1651,8 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// True pixel size, for pages that may be tiled. [_aspect] keeps only the
   /// ratio, but a tile crop is addressed in the file's own pixels.
   final Map<String, Size> _pixelSize = {};
+  final Map<String, Size> _decodedSize = {};
+  final Set<String> _cropChecked = {};
 
   /// The on-disk file backing a page, once [PageFileCache] has one. Tiling
   /// needs a file descriptor; most pages do not start with one.
@@ -2024,7 +2051,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   void _toggleZoom(TransformationController ctrl) {
     _cancelDoubleTapZoom();
     if (ctrl.value.getMaxScaleOnAxis() > 1.01) {
-      _animateDoubleTapZoom(ctrl, Matrix4.identity());
+      _animateDoubleTapZoom(ctrl.value, Matrix4.identity(), controller: ctrl);
       return;
     }
     final pos = _lastDoubleTapPos;
@@ -2037,15 +2064,18 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
         ..scaleByDouble(2.0, 2.0, 2.0, 1.0);
     }
     if (mounted && !_pagedZoomed) setState(() => _pagedZoomed = true);
-    _animateDoubleTapZoom(ctrl, target);
+    _animateDoubleTapZoom(ctrl.value, target, controller: ctrl);
   }
 
-  void _animateDoubleTapZoom(TransformationController ctrl, Matrix4 target) {
-    _animatedZoomTarget = ctrl;
-    _doubleTapZoomAnimation =
-        Matrix4Tween(begin: Matrix4.copy(ctrl.value), end: target)
-            .chain(CurveTween(curve: Curves.easeInOutCubic))
-            .animate(_doubleTapZoomController);
+  void _animateDoubleTapZoom(
+    Matrix4 begin,
+    Matrix4 end, {
+    TransformationController? controller,
+  }) {
+    _animatedZoomTarget = controller;
+    _doubleTapZoomAnimation = Matrix4Tween(begin: Matrix4.copy(begin), end: end)
+        .chain(CurveTween(curve: Curves.easeInOutCubic))
+        .animate(_doubleTapZoomController);
     _doubleTapZoomController
       ..value = 0
       ..forward();
@@ -2054,7 +2084,15 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   void _tickDoubleTapZoom() {
     final ctrl = _animatedZoomTarget;
     final animation = _doubleTapZoomAnimation;
-    if (ctrl == null || animation == null) return;
+    if (animation == null) return;
+    if (ctrl == null) {
+      final transform = animation.value;
+      if (_doubleTapZoomController.isCompleted) {
+        _doubleTapZoomAnimation = null;
+      }
+      _setWebtoonTransform(transform);
+      return;
+    }
     final tracked = _zoomControllers.values.any(
       (candidate) => identical(candidate, ctrl),
     );
@@ -2272,7 +2310,13 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     // Only wrap in ColorFiltered when a filter is actually chosen — 'none'
     // (the default) must leave this widget out of the tree entirely so the
     // default reading path is byte-for-byte what it was before this feature.
-    final colorFilter = readerColorFilter(prefs.colorFilter);
+    // A custom tint wins over the preset when both are set.
+    final colorFilter = prefs.customColorFilter
+        ? ColorFilter.mode(
+            Color(prefs.customFilterColor),
+            readerCustomBlendMode(prefs.customFilterBlend),
+          )
+        : readerColorFilter(prefs.colorFilter);
     if (colorFilter != null) {
       content = ColorFiltered(colorFilter: colorFilter, child: content);
     }
@@ -2298,11 +2342,14 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     final extra = _hasTransitionPage ? 1 : 0;
     if (spreads == null) {
       return _pagedGestureLayer(
-        PageView.builder(
-          key: const ValueKey('manga-pageview'),
+        PaperTurnPager(
+          pageViewKey: const ValueKey('manga-pageview'),
           controller: _pageController,
+          enabled: sl<ReaderPrefs>().paperPageTurn &&
+              !MediaQuery.disableAnimationsOf(context),
           reverse: direction == 'rtl',
           physics: _lockPagedScroll ? const _PagedPinchLockPhysics() : null,
+          pageCount: pages.length,
           itemCount: pages.length + extra,
           onPageChanged: _onPageChanged,
           itemBuilder: (context, index) => index >= pages.length
@@ -2555,31 +2602,29 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     );
   }
 
-  /// Conservative border crop for the `cropBorders` pref. Overflow-scales the
-  /// page a few percent and clips back to its box, shaving the outer margin a
-  /// typical scan leaves without pixel analysis.
-  // ponytail: content-aware crop deferred (needs pixel analysis) — this is a
-  // fixed ~3%-per-edge inset, tuned to trim margins without eating art.
-  /// Trims a page's flat margins, when the reader is set to.
-  ///
-  /// This used to be `Transform.scale(1.06)` inside a `ClipRect` — a blind 3%
-  /// shave off every side, which took artwork off a page that had no margin
-  /// and left almost all of a wide one. The rect now comes from looking at the
-  /// page (see [findContentRect]), so a page with nothing to trim is left
-  /// exactly as it was.
-  Widget _cropIfEnabled(Widget image, String url) {
-    if (!sl<ReaderPrefs>().cropBorders) return image;
-    final r = _crop[url];
-    if (r == null) return image;
-    return ClipRect(
-      child: Align(
-        alignment: Alignment(
-          r.w >= 1 ? 0 : (r.x / (1 - r.w)) * 2 - 1,
-          r.h >= 1 ? 0 : (r.y / (1 - r.h)) * 2 - 1,
+  Widget _fitCroppedPage(Widget image, String url, BoxFit fit) {
+    final crop = sl<ReaderPrefs>().cropBorders ? _crop[url] : null;
+    final size = _decodedSize[url];
+    if (crop == null || size == null) return image;
+    return FittedBox(
+      fit: fit,
+      clipBehavior: Clip.hardEdge,
+      child: SizedBox(
+        width: size.width * crop.w,
+        height: size.height * crop.h,
+        child: ClipRect(
+          child: Stack(
+            children: [
+              Positioned(
+                left: -size.width * crop.x,
+                top: -size.height * crop.y,
+                width: size.width,
+                height: size.height,
+                child: image,
+              ),
+            ],
+          ),
         ),
-        widthFactor: r.w,
-        heightFactor: r.h,
-        child: image,
       ),
     );
   }
@@ -2608,6 +2653,14 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
         return RawGestureDetector(
           behavior: HitTestBehavior.opaque,
           gestures: {
+            DoubleTapGestureRecognizer:
+                GestureRecognizerFactoryWithHandlers<
+                  DoubleTapGestureRecognizer
+                >(() => DoubleTapGestureRecognizer(), (r) {
+                  r.onDoubleTapDown = (d) =>
+                      _lastDoubleTapPos = d.localPosition;
+                  r.onDoubleTap = () => _toggleWebtoonZoom(viewport);
+                }),
             _TwoFingerScaleRecognizer:
                 GestureRecognizerFactoryWithHandlers<_TwoFingerScaleRecognizer>(
                   () => _TwoFingerScaleRecognizer(),
@@ -2619,9 +2672,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                 ),
           },
           child: Transform(
-            transform: Matrix4.identity()
-              ..translateByDouble(_wOffset.dx, _wOffset.dy, 0, 1.0)
-              ..scaleByDouble(_wScale, _wScale, 1.0, 1.0),
+            transform: _webtoonTransform(_wScale, _wOffset),
             // Two slivers around [_anchorIndex] rather than one flat list.
             // Everything before the centre key lays out UPWARD into negative
             // offsets, so offset 0 is always the top of the anchor page and a
@@ -2791,7 +2842,45 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     });
   }
 
+  Matrix4 _webtoonTransform(double scale, Offset offset) => Matrix4.identity()
+    ..translateByDouble(offset.dx, offset.dy, 0, 1.0)
+    ..scaleByDouble(scale, scale, 1.0, 1.0);
+
+  void _setWebtoonTransform(Matrix4 transform) {
+    final translation = transform.getTranslation();
+    setState(() {
+      _wScale = transform.getMaxScaleOnAxis();
+      _wOffset = Offset(translation.x, translation.y);
+    });
+  }
+
+  void _toggleWebtoonZoom(Size viewport) {
+    if (_wZooming) return;
+    final scale = _wScale > 1.01 ? 1.0 : 2.0;
+    final point = _lastDoubleTapPos ?? viewport.center(Offset.zero);
+    final childPoint = (point - _wOffset) / _wScale;
+    final offset = _clampWebtoonOffset(
+      point - childPoint * scale,
+      viewport,
+      scale,
+    );
+    final target = _webtoonTransform(scale, offset);
+    _cancelDoubleTapZoom();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _setWebtoonTransform(target);
+      return;
+    }
+    _animateDoubleTapZoom(_webtoonTransform(_wScale, _wOffset), target);
+  }
+
+  Offset _clampWebtoonOffset(Offset offset, Size viewport, double scale) =>
+      Offset(
+        offset.dx.clamp(viewport.width * (1 - scale), 0.0),
+        offset.dy.clamp(viewport.height * (1 - scale), 0.0),
+      );
+
   void _onWebtoonScaleStart(ScaleStartDetails d) {
+    _cancelDoubleTapZoom();
     _wStartScale = _wScale;
     // The child-space point currently under the focal — held fixed for the
     // gesture so the zoom stays under the fingers and a two-finger drag pans.
@@ -2803,16 +2892,13 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     final s = (_wStartScale * d.scale).clamp(1.0, 4.0);
     // Solve the translation that keeps the grabbed child point under the
     // current focal: screen = s * child + offset.
-    var t = d.localFocalPoint - _wStartFocalChild * s;
-    // Clamp so a scaled strip can't be panned past its own edges (and pins
-    // offset to zero at scale 1, where there's nothing to pan).
-    t = Offset(
-      t.dx.clamp(viewport.width * (1 - s), 0.0),
-      t.dy.clamp(viewport.height * (1 - s), 0.0),
-    );
     setState(() {
       _wScale = s;
-      _wOffset = t;
+      _wOffset = _clampWebtoonOffset(
+        d.localFocalPoint - _wStartFocalChild * s,
+        viewport,
+        s,
+      );
     });
   }
 
@@ -2847,7 +2933,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
       index,
       () => TransformationController(),
     );
-    final fit = _pageBoxFit(_effectiveFit(sl<ReaderPrefs>()));
     _evictFarZoomControllers(_pageIndex);
     // RepaintBoundary: a page's own raster is expensive (a decoded bitmap up
     // to readerDecodeWidth), and without this it can get swept into the same
@@ -2860,38 +2945,53 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
         builder: (context, constraints) {
           final width = _decodeWidth(context);
           final viewport = constraints.biggest;
-          final image = Center(
-            child: _cropIfEnabled(
-              _withPageTranslation(
-                ReaderPageImage(
-                  pageUrl: page.url,
-                  image: _pageProvider(page, width),
-                  fit: fit,
-                  onLoaded: () => _loaded.add(index),
-                  placeholderBuilder: (context, progress) => _drawnLocally(page)
-                      ? Center(
-                          child: _shimmerSlot(
-                            context,
-                            label: '${index + 1}',
-                            progress: progress,
-                          ),
-                        )
-                      : SizedBox.expand(
-                          child: ColoredBox(color: AppColors.surface2),
-                        ),
-                  errorBuilder: (_, _, _) => const Icon(
-                    Icons.broken_image_outlined,
-                    color: Colors.white38,
-                    size: 48,
-                  ),
-                ),
-                page: page,
-                index: index,
-                fit: fit,
-              ),
-              page.url,
-            ),
+          final size = _decodedSize[page.url] ?? _pixelSize[page.url];
+          final crop = sl<ReaderPrefs>().cropBorders ? _crop[page.url] : null;
+          final fit = _pageBoxFit(
+            _effectiveFit(sl<ReaderPrefs>()),
+            pageAspect: size == null
+                ? null
+                : size.aspectRatio * (crop == null ? 1 : crop.w / crop.h),
+            screenAspect: viewport.aspectRatio,
           );
+          final innerFit = crop == null ? fit : BoxFit.fill;
+          final fittedPage = _fitCroppedPage(
+            _withPageTranslation(
+              ReaderPageImage(
+                pageUrl: page.url,
+                image: _pageProvider(page, width),
+                fit: innerFit,
+                onLoaded: () => _loaded.add(index),
+                placeholderBuilder: (context, progress) => _drawnLocally(page)
+                    ? Center(
+                        child: _shimmerSlot(
+                          context,
+                          label: '${index + 1}',
+                          progress: progress,
+                        ),
+                      )
+                    : SizedBox.expand(
+                        child: ColoredBox(color: AppColors.surface2),
+                      ),
+                errorBuilder: (_, _, _) => const Icon(
+                  Icons.broken_image_outlined,
+                  color: Colors.white38,
+                  size: 48,
+                ),
+              ),
+              page: page,
+              index: index,
+              fit: innerFit,
+            ),
+            page.url,
+            fit,
+          );
+          // A loose Center lets the image shrink to its intrinsic aspect
+          // before BoxFit runs. Explicit width/height modes need the viewport
+          // as their fitting box, including when the page was cropped.
+          final image = fit == BoxFit.fitWidth || fit == BoxFit.fitHeight
+              ? SizedBox.expand(child: fittedPage)
+              : Center(child: fittedPage);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (d) => _dispatchTap(d.globalPosition),
@@ -2948,22 +3048,54 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   }
 
   Widget _verticalItem(BuildContext context, PageImage page, int index) {
-    final fit = _verticalBoxFit(_effectiveFit(sl<ReaderPrefs>()));
-    // See the comment on _pagedItem's RepaintBoundary — same reasoning here.
+    final fitMode = _effectiveFit(sl<ReaderPrefs>());
+    final fit = _verticalBoxFit(fitMode);
+    final cropped =
+        sl<ReaderPrefs>().cropBorders && _crop.containsKey(page.url);
+    final viewportFit = fitMode == 'height' || fitMode == 'original';
+    final image = _withPageTranslation(
+      cropped || viewportFit
+          ? _plainPageImage(
+              context,
+              page,
+              index,
+              fit: cropped ? BoxFit.fill : fit,
+            )
+          : _verticalPageImage(context, page, index),
+      page: page,
+      index: index,
+      fit: cropped ? BoxFit.fill : fit,
+    );
+    final fitted = _fitCroppedPage(image, page.url, fit);
+    final crop = cropped ? _crop[page.url] : null;
+    final size = _decodedSize[page.url] ?? _pixelSize[page.url];
+    final pageBody = size == null || (!viewportFit && crop == null)
+        ? fitted
+        : LayoutBuilder(
+            builder: (context, constraints) {
+              final pixels = Size(
+                size.width * (crop?.w ?? 1),
+                size.height * (crop?.h ?? 1),
+              );
+              final height = viewportFit
+                  ? applyBoxFit(
+                      fit,
+                      pixels,
+                      Size(
+                        constraints.maxWidth,
+                        MediaQuery.sizeOf(context).height,
+                      ),
+                    ).destination.height
+                  : constraints.maxWidth / pixels.aspectRatio;
+              return SizedBox(height: height, child: fitted);
+            },
+          );
     return RepaintBoundary(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapUp: (d) => _dispatchTap(d.globalPosition),
         onLongPress: () => _showPageActions(page),
-        child: _cropIfEnabled(
-          _withPageTranslation(
-            _verticalPageImage(context, page, index),
-            page: page,
-            index: index,
-            fit: fit,
-          ),
-          page.url,
-        ),
+        child: pageBody,
       ),
     );
   }
@@ -3019,6 +3151,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     final pixels = _pixelSize[page.url];
     final file = _pageFile[page.url];
     final canTile =
+        !sl<ReaderPrefs>().cropBorders &&
         pixels != null &&
         file != null &&
         // Below about two screens there is nothing to win and the plain path
@@ -3040,13 +3173,18 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
 
   /// The old, untiled page draw — used directly when tiling is off or not
   /// possible for this page, and as [TiledPageImage]'s fallback.
-  Widget _plainPageImage(BuildContext context, PageImage page, int index) {
+  Widget _plainPageImage(
+    BuildContext context,
+    PageImage page,
+    int index, {
+    BoxFit? fit,
+  }) {
     final width = _webtoonDecodeWidth(context);
     return ReaderPageImage(
       pageUrl: page.url,
       image: _pageProvider(page, width),
       width: double.infinity,
-      fit: _verticalBoxFit(_effectiveFit(sl<ReaderPrefs>())),
+      fit: fit ?? _verticalBoxFit(_effectiveFit(sl<ReaderPrefs>())),
       onLoaded: () => _loaded.add(index),
       placeholderBuilder: (context, progress) =>
           _pagePlaceholder(context, index, progress),
@@ -4177,6 +4315,16 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                             ),
                           ),
                           readerSheetRow(
+                            icon: Icons.auto_stories_outlined,
+                            label: context.l10n.paperPageTurn,
+                            trailing: Switch(
+                              value: prefs.paperPageTurn,
+                              activeThumbColor: AppColors.accent,
+                              onChanged: (v) =>
+                                  apply(() => prefs.setPaperPageTurn(v)),
+                            ),
+                          ),
+                          readerSheetRow(
                             icon: Icons.view_day_outlined,
                             label: context.l10n.autoWebtoonMode,
                             trailing: Switch(
@@ -4212,13 +4360,17 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                             child: ReaderSegmentedControl(
                               options: fitOptions,
                               selected: fitOverride ?? 'default',
-                              onSelect: (v) => apply(
-                                () => overrides?.setFitOverride(
+                              onSelect: (v) => apply(() {
+                                overrides?.setFitOverride(
                                   widget.sourceId,
                                   widget.showId,
                                   v == 'default' ? null : v,
-                                ),
-                              ),
+                                );
+                                final pages = _pages;
+                                if (pages != null) {
+                                  _preload(_pageIndex, pages);
+                                }
+                              }),
                             ),
                           ),
                           readerSheetRow(
@@ -4242,6 +4394,62 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                             ),
                           ),
                           readerSheetRow(
+                            icon: Icons.palette_outlined,
+                            label: 'Custom color filter',
+                            trailing: Switch(
+                              value: prefs.customColorFilter,
+                              activeThumbColor: AppColors.accent,
+                              onChanged: (v) =>
+                                  apply(() => prefs.setCustomColorFilter(v)),
+                            ),
+                          ),
+                          if (prefs.customColorFilter) ...[
+                            for (final ch in const ['r', 'g', 'b', 'a'])
+                              readerSheetRow(
+                                icon: Icons.circle,
+                                label: _channelLabel(ch),
+                                trailing: _channelPill(
+                                  _channelValue(prefs.customFilterColor, ch),
+                                ),
+                                child: Slider(
+                                  value: _channelValue(
+                                    prefs.customFilterColor,
+                                    ch,
+                                  ).toDouble(),
+                                  min: 0,
+                                  max: 255,
+                                  divisions: 255,
+                                  activeColor: AppColors.accent,
+                                  onChanged: (v) => apply(
+                                    () => prefs.setCustomFilterColor(
+                                      _channelSet(
+                                        prefs.customFilterColor,
+                                        ch,
+                                        v.round().clamp(0, 255),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            readerSheetRow(
+                              icon: Icons.layers_outlined,
+                              label: 'Color filter blend mode',
+                              child: ReaderSegmentedControl(
+                                options: const [
+                                  (value: 'default', label: 'Default'),
+                                  (value: 'multiply', label: 'Multiply'),
+                                  (value: 'screen', label: 'Screen'),
+                                  (value: 'overlay', label: 'Overlay'),
+                                  (value: 'dodge', label: 'Dodge'),
+                                  (value: 'lighten', label: 'Lighten'),
+                                ],
+                                selected: prefs.customFilterBlend,
+                                onSelect: (v) =>
+                                    apply(() => prefs.setCustomFilterBlend(v)),
+                              ),
+                            ),
+                          ],
+                          readerSheetRow(
                             icon: Icons.auto_stories_outlined,
                             label: context.l10n.doublePageLandscape,
                             trailing: Switch(
@@ -4262,8 +4470,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                             trailing: Switch(
                               value: prefs.cropBorders,
                               activeThumbColor: AppColors.accent,
-                              onChanged: (v) =>
-                                  apply(() => prefs.setCropBorders(v)),
+                              onChanged: (v) => apply(() {
+                                unawaited(prefs.setCropBorders(v));
+                                final pages = _pages;
+                                if (pages != null) _preload(_pageIndex, pages);
+                              }),
                             ),
                           ),
                         ]),
@@ -4409,6 +4620,40 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     'sepia' => 'Sepia',
     _ => context.l10n.subtitleOutlineNone,
   };
+
+  /// Custom tint channel helpers (ARGB int like 0xFFFFBA55).
+  static String _channelLabel(String ch) => switch (ch) {
+    'r' => 'Red',
+    'g' => 'Green',
+    'b' => 'Blue',
+    _ => 'Alpha',
+  };
+
+  static int _channelValue(int color, String ch) => switch (ch) {
+    'r' => (color >> 16) & 0xFF,
+    'g' => (color >> 8) & 0xFF,
+    'b' => color & 0xFF,
+    _ => (color >> 24) & 0xFF,
+  };
+
+  static int _channelSet(int color, String ch, int v) => switch (ch) {
+    'r' => (color & 0xFF00FFFF) | ((v & 0xFF) << 16),
+    'g' => (color & 0xFFFF00FF) | ((v & 0xFF) << 8),
+    'b' => (color & 0xFFFFFF00) | (v & 0xFF),
+    _ => (color & 0x00FFFFFF) | ((v & 0xFF) << 24),
+  };
+
+  static Widget _channelPill(int value) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+    decoration: BoxDecoration(
+      color: AppColors.surface2,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Text(
+      '$value',
+      style: AppText.body.copyWith(fontWeight: FontWeight.w600),
+    ),
+  );
 
   /// Small tappable pill next to the Brightness row — jumps straight to the
   /// OS-managed brightness. Calls the exact same `setBrightness(-1.0)` +
@@ -4576,24 +4821,20 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
 /// Save-or-share choice from [_MangaReaderScreenState._showPageActions].
 enum _PageAction { save, share }
 
-/// Resolves `ReaderPrefs.fitMode` into the `BoxFit` used to render a paged
-/// page. `smart` needs a page's own decoded aspect ratio to pick between
-/// fit-width/fit-height (see `fitToBoxFit`'s smart branch, unit-tested on its
-/// own), which means waiting on that page's `ImageStream` — heavier than
-/// this phase needs, since a tall page (the common case smart-fit is for)
-/// already wants fit-width.
-// ponytail: smart-fit skips real aspect-ratio resolution here and renders as
-// fitWidth (the common tall-page outcome). Upgrade path: resolve each page's
-// decoded ImageInfo size via an ImageStream listener and call
-// fitToBoxFit(FitMode.smart, pageAspect: ..., screenAspect: ...) with the
-// real values.
-BoxFit _pageBoxFit(String fitModeKey) {
-  if (fitModeKey == 'smart') return BoxFit.fitWidth;
+BoxFit _pageBoxFit(
+  String fitModeKey, {
+  double? pageAspect,
+  double screenAspect = 1,
+}) {
   final mode = FitMode.values.firstWhere(
     (m) => m.name == fitModeKey,
     orElse: () => FitMode.contain,
   );
-  return fitToBoxFit(mode, pageAspect: 1, screenAspect: 1);
+  return fitToBoxFit(
+    mode,
+    pageAspect: pageAspect ?? 0,
+    screenAspect: screenAspect,
+  );
 }
 
 /// Same as [_pageBoxFit], but for the webtoon (vertical) strip: it's always

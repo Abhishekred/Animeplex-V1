@@ -14,8 +14,8 @@ class AboutSettingsScreen extends StatefulWidget {
 }
 
 class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
-  static const String _defaultWebsiteUrl = 'https://animeplex-admin-control.vercel.app';
-  final AdminRemoteSettings _remote = AdminRemoteSettings.instance;
+  static const String _websiteUrl = 'https://Abhishek.dpdns.org/';
+  static const String _instagramUrl = 'https://www.instagram.com/animeplexofficial?hvrq=MTR3OWY4NjVqNGhheg==';
 
   final UpdateService _updateService = UpdateService();
   bool _betaUpdates = false;
@@ -23,7 +23,6 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
   @override
   void initState() {
     super.initState();
-    _remote.refresh().then((_) { if (mounted) setState(() {}); });
     _updateService.betaOptIn().then((v) {
       if (mounted) setState(() => _betaUpdates = v);
     });
@@ -36,9 +35,15 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
     }
   }
 
-  void _push(Widget screen) => Navigator.of(
-    context,
-  ).push(MaterialPageRoute<void>(builder: (_) => screen));
+  void _push(Widget screen, {required BuildContext rowContext}) {
+    pushSettingsRoute<void>(
+      context,
+      SettingsContainerExpandRoute<void>(
+        originRect: settingsNavigatorOriginRect(rowContext),
+        builder: (_) => screen,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -50,29 +55,34 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
         children: [
           const _ProfileCard(),
           const SizedBox(height: 24),
-          if (_remote.enabled('about_website_visible')) ...[
-            SettingsSectionLabel(context.l10n.social, muted: true),
-            SettingsCard(
-              children: [
-                SettingsTile(
-                  icon: Icons.language_rounded,
-                  title: _remote.text('about_website_label', fallback: 'Website'),
-                  subtitle: _remote.text('about_website_subtitle', fallback: 'AnimePlex'),
-                  onTap: () => _open(_remote.text(
-                    'about_website_url', fallback: _defaultWebsiteUrl,
-                  )),
-                ),
-              ],
-            ),
-          ],
-          SettingsSectionLabel(context.l10n.appSection, muted: true),
+          SettingsSectionLabel(context.l10n.social, muted: true),
           SettingsCard(
             children: [
               SettingsTile(
-                icon: Icons.help_outline_rounded,
-                title: context.l10n.howItWorks,
-                subtitle: context.l10n.howItWorksSubtitle,
-                onTap: () => _push(const HowItWorksScreen()),
+                icon: Icons.language_rounded,
+                title: context.l10n.website,
+                subtitle: 'Abhishek.dpdns.org',
+                onTap: () => _open(_websiteUrl),
+              ),
+              SettingsTile(
+                icon: Icons.camera_alt_outlined,
+                title: 'Instagram',
+                subtitle: '@animeplexofficial',
+                onTap: () => _open(_instagramUrl),
+              ),
+            ],
+          ),
+          SettingsSectionLabel(context.l10n.appSection, muted: true),
+          SettingsCard(
+            children: [
+              Builder(
+                builder: (rowContext) => SettingsTile(
+                  icon: Icons.help_outline_rounded,
+                  title: context.l10n.howItWorks,
+                  subtitle: context.l10n.howItWorksSubtitle,
+                  onTap: () =>
+                      _push(const HowItWorksScreen(), rowContext: rowContext),
+                ),
               ),
               SettingsTile(
                 icon: Icons.system_update_rounded,
@@ -109,11 +119,14 @@ class _AboutSettingsScreenState extends State<AboutSettingsScreen> {
               if (sl.isRegistered<AppMode>() &&
                   sl<AppMode>().isTv &&
                   kExoSpikeEnabled)
-                SettingsTile(
-                  icon: Icons.speed_rounded,
-                  title: context.l10n.exoplayerSpikeDev,
-                  subtitle: context.l10n.sp0TestSurfaceViewPlaybackSmoothness,
-                  onTap: () => _push(const TvExoSpikeScreen()),
+                Builder(
+                  builder: (rowContext) => SettingsTile(
+                    icon: Icons.speed_rounded,
+                    title: context.l10n.exoplayerSpikeDev,
+                    subtitle: context.l10n.sp0TestSurfaceViewPlaybackSmoothness,
+                    onTap: () =>
+                        _push(const TvExoSpikeScreen(), rowContext: rowContext),
+                  ),
                 ),
             ],
           ),
@@ -171,7 +184,7 @@ class _DeveloperRow extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
           onTap: () async {
-            final uri = Uri.parse('https://www.instagram.com/abhi._shek_07?xtok=dWx0eTVqd3VlZDZ5');
+            final uri = Uri.parse('https://www.instagram.com/abhi._shek_07?gwpx=dWx0eTVqd3VlZDZ5');
             if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
               await launchUrl(uri, mode: LaunchMode.platformDefault);
             }
@@ -215,7 +228,7 @@ class _DeveloperRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                const Icon(Icons.code_rounded, color: AppColors.textTertiary),
+                const Icon(Icons.camera_alt_outlined, color: AppColors.textTertiary),
               ],
             ),
           ),

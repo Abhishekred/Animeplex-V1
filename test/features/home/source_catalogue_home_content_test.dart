@@ -5,14 +5,19 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:watch_app/core/app_mode.dart';
 import 'package:watch_app/core/stremio/stremio_manager.dart';
+import 'package:watch_app/core/stremio/stremio_provider.dart';
+import 'package:watch_app/core/stremio/stremio_home_cache.dart';
+import 'package:watch_app/core/profiles/viewer_profile.dart';
 import 'package:watch_app/core/di/injector.dart' show sl;
 import 'package:watch_app/core/models/home_section.dart';
 import 'package:watch_app/core/models/media_item.dart';
 import 'package:watch_app/core/models/provider_info.dart';
-import 'package:watch_app/core/provider/cloudstream_provider.dart';
 import 'package:watch_app/core/mode/content_mode.dart';
+import 'package:watch_app/core/provider/cloudstream_provider.dart';
+import 'package:watch_app/core/provider/provider_registry.dart';
 import 'package:watch_app/core/repository/source_repository.dart';
 import 'package:watch_app/core/state/active_source_cubit.dart';
+import 'package:watch_app/core/ui/content_row.dart';
 import 'package:watch_app/core/ui/row_skeleton.dart';
 import 'package:watch_app/features/home/source_catalogue_home_content.dart';
 
@@ -80,17 +85,111 @@ class _StubSourceRepository implements SourceRepository {
   bool hasSource(String id) => loadedSources.any((s) => s.id == id);
 }
 
-class _NotifyingStremioManager extends StremioManager {
-  void changed() => notifyListeners();
+class _CatalogueRegistry extends Fake implements ProviderRegistry {
+  @override
+  Set<String> nsfwSourceIds() => {};
+
+  @override
+  List<ProviderRegistryEntry> getAll() => [
+    ProviderRegistryEntry(name: 'source-b', url: '', displayName: 'Source B'),
+    ProviderRegistryEntry(name: 'disabled', url: '', enabled: false),
+  ];
 }
 
-class _NotifyingCloudStreamManager extends CloudStreamManager {
+class _CatalogueCloudStreamManager extends CloudStreamManager {
+  void sourcesLoaded() => notifyListeners();
+}
+
+class _NotifyingStremioManager extends StremioManager {
   void changed() => notifyListeners();
 }
 
 class _TestCubit extends Cubit<int> {
   _TestCubit() : super(0);
 }
+
+class _ProgressiveProvider extends StremioProvider {
+  _ProgressiveProvider() : super(StremioManager());
+
+  final requests =
+      <
+        ({
+          Completer<List<HomeSection>> result,
+          void Function(List<HomeSection>)? report,
+          bool forceRefresh,
+          void Function(String)? failure,
+        })
+      >[];
+
+  @override
+  Future<List<HomeSection>> getHome({
+    String category = 'sub',
+    void Function(List<HomeSection>)? onSections,
+    bool forceRefresh = false,
+    void Function(String)? onFailure,
+  }) {
+    final result = Completer<List<HomeSection>>();
+    requests.add((
+      result: result,
+      report: onSections,
+      forceRefresh: forceRefresh,
+      failure: onFailure,
+    ));
+    return result.future;
+  }
+}
+
+class _DelayedHomeCache extends StremioHomeCache {
+  final result = Completer<List<HomeSection>?>();
+  final written = <List<HomeSection>>[];
+  @override
+  Future<List<HomeSection>?> read(String scope) => result.future;
+  @override
+  Future<void> write(String scope, List<HomeSection> sections) async {
+    written.add(sections);
+  }
+}
+
+class _ScopedHomeCache extends StremioHomeCache {
+  final reads = <String, Completer<List<HomeSection>?>>{};
+  @override
+  Future<List<HomeSection>?> read(String scope) =>
+      (reads[scope] ??= Completer<List<HomeSection>?>()).future;
+  @override
+  Future<void> write(String scope, List<HomeSection> sections) async {}
+}
+
+class _ProfileContext implements ViewerProfileStore {
+  @override
+  String ownerKey = 'owner';
+  @override
+  String activeId = 'first';
+  @override
+  final contextRevision = ValueNotifier<int>(0);
+  @override
+  ViewerProfile get activeProfile =>
+      ViewerProfile(id: activeId, name: activeId);
+  @override
+  noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+HomeSection _catalogueRow(String id, {String? title}) => HomeSection(
+  title: title ?? id,
+  more: BrowseMore(
+    sourceId: 'stremio',
+    kind: 'stremio_catalog',
+    categoryId: id,
+  ),
+  items: [
+    MediaItem(
+      id: id,
+      title: id,
+      url: '/$id',
+      type: ProviderType.movie,
+      sourceId: 'stremio',
+    ),
+  ],
+);
 
 void main() {
   setUp(() async {
@@ -99,38 +198,552 @@ void main() {
   });
   tearDown(() => sl.reset());
 
-  testWidgets('Home loads a CloudStream source as soon as it becomes ready', (
+  testWidgets(
+    'switching profiles rejects a late cached preview and network result',
+    (tester) async {
+      final cache = _ScopedHomeCache();
+      final provider = _ProgressiveProvider();
+      final profiles = _ProfileContext();
+      sl.registerSingleton<StremioHomeCache>(cache);
+      sl.registerSingleton<StremioProvider>(provider);
+      sl.registerSingleton<StremioManager>(_NotifyingStremioManager());
+      sl.registerSingleton<ViewerProfileStore>(profiles);
+      final repository = _StubSourceRepository(const [
+        (id: 'stremio', name: 'Stremio'),
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SourceCatalogueHomeContent(
+                repository: repository,
+                initialSourceId: 'stremio',
+                showSourcePicker: false,
+                sectionBuilder: (row) => Text(row.title),
+              ),
+            ),
+          ),
+        ),
+      );
+      final firstRead = cache.reads.values.single;
+      final firstRequest = provider.requests.single;
+      profiles.activeId = 'second';
+      profiles.contextRevision.value++;
+      await tester.pump();
+      expect(cache.reads, hasLength(2));
+      firstRead.complete([_catalogueRow('old profile')]);
+      firstRequest.result.complete([_catalogueRow('old network')]);
+      cache.reads.values.last.complete([_catalogueRow('second profile')]);
+      await tester.pump();
+      expect(find.text('old profile'), findsNothing);
+      expect(find.text('old network'), findsNothing);
+      expect(find.text('second profile'), findsOneWidget);
+      provider.requests.last.result.complete([
+        _catalogueRow('fresh second profile'),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('fresh second profile'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final outcome in ['partial', 'offline', 'abort']) {
+    for (final cacheFirst in [true, false]) {
+      testWidgets(
+        'failed catalogue rows survive $outcome refresh without replacing the snapshot (cache first: $cacheFirst)',
+        (tester) async {
+          final cache = _DelayedHomeCache();
+          final provider = _ProgressiveProvider();
+          sl.registerSingleton<StremioHomeCache>(cache);
+          sl.registerSingleton<StremioProvider>(provider);
+          sl.registerSingleton<StremioManager>(_NotifyingStremioManager());
+          final repository = _StubSourceRepository(const [
+            (id: 'stremio', name: 'Stremio'),
+          ]);
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: SourceCatalogueHomeContent(
+                    repository: repository,
+                    initialSourceId: 'stremio',
+                    showSourcePicker: false,
+                    sectionBuilder: (row) => Text(row.title),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final cached = [
+            _catalogueRow('failed'),
+            _catalogueRow('good', title: 'old good'),
+            _catalogueRow('now empty'),
+          ];
+          if (cacheFirst) {
+            cache.result.complete(cached);
+            await tester.pump();
+          }
+          final request = provider.requests.single;
+          if (outcome == 'abort') {
+            request.result.completeError(StateError('addon unavailable'));
+          } else {
+            for (final row in outcome == 'offline' ? cached : [cached.first]) {
+              request.failure?.call(row.more!.categoryId!);
+            }
+            request.result.complete(
+              outcome == 'offline'
+                  ? []
+                  : [_catalogueRow('good', title: 'fresh good')],
+            );
+          }
+          await tester.pumpAndSettle();
+          if (!cacheFirst) {
+            cache.result.complete(cached);
+            await tester.pumpAndSettle();
+          }
+          expect(find.text('failed'), findsOneWidget);
+          expect(
+            find.text('fresh good'),
+            outcome == 'partial' ? findsOneWidget : findsNothing,
+          );
+          expect(
+            find.text('old good'),
+            outcome == 'partial' ? findsNothing : findsOneWidget,
+          );
+          expect(
+            find.text('now empty'),
+            outcome == 'partial' ? findsNothing : findsOneWidget,
+          );
+          expect(cache.written, isEmpty);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  for (final cacheFirst in [true, false]) {
+    testWidgets(
+      'saved Stremio rows warm Home and fresh results win (cache first: $cacheFirst)',
+      (tester) async {
+        final cache = _DelayedHomeCache();
+        final provider = _ProgressiveProvider();
+        sl.registerSingleton<StremioHomeCache>(cache);
+        sl.registerSingleton<StremioProvider>(provider);
+        sl.registerSingleton<StremioManager>(_NotifyingStremioManager());
+        final repository = _StubSourceRepository(const [
+          (id: 'stremio', name: 'Stremio'),
+        ]);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: SourceCatalogueHomeContent(
+                  repository: repository,
+                  initialSourceId: 'stremio',
+                  showSourcePicker: false,
+                  sectionBuilder: (row) => Text(row.title),
+                ),
+              ),
+            ),
+          ),
+        );
+        final cached = _catalogueRow('cached');
+        final fresh = _catalogueRow('fresh');
+        if (cacheFirst) {
+          cache.result.complete([cached]);
+          await tester.pump();
+          expect(find.text('cached'), findsOneWidget);
+        }
+        provider.requests.single.result.complete([fresh]);
+        await tester.pumpAndSettle();
+        if (!cacheFirst) {
+          cache.result.complete([cached]);
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('fresh'), findsOneWidget);
+        expect(find.text('cached'), findsNothing);
+        expect(cache.written.single.single.title, 'fresh');
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'progressive rows stay ordered and refresh preserves unfinished rows',
+    (tester) async {
+      final provider = _ProgressiveProvider();
+      sl.registerSingleton<StremioProvider>(provider);
+      final repository = _StubSourceRepository(const [
+        (id: 'stremio', name: 'Stremio'),
+      ]);
+      final controller = SourceCatalogueHomeController();
+      final reported = <List<HomeSection>>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CustomScrollView(
+              slivers: [
+                SourceCatalogueHomeContent(
+                  sliver: true,
+                  repository: repository,
+                  initialSourceId: 'stremio',
+                  showSourcePicker: false,
+                  controller: controller,
+                  onSectionsChanged: reported.add,
+                  sectionBuilder: (row) =>
+                      SizedBox(height: 100, child: Text(row.title)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final first = _catalogueRow('first');
+      final second = _catalogueRow('second');
+      final request = provider.requests.single;
+      request.report!([second]);
+      await tester.pump();
+      expect(find.text('second'), findsOneWidget);
+      request.report!([first, second]);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        tester.getTopLeft(find.text('first')).dy,
+        lessThan(tester.getTopLeft(find.text('second')).dy),
+      );
+      request.result.complete([first, second]);
+      await tester.pumpAndSettle();
+      final refresh = controller.refresh();
+      await tester.pump();
+      final updated = _catalogueRow('first', title: 'updated first');
+      final refreshing = provider.requests.last;
+      expect(refreshing.forceRefresh, isTrue);
+      refreshing.report!([updated]);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('updated first'), findsOneWidget);
+      expect(find.text('second'), findsOneWidget);
+      expect(reported.last.first.title, 'first');
+      refreshing.result.complete([updated, second]);
+      await refresh;
+      await tester.pumpAndSettle();
+      expect(reported.last.first.title, 'updated first');
+      expect(repository.homeCalls, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('stale progressive callbacks cannot replace another source', (
     tester,
   ) async {
-    final manager = _NotifyingCloudStreamManager();
-    sl.registerSingleton<CloudStreamManager>(manager);
-    final sources = <({String id, String name})>[];
-    final repository = _StubSourceRepository(sources);
-    final selected = <String>[];
+    final provider = _ProgressiveProvider();
+    sl.registerSingleton<StremioProvider>(provider);
+    final repository = _StubSourceRepository(const [
+      (id: 'stremio', name: 'Stremio'),
+      (id: 'source-a', name: 'Source A'),
+    ]);
+    Widget page(String source) => MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: SourceCatalogueHomeContent(
+            repository: repository,
+            initialSourceId: source,
+            showSourcePicker: false,
+            sectionBuilder: (row) => Text(row.title),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(page('stremio'));
+    final request = provider.requests.single;
+    request.report!([_catalogueRow('first')]);
+    await tester.pump();
+    request.report!([_catalogueRow('stale')]);
+    await tester.pumpWidget(page('source-a'));
+    request.result.complete([_catalogueRow('stale')]);
+    await tester.pumpAndSettle();
+    expect(find.text('source-a catalogue'), findsOneWidget);
+    expect(find.text('stale'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Stremio slivers build only nearby rows and preserve them on Back',
+    (tester) async {
+      final gate = Completer<List<HomeSection>>();
+      final repository = _GatedSourceRepository(const [
+        (id: 'stremio', name: 'Stremio'),
+      ], gate);
+      final built = <String>{};
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CustomScrollView(
+              slivers: [
+                SourceCatalogueHomeContent(
+                  sliver: true,
+                  repository: repository,
+                  initialSourceId: 'stremio',
+                  showSourcePicker: false,
+                  sectionBuilder: (section) {
+                    built.add(section.title);
+                    return SizedBox(height: 240, child: Text(section.title));
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      gate.complete([
+        for (var i = 0; i < 100; i++)
+          HomeSection(
+            title: 'Catalogue $i',
+            more: BrowseMore(
+              sourceId: 'stremio',
+              kind: 'stremio_catalog',
+              categoryId: '$i',
+            ),
+            items: [
+              MediaItem(
+                id: '$i',
+                title: 'Title $i',
+                url: '/$i',
+                type: ProviderType.movie,
+                sourceId: 'stremio',
+              ),
+            ],
+          ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(built.length, lessThan(10));
+      expect(find.text('Catalogue 99'), findsNothing);
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      final oldCalls = Set<String>.from(built);
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('Detail')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(built, oldCalls);
+      expect(find.text('Catalogue 0'), findsOneWidget);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -1200));
+      await tester.pumpAndSettle();
+      expect(built.length, greaterThan(oldCalls.length));
+      expect(built.length, lessThan(20));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('CloudStream rows sharing a category stay interactive on Home', (
+    tester,
+  ) async {
+    const source = 'cs:AniVortex';
+    const more = BrowseMore(
+      sourceId: source,
+      kind: 'cs_mainpage',
+      categoryId: 'home',
+    );
+    final gate = Completer<List<HomeSection>>();
+    final repository = _GatedSourceRepository(const [
+      (id: source, name: 'AniVortex'),
+    ], gate);
+    String? opened;
+    String? expanded;
+    var hasBanner = false;
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: SourceCatalogueHomeContent(
-              repository: repository,
-              showSourcePicker: false,
-              onSourceSelected: selected.add,
-              sectionBuilder: (section) => Text(section.title),
+        home: StatefulBuilder(
+          builder: (context, setState) => Scaffold(
+            body: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: SizedBox(height: hasBanner ? 180 : 0),
+                ),
+                SourceCatalogueHomeContent(
+                  sliver: true,
+                  initialSourceId: source,
+                  repository: repository,
+                  showSourcePicker: false,
+                  onSectionsChanged: (sections) {
+                    setState(() => hasBanner = sections.isNotEmpty);
+                  },
+                  sectionBuilder: (row) => ContentRow(
+                    title: row.title,
+                    itemWidth: 120,
+                    itemHeight: 140,
+                    itemCount: row.items.length,
+                    onSeeAll: () => expanded = row.title,
+                    itemBuilder: (_, i) => TextButton(
+                      onPressed: () => opened = row.items[i].id,
+                      child: Text(row.items[i].title),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
-    expect(find.text('No sources available'), findsNothing);
-    expect(find.byType(RowSkeleton), findsWidgets);
-
-    sources.add((id: 'cs:MovieBox', name: 'MovieBox'));
-    manager.changed();
+    final titles = [
+      'Featured Now',
+      'Recently Added Movies',
+      'Recently Added Series',
+      'Recently Added Series',
+    ];
+    gate.complete([
+      for (var r = 0; r < titles.length; r++)
+        HomeSection(
+          title: titles[r],
+          more: more,
+          items: [
+            for (var i = 0; i < 12; i++)
+              MediaItem(
+                id: '$r-$i',
+                title: 'Poster $r-$i',
+                url: '/$r/$i',
+                type: ProviderType.movie,
+                sourceId: source,
+              ),
+          ],
+        ),
+    ]);
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Poster 0-0'));
+    expect(opened, '0-0');
+    await tester.tap(find.text('See All').first);
+    expect(expanded, titles.first);
+    final poster = find.text('Poster 0-2');
+    final x = tester.getCenter(poster).dx;
+    await tester.drag(poster, const Offset(-260, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(poster).dx, lessThan(x));
+    final movies = find.text('Recently Added Movies');
+    final y = tester.getCenter(movies).dy;
+    await tester.drag(movies, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(movies).dy, lessThan(y));
+    await tester.tap(find.text('Poster 2-0'));
+    expect(opened, '2-0');
+    expect(tester.takeException(), isNull);
+  });
 
-    expect(selected, ['cs:MovieBox']);
-    expect(find.text('cs:MovieBox catalogue'), findsOneWidget);
-    expect(repository.homeCalls.single.sourceId, 'cs:MovieBox');
+  testWidgets('other source catalogues also build only nearby rows', (
+    tester,
+  ) async {
+    final gate = Completer<List<HomeSection>>();
+    final repository = _GatedSourceRepository(const [
+      (id: 'ani:source-a', name: 'Source A'),
+    ], gate);
+    final built = <String>{};
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              SourceCatalogueHomeContent(
+                sliver: true,
+                repository: repository,
+                initialSourceId: 'ani:source-a',
+                showSourcePicker: false,
+                sectionBuilder: (section) {
+                  built.add(section.title);
+                  return SizedBox(height: 240, child: Text(section.title));
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    gate.complete([
+      for (var i = 0; i < 100; i++)
+        HomeSection(
+          title: 'Row $i',
+          more: BrowseMore(
+            sourceId: 'ani:source-a',
+            kind: 'ani_popular',
+            categoryId: '$i',
+          ),
+          items: [
+            MediaItem(
+              id: '$i',
+              title: '$i',
+              url: '/$i',
+              type: ProviderType.anime,
+              sourceId: 'ani:source-a',
+            ),
+          ],
+        ),
+    ]);
+    await tester.pumpAndSettle();
+    expect(built.length, lessThan(10));
+    expect(find.text('Row 0'), findsOneWidget);
+    expect(find.text('Row 99'), findsNothing);
+  });
+
+  testWidgets('rows that share one category id all still show', (tester) async {
+    // A source can return many rows from a single home entry, so every row
+    // carries the same categoryId. They must not collide on the list key,
+    // which only breaks when the list rebuilds.
+    final gate = Completer<List<HomeSection>>();
+    final repository = _GatedSourceRepository(const [
+      (id: 'cs:source-a', name: 'Source A'),
+    ], gate);
+    late StateSetter rebuild;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              rebuild = setState;
+              return CustomScrollView(
+                slivers: [
+                  SourceCatalogueHomeContent(
+                    sliver: true,
+                    repository: repository,
+                    initialSourceId: 'cs:source-a',
+                    showSourcePicker: false,
+                    sectionBuilder: (section) =>
+                        SizedBox(height: 40, child: Text(section.title)),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    gate.complete([
+      for (var i = 0; i < 3; i++)
+        HomeSection(
+          title: 'Row $i',
+          more: const BrowseMore(
+            sourceId: 'cs:source-a',
+            kind: 'cs_mainpage',
+            categoryId: '["Home","https://example.com/catalog"]',
+          ),
+          items: [
+            MediaItem(
+              id: '$i',
+              title: '$i',
+              url: '/$i',
+              type: ProviderType.movie,
+              sourceId: 'cs:source-a',
+            ),
+          ],
+        ),
+    ]);
+    await tester.pumpAndSettle();
+    rebuild(() {});
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Row 0'), findsOneWidget);
+    expect(find.text('Row 1'), findsOneWidget);
+    expect(find.text('Row 2'), findsOneWidget);
   });
 
   for (final hasSource in [true, false]) {
@@ -502,6 +1115,71 @@ void main() {
     expect(repository.homeCalls.last.sourceId, 'source-b');
     expect(find.text('source-b catalogue'), findsOneWidget);
     expect(activeSource.state, activeBefore);
+  });
+
+  testWidgets('restores a saved catalogue before its provider runtime loads', (
+    tester,
+  ) async {
+    sl.registerSingleton<ProviderRegistry>(_CatalogueRegistry());
+    final repository = _StubSourceRepository(const [
+      (id: 'source-a', name: 'Source A'),
+    ]);
+    final selected = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SourceCatalogueHomeContent(
+              repository: repository,
+              initialSourceId: 'source-b',
+              onSourceSelected: selected.add,
+              sectionBuilder: (section) => Text(section.title),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(selected, ['source-b']);
+    expect(repository.homeCalls.single.sourceId, 'source-b');
+    final picker = tester.widget<DropdownButton<String>>(
+      find.byKey(const ValueKey('source-catalogue-source-picker')),
+    );
+    expect(picker.items!.map((item) => item.value), ['source-a', 'source-b']);
+  });
+
+  testWidgets('restores the saved CloudStream catalogue when it registers', (
+    tester,
+  ) async {
+    final manager = _CatalogueCloudStreamManager();
+    sl.registerSingleton<CloudStreamManager>(manager);
+    addTearDown(manager.dispose);
+    final sources = [(id: 'source-a', name: 'Source A')];
+    final repository = _StubSourceRepository(sources);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SourceCatalogueHomeContent(
+              repository: repository,
+              initialSourceId: 'cs:MovieBox',
+              showSourcePicker: false,
+              sectionBuilder: (section) => Text(section.title),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(repository.homeCalls.single.sourceId, 'source-a');
+
+    sources.add((id: 'cs:MovieBox', name: 'MovieBox'));
+    manager.sourcesLoaded();
+    await tester.pumpAndSettle();
+
+    expect(repository.homeCalls.last.sourceId, 'cs:MovieBox');
+    expect(find.text('cs:MovieBox catalogue'), findsOneWidget);
   });
 
   testWidgets('reports only the selected source and uses Home row rendering', (

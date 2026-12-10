@@ -1,21 +1,24 @@
+import 'core/notify/notify_sync.dart';
+import 'core/notify/episode_alert_log.dart';
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:convert';
+import 'dart:io' show File, Platform;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide AuthState;
 
+import 'core/admin/admin_controls_sync.dart';
 import 'core/analytics/analytics.dart';
 import 'core/app_config.dart';
-import 'core/update/mandatory_update_gate.dart';
-import 'core/remote/animeplex_remote_config.dart';
 import 'core/app_mode.dart';
 import 'core/boot_network.dart';
 import 'core/di/injector.dart';
@@ -23,6 +26,9 @@ import 'core/ui/splash_style.dart';
 import 'core/hive/safe_box.dart';
 import 'core/discord/discord_rpc.dart';
 import 'core/environment.dart';
+import 'core/supabase/auth_route.dart';
+import 'features/auth/auth_connection_screen.dart';
+import 'core/stremio/stremio_sync.dart';
 import 'core/logging/app_logger.dart';
 import 'core/logging/crash_reports.dart';
 import 'core/platform/apple_tv.dart';
@@ -37,23 +43,32 @@ import 'core/ui/poster_card.dart';
 import 'core/notify/subscription_checker.dart';
 import 'core/notify/subscription_store.dart';
 import 'core/playback/category_store.dart';
+import 'core/playback/series_groups.dart';
 import 'core/playback/my_list.dart';
 import 'core/playback/history_merge.dart';
 import 'core/playback/resume_store.dart';
 import 'core/playback/watch_history.dart';
+import 'core/provider/provider_registry.dart';
 import 'core/profiles/viewer_profile.dart';
 import 'core/reading/read_history.dart';
+import 'core/repository/source_repository.dart';
 import 'core/state/active_source_cubit.dart';
 import 'core/locale/locale_controller.dart';
 import 'core/zmode/match_store.dart';
 import 'core/zmode/metadata_provider_prefs.dart';
 import 'core/zmode/zmode_prefs.dart';
+import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/app_font_prefs.dart';
 import 'core/theme/theme_controller.dart';
+import 'core/tv/tv_keyboard_bridge.dart';
 import 'core/tv/tv_route_pop_guard.dart';
 import 'core/tv/tv_viewport.dart';
+import 'features/player/in_app_mini_player.dart';
+import 'features/player/native_player_freeze.dart';
 import 'l10n/app_localizations.dart';
+import 'core/network/network_banner.dart';
+import 'core/network/network_status.dart';
 import 'core/ui/global_messenger.dart';
 import 'core/theme/theme_repaint_observer.dart';
 import 'features/auth/auth_cubit.dart';
@@ -62,8 +77,78 @@ import 'features/onboarding/boot_error_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/profiles/profile_launch_gate.dart';
 import 'features/shell/root_shell.dart';
+import 'features/auth/user_account_gate.dart';
 import 'features/watch_together/ui/party_bar.dart';
+import 'features/companion/companion_catalogue.dart';
+import 'features/companion/remote_session.dart';
 import 'features/watch_together/watch_together_controller.dart';
+import 'core/widget/continue_widget_service.dart';
+
+final _authConnectionPhase = ValueNotifier(AuthConnectionPhase.idle);
+bool _authConnectionVerified = false;
+bool _hadStoredAuthSession = false;
+String? _expectedAuthUserId;
+
+/// The AnimePlex build uses its own Supabase Auth project for login/signup.
+ /// Do not consume the old Zangetsu VPS routing manifest or cached issuer:
+ /// it can carry a different API key/authority and override this project.
+Future<AuthRouteDecision> _selectLaunchAuthRoute() async {
+  // Do not retain old VPS login routing on upgraded devices.
+  try {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.remove(AuthRouteResolver.cacheKey);
+  } catch (_) {
+    // The cloud-only route is fixed even when preferences are unavailable.
+  }
+  return const AuthRouteDecision(AuthRoute.cloud, changed: false);
+}
+
+Future<bool> _verifyLaunchAuthConnection() async {
+  try {
+    final client = Supabase.instance.client;
+    if (_hadStoredAuthSession || client.auth.currentSession != null) {
+      if (client.auth.currentSession == null) return false;
+      final result = await client.auth.getUser().timeout(
+        const Duration(seconds: 5),
+      );
+      return result.user != null &&
+          (!_hadStoredAuthSession || result.user!.id == _expectedAuthUserId);
+    }
+    final httpClient = http.Client();
+    try {
+      final response = await httpClient
+          .send(
+            http.Request(
+                'GET',
+                Uri.parse('${AuthRoute.active.url}/auth/v1/health'),
+              )
+              ..followRedirects = false
+              ..headers['apikey'] = AuthRoute.active.anonKey,
+          )
+          .timeout(const Duration(seconds: 5));
+      return response.statusCode == 200;
+    } finally {
+      httpClient.close();
+    }
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Image cache budget in MB: about 2% of the phone's RAM, kept between 80 and
+/// 200. Android only (reads /proc/meminfo); anywhere else it is the old 80.
+int _imageCacheBudgetMb() {
+  if (!Platform.isAndroid) return 80;
+  try {
+    final line = File(
+      '/proc/meminfo',
+    ).readAsLinesSync().firstWhere((l) => l.startsWith('MemTotal:'));
+    final kb = int.parse(RegExp(r'\d+').firstMatch(line)!.group(0)!);
+    return (kb / 1024 * 0.02).round().clamp(80, 200);
+  } catch (_) {
+    return 80;
+  }
+}
 
 Future<void> main() async {
   // Run inside a guarded zone so uncaught async errors land in the shareable
@@ -103,14 +188,21 @@ Future<void> main() async {
           AppLogger.instance.logError(e, st);
         }
       }
+      final authRouteFuture = _selectLaunchAuthRoute();
       // Cap the in-memory image cache so a heavy source's posters + heroes can't
       // pile up and OOM-crash (default is 100 MB; libmpv adds a big native
       // baseline). On-screen images stay full quality; far-off-screen ones reload
       // from the disk cache.
-      PaintingBinding.instance.imageCache.maximumSizeBytes = 80 << 20; // 80 MB
+      // Scaled to the phone: a flat 80 MB let the Detail page's big images push
+      // Home's posters out, so they reloaded on the way back. Small-RAM phones
+      // keep the 80 MB floor.
+      final imageCacheMb = _imageCacheBudgetMb();
+      PaintingBinding.instance.imageCache.maximumSizeBytes = imageCacheMb << 20;
       // Cap the count too — the byte ceiling alone lets lots of small images
-      // (cast photos, credits) pile up. 300 is plenty for the visible screens.
-      PaintingBinding.instance.imageCache.maximumSize = 300;
+      // (cast photos, credits) pile up.
+      PaintingBinding.instance.imageCache.maximumSize = imageCacheMb >= 120
+          ? 600
+          : 300;
       // Fire the list-reveal animations promptly as items scroll in — the
       // detector defaults to a 500ms batch interval, which would blank-flash each
       // card before it reveals.
@@ -122,7 +214,6 @@ Future<void> main() async {
       try {
         await Firebase.initializeApp().timeout(const Duration(seconds: 8));
         Analytics.enabled = true;
-        unawaited(Analytics.startSession());
         // After initializeApp, and only if it worked — a build with no
         // google-services.json has no Firebase to report to.
         await CrashReports.enable();
@@ -147,8 +238,33 @@ Future<void> main() async {
       // When the probe says offline, boot stays local-only; the retry loop,
       // resume sync, and lock-status cache cover the reconnect.
       final bootOffline = await probeBootOffline(
-        host: Uri.tryParse(Environment.supabaseUrl)?.host ?? '',
+        host: Uri.parse(Environment.supabaseUrl).host,
       );
+      final authDecision = await authRouteFuture;
+      AuthRoute.active = authDecision.route;
+      if (authDecision.changed) {
+        final storedSession = (await SharedPreferences.getInstance()).getString(
+          Environment.supabaseSessionStorageKey,
+        );
+        _hadStoredAuthSession = storedSession?.isNotEmpty ?? false;
+        if (_hadStoredAuthSession) {
+          try {
+            final stored = jsonDecode(storedSession!);
+            _expectedAuthUserId = stored['user']['id'] as String?;
+          } catch (_) {
+            /* A malformed saved session must not produce a success message. */
+          }
+        }
+        _authConnectionPhase.value = AuthConnectionPhase.preparing;
+        runApp(
+          MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            home: const AuthConnectionScreen(
+              phase: AuthConnectionPhase.preparing,
+            ),
+          ),
+        );
+      }
       var supabaseOk = false;
       try {
         // initialize() sets the singleton's client synchronously and only
@@ -156,33 +272,28 @@ Future<void> main() async {
         // client behind (registrations below dereference it), so even a
         // probed-offline boot runs it with a short fuse instead of skipping.
         await Supabase.initialize(
-          url: Environment.supabaseUrl,
-          anonKey: Environment.supabaseAnonKey,
+          url: AuthRoute.active.url,
+          anonKey: AuthRoute.active.anonKey,
           // TV auth uses QR pairing, not OAuth redirect deep links.
-          authOptions: FlutterAuthClientOptions(detectSessionInUri: !appleTv),
+          // Keep the same saved session across auth hosts and startup retries.
+          authOptions: FlutterAuthClientOptions(
+            detectSessionInUri: !appleTv,
+            localStorage: SharedPreferencesLocalStorage(
+              persistSessionKey: Environment.supabaseSessionStorageKey,
+            ),
+          ),
         ).timeout(Duration(seconds: bootOffline ? 2 : 8));
         supabaseOk = true;
       } catch (e, st) {
         AppLogger.instance.logError(e, st);
       }
+      if (authDecision.changed) {
+        _authConnectionVerified =
+            supabaseOk && await _verifyLaunchAuthConnection();
+      }
       // Boot init failed (dead/slow network) → keep retrying in the background so
       // login + cloud sync self-heal when the network returns, no restart needed.
       if (!supabaseOk) unawaited(_retrySupabaseInit());
-      // media_kit (libmpv) has no tvOS libs — Apple TV plays via AVPlayer instead.
-      // Calling ensureInitialized here prints + throws and used to derail boot.
-      // On old Android 8 / Fire TV the native libs can also fail to load; guard
-      // those so the UI still comes up (playback may be unavailable there).
-      if (!appleTv) {
-        try {
-          final library = Platform.isAndroid
-              ? await resolveAndroidMpvLibrary()
-              : null;
-          MediaKit.ensureInitialized(libmpv: library);
-          AppLogger.instance.log('[media] Native playback library initialized');
-        } catch (e, st) {
-          AppLogger.instance.logError(e, st);
-        }
-      }
       // The splash is drawn while initDependencies() is still opening boxes,
       // so the one box it reads (which animation to play) has to be open
       // before that. Tiny local file; bounded and swallowed like everything
@@ -201,8 +312,6 @@ Future<void> main() async {
       // Dependency init happens inside the boot gate so the splash shows
       // immediately instead of a blank screen.
       runApp(WatchApp(bootOffline: bootOffline));
-      // Non-blocking admin configuration sync; never delays startup.
-      unawaited(AnimeplexRemoteConfig.instance.refreshAll());
     },
     (error, stack) {
       AppLogger.instance.logError(error, stack);
@@ -233,9 +342,15 @@ Future<void> _retrySupabaseInit() async {
     if (_supabaseReady()) break; // a prior attempt already set the client
     try {
       await Supabase.initialize(
-        url: Environment.supabaseUrl,
-        anonKey: Environment.supabaseAnonKey,
-        authOptions: FlutterAuthClientOptions(detectSessionInUri: !isAppleTv),
+        url: AuthRoute.active.url,
+        anonKey: AuthRoute.active.anonKey,
+        // Same pinned persisted-session key as the boot init above.
+        authOptions: FlutterAuthClientOptions(
+          detectSessionInUri: !isAppleTv,
+          localStorage: SharedPreferencesLocalStorage(
+            persistSessionKey: Environment.supabaseSessionStorageKey,
+          ),
+        ),
       ).timeout(const Duration(seconds: 8));
       break; // initialized
     } catch (_) {
@@ -302,6 +417,11 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
         .then((_) {
           if (!mounted) return;
           setState(() => _bootReady = true);
+          if (_authConnectionPhase.value == AuthConnectionPhase.preparing) {
+            _authConnectionPhase.value = _authConnectionVerified
+                ? AuthConnectionPhase.ready
+                : AuthConnectionPhase.failed;
+          }
           if (isAppleTv) {
             // Never mount RootShell during pushReplacement on tvOS — building the
             // full shell synchronously wedged the isolate for seconds while the
@@ -330,6 +450,9 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
         })
         .catchError((Object e, StackTrace st) {
           if (!mounted) return;
+          if (_authConnectionPhase.value == AuthConnectionPhase.preparing) {
+            _authConnectionPhase.value = AuthConnectionPhase.failed;
+          }
           setState(() {
             _bootFailed = true;
             _bootError = e;
@@ -390,7 +513,22 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
   /// Maximum age of the local cloud snapshot before a launch/resume pull.
   /// This balances cross-device freshness against repeated database reads.
   static const Duration _syncFreshness = Duration(minutes: 10);
+  Timer? _resumeWork;
   static const Duration _subscriptionCheckCooldown = Duration(minutes: 15);
+
+  Future<void> _collectNativeAlerts() async {
+    if (!sl.isRegistered<EpisodeAlertLog>() ||
+        !sl.isRegistered<SubscriptionStore>()) {
+      return;
+    }
+    try {
+      await sl<EpisodeAlertLog>().recordPendingFromNative(
+        sl<SubscriptionStore>(),
+      );
+    } catch (e) {
+      AppLogger.instance.log('[notify] collecting alerts failed · $e');
+    }
+  }
 
   Future<void> _checkSubscriptions({bool syncCloudStream = false}) async {
     if (!Platform.isAndroid ||
@@ -398,6 +536,9 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
         !sl.isRegistered<SubscriptionStore>()) {
       return;
     }
+    // Collect what the background CloudStream worker found while the app was
+    // closed. Before the cooldown: resuming should always show them.
+    await _collectNativeAlerts();
     final now = DateTime.now();
     if (_lastSubscriptionCheck != null &&
         now.difference(_lastSubscriptionCheck!) < _subscriptionCheckCooldown) {
@@ -410,6 +551,10 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
       }
       await sl<SubscriptionChecker>().checkAll();
       await CsNotify.checkNow();
+      // That run finishes in the background a few seconds later.
+      unawaited(
+        Future<void>.delayed(const Duration(seconds: 25), _collectNativeAlerts),
+      );
     } catch (e) {
       AppLogger.instance.log('[notify] foreground check failed · $e');
     }
@@ -442,6 +587,20 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     sl<HomeCubit>().loadForStreamKindChange();
   }
 
+  bool? _wasOnline;
+
+  /// When the connection really returns, retry Home if it was stuck on the
+  /// offline screen. The banner for the flip itself is [NetworkBanner].
+  void _onNetworkChanged() {
+    final now = NetworkStatus.online.value;
+    final was = _wasOnline;
+    _wasOnline = now;
+    if (was == null || now == null || was == now) return;
+    if (now && sl.isRegistered<HomeCubit>() && sl<HomeCubit>().state.offline) {
+      unawaited(sl<HomeCubit>().load());
+    }
+  }
+
   /// Metadata provider changed: rows differ between AniList/MAL/TMDB/Simkl, so
   /// drop any cached streaming-kind rows and hard-reset Home.
   void _onMetadataProviderChanged() {
@@ -472,6 +631,8 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     ZModePrefs.revision.addListener(_onStreamKindChanged);
     MetadataProviderPrefs.revision.addListener(_onMetadataProviderChanged);
     HomeRowsPrefs.revision.addListener(_onHomeRowsChanged);
+    NetworkStatus.online.addListener(_onNetworkChanged);
+    unawaited(NetworkStatus.refresh());
     _watchBoot(_boot);
   }
 
@@ -483,6 +644,8 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     ZModePrefs.revision.removeListener(_onStreamKindChanged);
     MetadataProviderPrefs.revision.removeListener(_onMetadataProviderChanged);
     HomeRowsPrefs.revision.removeListener(_onHomeRowsChanged);
+    _resumeWork?.cancel();
+    NetworkStatus.online.removeListener(_onNetworkChanged);
     WidgetsBinding.instance.removeObserver(this);
     _tvShellGate.dispose();
     super.dispose();
@@ -499,8 +662,17 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
       if (sl.isRegistered<AuthCubit>()) {
         unawaited(sl<AuthCubit>().revalidateIfFlagged());
       }
-      _syncOnResume();
-      unawaited(_checkSubscriptions());
+      // Let the first frames after resume draw before the cloud pulls, Hive
+      // writes and subscription checks start — they share the UI isolate, and
+      // after idle they all fire at once. Re-armed on each resume so a quick
+      // app-switch never stacks them.
+      _resumeWork?.cancel();
+      _resumeWork = Timer(const Duration(milliseconds: 1500), () {
+        _syncOnResume();
+        unawaited(AdminControlsSync.refresh());
+        unawaited(_checkSubscriptions());
+        unawaited(NetworkStatus.refresh());
+      });
       // The wallpaper may have changed while we were away. No-op unless
       // Material You is on, and only rebuilds if the colours actually moved.
       ThemeController.refresh();
@@ -520,6 +692,9 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
   void _syncOnResume() => _syncLibrary(maxAge: _syncFreshness);
 
   void _syncLibrary({required Duration maxAge}) {
+    if (sl.isRegistered<StremioSync>()) {
+      unawaited(sl<StremioSync>().refresh(maxAge: maxAge));
+    }
     if (!sl.isRegistered<AuthCubit>() || !sl<AuthCubit>().state.isLoggedIn) {
       return;
     }
@@ -531,12 +706,17 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
         // My List categories ride the same trigger — two small SELECTs, and
         // they have to arrive with the list they label.
         sl<CategoryStore>().pullFromCloudIfStale(maxAge: maxAge),
+        sl<SeriesGroupStore>().pullFromCloudIfStale(maxAge: maxAge),
       ]);
       await Future.wait([
         sl<MyListStore>().retryPending(),
         sl<WatchHistory>().retryPending(),
         sl<ReadHistory>().retryPending(),
       ]);
+      // Subscribed shows and notifications; their own, longer freshness.
+      if (sl.isRegistered<NotifySync>()) {
+        await sl<NotifySync>().reconcileIfStale();
+      }
     }());
   }
 
@@ -553,6 +733,31 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
       isOffline: () =>
           widget.bootOffline && DateTime.now().isBefore(offlineUntil),
     );
+    // Guest users fetch the same public admin controls as signed-in users.
+    // This is asynchronous and never delays Home or the splash.
+    unawaited(AdminControlsSync.refresh());
+    // Bypass the first-run walkthrough without leaving its onboarding flag
+    // unset. Never block Home if local preferences cannot be written.
+    try {
+      await completeOnboardingSilently().timeout(const Duration(seconds: 2));
+    } catch (e, st) {
+      AppLogger.instance.logError(e, st);
+    }
+    // Phone remote wiring. The TV side answers phone requests and brings back
+    // its saved Wi-Fi/Bluetooth receiver; the phone side starts its session
+    // poller so the remote reconnects to the last TV on its own.
+    CompanionCatalogue.bind();
+    if (Platform.isAndroid || Platform.isIOS) {
+      if (sl<AppMode>().isTv) {
+        unawaited(
+          CompanionCatalogue.channel.invokeMethod<void>('restoreReceiver'),
+        );
+        // Serves the phone keyboard for TV text boxes (TV builds only).
+        TvKeyboardBridge.instance.start();
+      } else {
+        unawaited(RemoteSession.instance.start());
+      }
+    }
     if (mounted) {
       setState(() => _depsReady = true);
       if (_bootReady) {
@@ -592,12 +797,17 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
         ),
       );
     }
-    // The welcome tour is skipped for every install, including fresh installs.
-    // tvOS waits until provider JS has loaded before fetching Home.
+    // No onboarding screen: prefetch Home and notifications on first launch too.
+    // tvOS: Home fetch waits until provider JS is loaded (deferred boot task).
     if (!isAppleTv) sl<HomeCubit>().load();
+    // CloudStream-style "new episode" check: once the app is up, re-fetch
+    // each subscribed show's episodes (JS or CS) and notify on any increase.
+    // Fire-and-forget + delayed so it doesn't compete with the splash/home.
     Future.delayed(const Duration(seconds: 6), () async {
       try {
         await NotificationService.instance.init();
+        // Mirror CS subs to native + (re)schedule the background worker, then
+        // run the launch/resume sweep: JS sources here, CS via native worker.
         await _checkSubscriptions(syncCloudStream: true);
       } catch (_) {}
     });
@@ -605,8 +815,10 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     // a custom notification to all users from the Firebase Console. Independent
     // of onboarding + fire-and-forget so it never delays launch.
     unawaited(PushService.instance.init());
+    unawaited(ContinueWidgetService.instance.init());
     final elapsed = DateTime.now().difference(start);
-    // Keep the approved 2.4-second logo animation visible until it lands.
+    // The AnimePlex logo intro is 2400ms, so keep the splash mounted until
+    // the orbit, logo reveal and sheen animation have finished.
     const minSplash = Duration(milliseconds: 2500);
     if (elapsed < minSplash) await Future.delayed(minSplash - elapsed);
   }
@@ -624,6 +836,13 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
           .timeout(const Duration(seconds: 15));
       if (!isCurrentUser()) return;
       final profileId = sl<ViewerProfileStore>().activeId;
+      // Before anything is pulled: if this phone last belonged to a different
+      // account, its lists are wiped first so they can't be uploaded into this
+      // one (see NotifySync.adoptUser).
+      if (sl.isRegistered<NotifySync>()) {
+        await sl<NotifySync>().adoptUser(userId);
+        unawaited(sl<NotifySync>().reconcileIfStale());
+      }
       await Future.wait([
         sl<MyListStore>().seedCloudIfNeeded(),
         sl<WatchHistory>().seedCloudIfNeeded(),
@@ -637,6 +856,7 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
         sl<WatchHistory>().pullFromCloudIfStale(maxAge: _syncFreshness),
         sl<ReadHistory>().pullFromCloudIfStale(maxAge: _syncFreshness),
         sl<CategoryStore>().pullFromCloudIfStale(maxAge: _syncFreshness),
+        sl<SeriesGroupStore>().pullFromCloudIfStale(maxAge: _syncFreshness),
       ]).timeout(const Duration(seconds: 6));
       if (!isCurrentUser() || sl<ViewerProfileStore>().activeId != profileId) {
         return;
@@ -690,6 +910,13 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
         }
       }
 
+      // Subscribed shows and notifications follow the account: adopt it (which
+      // wipes another account's leftovers first), then merge both ways.
+      final uid = state.user?.id;
+      if (uid != null && sl.isRegistered<NotifySync>()) {
+        await sl<NotifySync>().adoptUser(uid);
+        unawaited(sl<NotifySync>().reconcile());
+      }
       if (isAppleTv) {
         unawaited(
           sync().timeout(const Duration(seconds: 20)).catchError((_) {}),
@@ -698,6 +925,7 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
         await sync();
       }
     } else if (state.status == AuthStatus.unauthenticated) {
+      if (sl.isRegistered<NotifySync>()) await sl<NotifySync>().forgetUser();
       await sl<ViewerProfileStore>().loadForUser();
       await sl<MyListStore>().clearLocal();
       await sl<WatchHistory>().clearLocal();
@@ -705,7 +933,10 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     }
   }
 
-  Widget _buildShellHome() => ProfileLaunchGate(child: RootShell());
+  /// Go directly from the branded splash to the app, on every device.
+  Widget _buildShellHome() => const UserAccountGate(
+        child: ProfileLaunchGate(child: RootShell()),
+      );
 
   /// Swaps the splash route for the real shell (phone / Android TV only).
   void _pushShellRouteIfNeeded() {
@@ -721,6 +952,32 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
       ),
     );
     _shellRoutePushed = true;
+    if (sl.isRegistered<AppMode>() && !sl<AppMode>().isTv) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !sl.isRegistered<ProviderRegistry>()) return;
+        final registry = sl<ProviderRegistry>();
+        final selected = sl<ActiveSourceCubit>().state;
+        final repo = sl<SourceRepository>();
+        final readyAtStart = repo.hasSource(selected);
+        unawaited(() async {
+          try {
+            await registry.loadAll(
+              preferredSourceId: selected,
+              perEntryTimeout: const Duration(seconds: 6),
+            );
+          } catch (error, stack) {
+            AppLogger.instance.logError(error, stack);
+          }
+          // Screens opened during the warm-up saw a short source list; give
+          // them the full one. Home only reloads if its source wasn't ready.
+          if (!mounted) return;
+          sl<ActiveSourceCubit>().reapplySaved(repo.hasSource);
+          if (!readyAtStart && repo.hasSource(sl<ActiveSourceCubit>().state)) {
+            sl<HomeCubit>().load();
+          }
+        }());
+      });
+    }
     // The shell is up, so a link held since boot can finally navigate without
     // the pushReplacement above throwing its route away.
     markAppShellReady();
@@ -774,6 +1031,56 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
               ? Stack(
                   children: [
                     ?child,
+                    const Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: NetworkBanner(),
+                    ),
+                    // TV only: "On your phone · <title>" banner while a paired
+                    // phone is browsing a title. Never takes taps or focus.
+                    if (sl.isRegistered<AppMode>() && sl<AppMode>().isTv)
+                      Positioned(
+                        bottom: 24,
+                        left: 48,
+                        right: 48,
+                        child: IgnorePointer(
+                          child: ValueListenableBuilder<String>(
+                            valueListenable: CompanionCatalogue.browsing,
+                            builder: (context, title, _) => title.isEmpty
+                                ? const SizedBox.shrink()
+                                : Center(
+                                    child: Material(
+                                      color: AppColors.surface,
+                                      borderRadius: BorderRadius.circular(18),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 20,
+                                          vertical: 12,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(
+                                              Icons.phonelink_rounded,
+                                              size: 20,
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Flexible(
+                                              child: Text(
+                                                'On your phone · $title',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ),
                     if (WatchTogetherController.isEnabled)
                       const Positioned(
                         top: 0,
@@ -791,8 +1098,16 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
               : (child ?? const SizedBox.shrink());
           final isTv = sl.isRegistered<AppMode>() && sl<AppMode>().isTv;
           return PosterCardScope(
-            child: MandatoryUpdateGate(
-              child: isTv ? TvViewport(child: content) : content,
+            child: AuthConnectionOverlay(
+              phase: _authConnectionPhase,
+              child: isTv
+                  ? TvViewport(child: content)
+                  : (Platform.isAndroid || Platform.isIOS) && shellFeatures
+                  ? InAppMiniPlayerHost(
+                      dockedPlayer: dockedPlayer,
+                      child: NativePlayerFreeze(child: content),
+                    )
+                  : content,
             ),
           );
         },

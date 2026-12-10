@@ -28,6 +28,16 @@ class ReaderPrefs {
   Box get _box => Hive.box(boxName);
 
   // ── Novel ───────────────────────────────────────────────────────────────
+  /// Read-aloud voice: '' = the phone's own, else a Piper voice id.
+  String get novelVoice => _box.get('novelVoice', defaultValue: '') as String;
+  Future<void> setNovelVoice(String id) => _box.put('novelVoice', id);
+
+  Map<String, String> get novelPronunciations =>
+      (_box.get('novelPronunciations') as Map?)?.cast<String, String>() ??
+      const {};
+  Future<void> setNovelPronunciations(Map<String, String> value) =>
+      _box.put('novelPronunciations', value);
+
   /// Reader text size in logical pixels.
   double get fontSize =>
       (_box.get('fontSize', defaultValue: 16.0) as num).toDouble();
@@ -53,6 +63,9 @@ class ReaderPrefs {
   /// from this key; the reader itself still reads `direction` directly.
   String get direction => _box.get('direction', defaultValue: 'ltr') as String;
   Future<void> setDirection(String value) => _box.put('direction', value);
+
+  bool get paperPageTurn => _box.get('paperPageTurn') == true;
+  Future<void> setPaperPageTurn(bool value) => _box.put('paperPageTurn', value);
 
   /// Reader background colour: 'black' | 'dark'. Kept working untouched —
   /// [mangaBackground] below is the new, wider enum and migrates from this
@@ -261,6 +274,28 @@ class ReaderPrefs {
       _box.get('colorFilter', defaultValue: 'none') as String;
   Future<void> setColorFilter(String value) => _box.put('colorFilter', value);
 
+  /// Mihon-style custom tint: when on, the page is wrapped in
+  /// `ColorFilter.mode` with [customFilterColor] and [customFilterBlend]
+  /// instead of the preset above.
+  bool get customColorFilter =>
+      _box.get('customColorFilter', defaultValue: false) as bool;
+  Future<void> setCustomColorFilter(bool value) =>
+      _box.put('customColorFilter', value);
+
+  /// ARGB tint color for the custom filter. Defaults to a warm sepia-ish
+  /// tint (R255 G186 B85, opaque) like the reference UI.
+  int get customFilterColor =>
+      _box.get('customFilterColor', defaultValue: 0xFFFFBA55) as int;
+  Future<void> setCustomFilterColor(int value) =>
+      _box.put('customFilterColor', value);
+
+  /// Blend mode key for the custom filter: 'default' | 'multiply' |
+  /// 'screen' | 'overlay' | 'dodge' | 'lighten'.
+  String get customFilterBlend =>
+      _box.get('customFilterBlend', defaultValue: 'multiply') as String;
+  Future<void> setCustomFilterBlend(String value) =>
+      _box.put('customFilterBlend', value);
+
   /// Source language used by manga page translation.
   String get mangaTranslationSourceLanguage =>
       _box.get('mangaTranslationSourceLanguage', defaultValue: 'ja') as String;
@@ -392,6 +427,11 @@ class ReaderPrefs {
       _box.get('novelPaginated', defaultValue: false) as bool;
   Future<void> setNovelPaginated(bool value) =>
       _box.put('novelPaginated', value);
+
+  bool get novelPaperPageTurn =>
+      _box.get('novelPaperPageTurn', defaultValue: true) == true;
+  Future<void> setNovelPaperPageTurn(bool value) =>
+      _box.put('novelPaperPageTurn', value);
 
   /// Novel text direction: 'auto' | 'ltr' | 'rtl'. 'auto' detects RTL scripts
   /// (Arabic, Hebrew, ...) from the chapter text itself so Arabic novels read

@@ -10,6 +10,7 @@ import 'package:watch_app/core/models/provider_info.dart';
 import 'package:watch_app/core/models/watch_status.dart';
 import 'package:watch_app/core/playback/list_status_store.dart';
 import 'package:watch_app/core/playback/my_list.dart';
+import 'package:watch_app/core/playback/series_groups.dart';
 import 'package:watch_app/core/stremio/stremio_library_badge.dart';
 import 'package:watch_app/core/tracker/tracker.dart';
 import 'package:watch_app/core/tracker/tracker_hub.dart';
@@ -18,6 +19,9 @@ import 'package:watch_app/core/ui/tracker_badge.dart';
 import 'package:watch_app/features/home/cubit/my_list_cubit.dart';
 import 'package:watch_app/features/home/cubit/tracker_list_cubit.dart';
 import 'package:watch_app/features/home/my_list_screen_tv.dart';
+import 'package:watch_app/features/home/my_list_tv_panel.dart';
+import 'package:watch_app/features/home/tv_search/tv_glass_pill.dart';
+import 'package:watch_app/core/tv/tv_poster_tile.dart';
 
 // ── Minimal fakes ─────────────────────────────────────────────────────────────
 
@@ -49,6 +53,22 @@ class _FakeListStatusStore implements ListStatusStore {
 
   @override
   WatchStatus? statusOf(MediaItem m) => null;
+
+  @override
+  noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+/// No groups: every entry passes through [MyListCubit] unchanged — this
+/// screen's tests don't exercise series grouping.
+class _FakeSeriesGroupStore implements SeriesGroupStore {
+  @override
+  final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
+  @override
+  List<SeriesGroup> all() => const [];
+
+  @override
+  SeriesGroup? groupOf(String key) => null;
 
   @override
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
@@ -115,8 +135,25 @@ class _SeededTrackerListCubit extends TrackerListCubit {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-MyListCubit _makeCubit(List<MediaItem> items) =>
-    MyListCubit(_FakeMyListStore(items), _FakeListStatusStore());
+MyListCubit _makeCubit(List<MediaItem> items) => MyListCubit(
+  _FakeMyListStore(items),
+  _FakeListStatusStore(),
+  _FakeSeriesGroupStore(),
+);
+
+/// [title] on a poster in the grid, not in the backdrop's info block.
+Finder _inGrid(String title) =>
+    find.descendant(of: find.byType(GridView), matching: find.text(title));
+
+/// The focus wrapper of the first poster in the grid.
+TvFocusable _firstPoster(WidgetTester tester) => tester.widget<TvFocusable>(
+  find
+      .descendant(
+        of: find.byType(TvPosterTile),
+        matching: find.byType(TvFocusable),
+      )
+      .first,
+);
 
 Widget _pumpTree({
   required MyListCubit myList,
@@ -209,8 +246,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(StremioLibraryBadge), findsOneWidget);
-    expect(find.text(item1.title), findsOneWidget);
-    expect(find.text('Stremio movie'), findsOneWidget);
+    expect(_inGrid(item1.title), findsOneWidget);
+    expect(_inGrid('Stremio movie'), findsOneWidget);
   });
 
   testWidgets(
@@ -227,8 +264,20 @@ void main() {
       await tester.pumpWidget(_pumpTree(myList: cubit, trackerList: tlCubit));
       await tester.pumpAndSettle();
 
-      expect(find.text('Attack on Titan'), findsOneWidget);
-      expect(find.text('Demon Slayer'), findsOneWidget);
+      expect(_inGrid('Attack on Titan'), findsOneWidget);
+      expect(_inGrid('Demon Slayer'), findsOneWidget);
+      // The backdrop's info block shows one title (the first poster), and
+      // no remote hints are drawn.
+      Finder inInfo(String text) => find.descendant(
+        of: find.byType(MyListTvStageInfo),
+        matching: find.text(text),
+      );
+      expect(
+        inInfo('Attack on Titan').evaluate().length +
+            inInfo('Demon Slayer').evaluate().length,
+        1,
+      );
+      expect(find.text('Open show'), findsNothing);
       // No tracker chips when nothing is connected.
       expect(find.text('AniList'), findsNothing);
       expect(find.text('All'), findsOneWidget);
@@ -237,7 +286,9 @@ void main() {
           .widgetList<TvFocusable>(find.byType(TvFocusable))
           .toList();
       expect(focusables.length, greaterThanOrEqualTo(2));
-      expect(focusables.first.autofocus, isTrue);
+      // The first poster takes focus; the chips do not.
+      expect(focusables.first.autofocus, isFalse);
+      expect(_firstPoster(tester).autofocus, isTrue);
       expect(focusables.any((f) => f.onLongPress != null), isTrue);
     },
   );
@@ -285,19 +336,21 @@ void main() {
       // Chips for My List + AniList; local title still showing.
       expect(find.text('My List'), findsWidgets);
       expect(find.text('AniList'), findsOneWidget);
-      expect(find.text('Attack on Titan'), findsOneWidget);
+      expect(_inGrid('Attack on Titan'), findsOneWidget);
       expect(find.text('Jujutsu Kaisen'), findsNothing);
 
-      // First focusable is the My List chip (autofocus when chips exist).
+      // The first poster takes focus, not the My List chip.
       final focusables = tester
           .widgetList<TvFocusable>(find.byType(TvFocusable))
           .toList();
-      expect(focusables.first.autofocus, isTrue);
+      // The first poster takes focus; the chips do not.
+      expect(focusables.first.autofocus, isFalse);
+      expect(_firstPoster(tester).autofocus, isTrue);
 
       await tester.tap(find.text('AniList'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Jujutsu Kaisen'), findsOneWidget);
+      expect(_inGrid('Jujutsu Kaisen'), findsOneWidget);
       expect(find.text('Attack on Titan'), findsNothing);
     },
   );
@@ -307,11 +360,19 @@ void main() {
     await _registerHub([anilist]);
     final cubit = _makeCubit([]);
     final tlCubit = _SeededTrackerListCubit()
-      ..seed(TrackerListState(
-        source: TrackerSource(anilist),
-        status: TrackerListStatus.ready,
-        entries: [const MyListEntry(trackerItem, WatchStatus.planning, isPrivate: true)],
-      ));
+      ..seed(
+        TrackerListState(
+          source: TrackerSource(anilist),
+          status: TrackerListStatus.ready,
+          entries: [
+            const MyListEntry(
+              trackerItem,
+              WatchStatus.planning,
+              isPrivate: true,
+            ),
+          ],
+        ),
+      );
     addTearDown(cubit.close);
     addTearDown(tlCubit.close);
     await tester.pumpWidget(_pumpTree(myList: cubit, trackerList: tlCubit));
@@ -347,7 +408,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Jujutsu Kaisen'), findsOneWidget);
+    expect(_inGrid('Jujutsu Kaisen'), findsOneWidget);
     final before = observer.pushed.length;
     await tester.tap(find.text('Shuffle'));
 
@@ -474,8 +535,8 @@ void main() {
     await tester.tap(find.text('AniList'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Watching'), findsOneWidget);
-    expect(find.text('Completed'), findsOneWidget);
+    expect(find.widgetWithText(TvGlassPill, 'Watching'), findsOneWidget);
+    expect(find.widgetWithText(TvGlassPill, 'Completed'), findsOneWidget);
     expect(find.text('Score · High → Low'), findsOneWidget);
 
     // Score desc: completed (9) before watching (4).
@@ -486,9 +547,9 @@ void main() {
         .toList();
     expect(titles.indexOf('High Score'), lessThan(titles.indexOf('Low Score')));
 
-    await tester.tap(find.text('Completed'));
+    await tester.tap(find.widgetWithText(TvGlassPill, 'Completed'));
     await tester.pumpAndSettle();
-    expect(find.text('High Score'), findsOneWidget);
+    expect(_inGrid('High Score'), findsOneWidget);
     expect(find.text('Low Score'), findsNothing);
   });
 }

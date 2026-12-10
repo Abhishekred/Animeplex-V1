@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/media_item.dart';
+import '../poster_source/custom_poster_prefs.dart';
 import '../stremio/stremio_poster_shape.dart';
 import '../theme/app_colors.dart';
 import '../playback/playback_prefs.dart';
@@ -19,12 +20,14 @@ class TvPosterTile extends StatelessWidget {
     this.tags = const [],
     this.qualityBadge,
     this.dubBadge,
+    this.topLeftBadge,
     this.scoreBadge,
     this.genres = const [],
     this.isAdult = false,
     this.progressBadge,
     this.topRightBadge,
     this.logoItem,
+    this.surface,
     required this.onTap,
     this.onLongPress,
     this.autofocus = false,
@@ -39,12 +42,14 @@ class TvPosterTile extends StatelessWidget {
   /// Release quality drawn in the poster's top-right corner. See [PosterCard].
   final String? qualityBadge;
   final String? dubBadge;
+  final String? topLeftBadge;
   final int? scoreBadge;
   final List<String> genres;
   final bool isAdult;
   final String? progressBadge;
   final Widget? topRightBadge;
   final MediaItem? logoItem;
+  final CustomPosterSurface? surface;
 
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
@@ -88,12 +93,14 @@ class TvPosterTile extends StatelessWidget {
                   builder: (context, constraints) => PosterCard(
                     title: title,
                     logoItem: logoItem,
+                    surface: surface,
                     imageUrl: imageUrl,
                     wideImageUrl: wideImageUrl,
                     headers: headers,
                     tags: tags,
                     qualityBadge: qualityBadge,
                     dubBadge: dubBadge,
+                    topLeftBadge: topLeftBadge,
                     scoreBadge: scoreBadge,
                     genres: genres,
                     isAdult: isAdult,

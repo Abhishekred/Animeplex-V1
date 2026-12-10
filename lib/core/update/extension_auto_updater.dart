@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'admin_remote_settings.dart';
 
 import 'package:hive/hive.dart';
 
@@ -26,8 +25,6 @@ class ExtensionAutoUpdater {
   static const String _aniyomiReposBox = 'aniyomi_repos';
 
   static Future<int> run() async {
-    await AdminRemoteSettings.instance.refresh();
-    if (!AdminRemoteSettings.instance.enabled('extension_auto_updates_enabled')) return 0;
     var updated = 0;
     updated += await _updateZangetsu();
     // CloudStream + Aniyomi are Android-only; their managers aren't registered
@@ -49,15 +46,15 @@ class ExtensionAutoUpdater {
       final repos = sl<ProviderReposRegistry>();
       final registry = sl<ProviderRegistry>();
       var count = 0;
-      for (final tracked in repos.getAll()) {
+      for (final tracked in repos.getAllRaw()) {
         ProviderRepo repo;
         try {
-          repo = await repos.fetchAndCache(tracked.url);
+          repo = await repos.fetchAndCache(tracked.url, claim: false);
         } catch (_) {
           continue; // repo unreachable → leave its sources as-is
         }
         final installed = <String, ProviderRegistryEntry>{
-          for (final e in registry.getAll())
+          for (final e in registry.getAllInstalled())
             ProviderRegistry.providerKey(e.originRepoUrl, e.name): e,
         };
         for (final source in repo.sources) {
@@ -74,9 +71,12 @@ class ExtensionAutoUpdater {
               displayName: source.name,
               version: source.version,
               force: true,
+              claim: false,
             );
             count++;
-          } catch (_) {/* keep the working version */}
+          } catch (_) {
+            /* keep the working version */
+          }
         }
       }
       return count;
@@ -99,7 +99,9 @@ class ExtensionAutoUpdater {
       for (final url in urls) {
         try {
           count += await mgr.updateRepo(url);
-        } catch (_) {/* skip this repo */}
+        } catch (_) {
+          /* skip this repo */
+        }
       }
       return count;
     } catch (_) {
@@ -123,12 +125,18 @@ class ExtensionAutoUpdater {
       for (final url in repoUrls) {
         for (final update in List<AniyomiUpdate>.from(mgr.updatesFor(url))) {
           try {
-            final res = await svc.installFromRepo(update.entry, manager: mgr);
+            final res = await svc.installFromRepo(
+              update.entry,
+              manager: mgr,
+              claim: false,
+            );
             if (res.isNotEmpty) {
               mgr.clearUpdatesForPkg(update.pkg);
               count++;
             }
-          } catch (_) {/* keep the working version */}
+          } catch (_) {
+            /* keep the working version */
+          }
         }
       }
       return count;

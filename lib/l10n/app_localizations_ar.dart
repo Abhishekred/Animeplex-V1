@@ -132,6 +132,12 @@ class AppLocalizationsAr extends AppLocalizations {
   String get dismiss => 'تجاهل';
 
   @override
+  String get dragDownToDismiss => 'Drag down to dismiss';
+
+  @override
+  String get releaseToDismiss => 'Release to dismiss';
+
+  @override
   String get refresh => 'تحديث';
 
   @override
@@ -142,6 +148,18 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get filter => 'تصفية';
+
+  @override
+  String get bookmarked => 'Bookmarked';
+
+  @override
+  String get bookmarkChapter => 'Bookmark chapter';
+
+  @override
+  String get removeChapterBookmark => 'Remove chapter bookmark';
+
+  @override
+  String get noBookmarkedChapters => 'No bookmarked chapters';
 
   @override
   String get connect => 'اتصال';
@@ -352,6 +370,12 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get discordActivityStatus => 'Activity status';
+
+  @override
+  String get discordOnlineStatus => 'Discord status';
+
+  @override
+  String get presenceInvisible => 'Invisible';
 
   @override
   String get presenceOnline => 'Online';
@@ -1151,6 +1175,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get fit => 'ملاءمة';
 
   @override
+  String get paperPageTurn => 'Paper turn (single-page only)';
+
+  @override
   String get background => 'الخلفية';
 
   @override
@@ -1478,6 +1505,13 @@ class AppLocalizationsAr extends AppLocalizations {
       'صور مصغّرة أثناء التصفّح في البث — تستهلك بيانات إضافية';
 
   @override
+  String get inAppMiniPlayer => 'In-app mini-player';
+
+  @override
+  String get inAppMiniPlayerSubtitle =>
+      'Keep watching while browsing AnimePlex. Pinch to resize.';
+
+  @override
   String get autoPictureInPicture => 'صورة داخل صورة تلقائيًا';
 
   @override
@@ -1583,7 +1617,7 @@ class AppLocalizationsAr extends AppLocalizations {
       'أوقف Material You لتختار اللون بنفسك';
 
   @override
-  String get downloadsZangetsu => 'التنزيلات › Zangetsu';
+  String get downloadsZangetsu => 'التنزيلات › AnimePlex';
 
   @override
   String get removableDrive => 'وحدة تخزين قابلة للإزالة';
@@ -1679,6 +1713,12 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get sortBy => 'ترتيب حسب';
+
+  @override
+  String get newEpisodeBadges => 'New episode badges';
+
+  @override
+  String get comingSoonShort => 'Soon';
 
   @override
   String get newCategory => 'فئة جديدة';
@@ -1826,6 +1866,23 @@ class AppLocalizationsAr extends AppLocalizations {
   String get turnAllOff => 'إيقاف الكل';
 
   @override
+  String get turnedOn => 'Turned on';
+
+  @override
+  String get moreSources => 'More sources';
+
+  @override
+  String get findASource => 'Find a source';
+
+  @override
+  String get infoAndSearch => 'Info & search';
+
+  @override
+  String sourcesOnCount(int on, int total) {
+    return 'Pick where search looks · $on of $total on';
+  }
+
+  @override
   String get extensionsUpdated => 'تم تحديث الإضافات';
 
   @override
@@ -1893,6 +1950,9 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get pictureInPicture => 'صورة داخل صورة';
+
+  @override
+  String get switchPlayer => 'Switch Player';
 
   @override
   String get cast => 'البث';
@@ -2113,6 +2173,12 @@ class AppLocalizationsAr extends AppLocalizations {
   String get offlineBody => 'تحقق من اتصالك وأعد المحاولة.';
 
   @override
+  String get backOnline => 'Back online';
+
+  @override
+  String get noInternet => 'No internet connection';
+
+  @override
   String get changeStatus => 'تغيير الحالة';
 
   @override
@@ -2121,6 +2187,9 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get noEpisodesAvailableFromThisSource =>
       'لا توجد حلقات متاحة من هذا المصدر';
+
+  @override
+  String get episodesNotYetAired => 'Episodes not yet aired — check back later';
 
   @override
   String get noEpisodesMatchYourSearch => 'لا توجد حلقات تطابق بحثك';
@@ -2772,6 +2841,31 @@ class AppLocalizationsAr extends AppLocalizations {
   String get clearAll => 'مسح الكل';
 
   @override
+  String get undo => 'Undo';
+
+  @override
+  String get notificationDeleted => 'Notification deleted';
+
+  @override
+  String get notificationsCleared => 'Notifications cleared';
+
+  @override
+  String get clearAllNotificationsQuestion => 'Clear all notifications?';
+
+  @override
+  String get clearAllNotificationsMessage =>
+      'This removes every notification from this list for good. The shows you subscribed to stay.';
+
+  @override
+  String installSourceForAlerts(String source) {
+    return 'Install $source to get alerts';
+  }
+
+  @override
+  String get installShowSourceForAlerts =>
+      'Install this show\'s source to get alerts';
+
+  @override
   String get nothingWatchedYet => 'لم تشاهد شيئًا بعد';
 
   @override
@@ -2864,6 +2958,13 @@ class AppLocalizationsAr extends AppLocalizations {
   String get playMirror => 'تشغيل المرآة';
 
   @override
+  String get chooseLinkFirst => 'Choose link before playing';
+
+  @override
+  String get chooseLinkFirstSubtitle =>
+      'Show the link list every time you play an episode';
+
+  @override
   String get chooseTheSourceBeforeItStarts => 'اختر المصدر قبل بدء التشغيل';
 
   @override
@@ -2885,6 +2986,9 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get builtInPlayer => 'المشغّل المدمج';
+
+  @override
+  String get mpvPlayer => 'mpv';
 
   @override
   String get otherApps => 'تطبيقات أخرى';
@@ -2925,6 +3029,22 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get customLists => 'قوائم مخصّصة';
+
+  @override
+  String get addToSeries => 'Add to series';
+
+  @override
+  String get noSeries => 'No series';
+
+  @override
+  String get newSeries => 'New series';
+
+  @override
+  String get deleteSeries => 'Delete series';
+
+  @override
+  String get deleteSeriesConfirm =>
+      'Delete this series? Your titles stay on My List.';
 
   @override
   String get notInAny => 'ليس في أيٍّ منها';
@@ -3154,6 +3274,15 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get relations => 'العلاقات';
+
+  @override
+  String get overview => 'Overview';
+
+  @override
+  String get director => 'Director';
+
+  @override
+  String get writer => 'Writer';
 
   @override
   String get characters => 'الشخصيات';
@@ -4038,7 +4167,7 @@ class AppLocalizationsAr extends AppLocalizations {
       'فشل النسخ الاحتياطي في السحابة. تحقق من اتصالك — إن استمر الفشل، فقد لا يكون مخزن النسخ الاحتياطي في السحابة مُهيّأً بعد.';
 
   @override
-  String get savedToDownloadsZangetsu => 'حُفظ في التنزيلات › Zangetsu';
+  String get savedToDownloadsZangetsu => 'حُفظ في التنزيلات › AnimePlex';
 
   @override
   String restoreFailed(String error) {
@@ -4071,6 +4200,13 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get appSettingsBundle => 'إعدادات التطبيق';
+
+  @override
+  String get notificationsBundle => 'Notifications';
+
+  @override
+  String get subscribedShowsAndNotifications =>
+      'Subscribed shows and your notifications list';
 
   @override
   String get playerSubtitlesQualityPreferences =>
@@ -4380,6 +4516,9 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get repoUrlHint => 'https://.../repo.json';
+
+  @override
+  String get repoUrlOrShortcodeHint => 'Repository URL or shortcode';
 
   @override
   String get customNameOptional => 'اسم مخصّص (اختياري)';
@@ -5593,7 +5732,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get keepDownloadsPrivateSubtitle =>
-      'تبقى تنزيلات الفيديو الجديدة داخل Zangetsu بدل مجلد التنزيلات. وتُحذف عند إلغاء تثبيت Zangetsu. أما الفصول والملفات المصدَّرة فلا تتأثر.';
+      'تبقى تنزيلات الفيديو الجديدة داخل AnimePlex بدل مجلد التنزيلات. وتُحذف عند إلغاء تثبيت AnimePlex. أما الفصول والملفات المصدَّرة فلا تتأثر.';
 
   @override
   String get mangaPageTranslationTitle => 'Translate page';
@@ -5782,22 +5921,23 @@ class AppLocalizationsAr extends AppLocalizations {
       'Normal buffering is automatic; extra cache is separate. Applies to direct video streams in the experimental Android player. HLS/DASH keep their current buffering. Changes apply when you open the player again.';
 
   @override
-  String get androidNativeCache => 'Extra memory cache';
+  String get androidNativeCache =>
+      'Android Player Native Memory (Experimental)';
 
   @override
   String get androidNativeCacheDescription =>
-      'Extra read-ahead memory outside the Java heap. Limited by available device memory.';
+      'Keep playback buffers in native memory instead of the Java heap, so large files can buffer further without memory pressure. Use more RAM.';
 
   @override
   String get androidNativeCacheUnavailable =>
       'Native memory caching is unavailable on this device.';
 
   @override
-  String get androidDiskCache => 'Storage cache';
+  String get androidDiskCache => 'VOD Disk Cache';
 
   @override
   String get androidDiskCacheDescription =>
-      'Reuse video data on phone storage. Old cached data is removed when the limit is reached. At least 512 MB of free storage is kept.';
+      'Save the current progressive stream to disk. Seek-back stays instant past the memory buffer and short network drops keep playing. HLS and DASH are not cached.';
 
   @override
   String get androidCacheClear => 'Clear playback cache';
@@ -5809,4 +5949,298 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get androidCacheUnavailable =>
       'Could not read the playback cache. Try opening this page again.';
+
+  @override
+  String get autoPlayerFallback => 'Auto-switch player';
+
+  @override
+  String get autoPlayerFallbackDescription =>
+      'Experimental · Retry failed playback';
+
+  @override
+  String get ambientPlayer => 'Ambient player screen';
+
+  @override
+  String get ambientPlayerDescription =>
+      'Tinted glow behind the portrait player, matched to the video';
+
+  @override
+  String get portraitVideoEdgeToEdge => 'Edge-to-edge portrait video';
+
+  @override
+  String get customPosterSection => 'Custom Poster Source';
+
+  @override
+  String get customPosterUse => 'Use custom posters';
+
+  @override
+  String get customPosterUseSub =>
+      'Replace posters with art from an external service';
+
+  @override
+  String get customPosterHideLabels => 'Hide labels on custom posters';
+
+  @override
+  String get customPosterHideLabelsSub =>
+      'Custom art often includes its own ratings — hide our badges so they do not overlap';
+
+  @override
+  String customPosterHelp(String examples) {
+    return 'Enter a poster URL pattern from an external service (e.g. RPDB, PostersPlus). Placeholders like $examples are replaced per title. If a placeholder has no value, the original poster is kept.';
+  }
+
+  @override
+  String get customPosterUrlLabel => 'URL pattern';
+
+  @override
+  String get customPosterActive => 'Custom poster source is active';
+
+  @override
+  String get customPosterApplyTo => 'Apply custom posters to';
+
+  @override
+  String customPosterPlaceholders(String list, String optional, String pipe) {
+    return 'Supported placeholders: $list. Optional form: $optional. Pipe syntax: $pipe.';
+  }
+
+  @override
+  String get customPosterSurfaceHome => 'Home rows';
+
+  @override
+  String get customPosterSurfaceContinue => 'Continue Watching';
+
+  @override
+  String get customPosterSurfaceCollections => 'Collections';
+
+  @override
+  String get customPosterSurfaceLibrary => 'My List / Library';
+
+  @override
+  String get customPosterSurfaceSearch => 'Search results';
+
+  @override
+  String get customPosterSurfaceDetails =>
+      'Detail screen (Recommendations, Relations)';
+
+  @override
+  String get customBuffer => 'Custom Playback Buffers';
+
+  @override
+  String get customBufferSummaryOn => 'On — your own values';
+
+  @override
+  String get customBufferSummaryOff => 'Off — default buffer';
+
+  @override
+  String get customBufferDescription =>
+      'Override the player buffer. When off, the player uses its normal buffer.';
+
+  @override
+  String get customBufferWarning =>
+      'These values change how much is buffered before and during playback. A value that is too small can stall, and one that is too large can use more memory.';
+
+  @override
+  String get customBufMin => 'Min Buffer';
+
+  @override
+  String get customBufMax => 'Max Buffer';
+
+  @override
+  String get customBufStart => 'Start Buffer';
+
+  @override
+  String get customBufRebuffer => 'Buffer After Stall';
+
+  @override
+  String get customBufBack => 'Back Buffer';
+
+  @override
+  String get customBufMemory => 'Target Buffer Size';
+
+  @override
+  String get customBufNote =>
+      'Start buffer and buffer after a stall apply to the Android player. The mpv player uses the maximum buffer and the memory limit.';
+
+  @override
+  String get bufferAndCache => 'Buffer and cache';
+
+  @override
+  String get bufferAndCacheSummary => 'Memory, buffering, and disk cache';
+
+  @override
+  String get bufferSectionMemory => 'Memory cache';
+
+  @override
+  String get bufferSectionBuffer => 'Buffer';
+
+  @override
+  String get bufferSectionDisk => 'Disk cache';
+
+  @override
+  String bufferMemoryInfo(String gb, String mb) {
+    return 'Device memory: $gb GB. Safe buffer limit: $mb MB.';
+  }
+
+  @override
+  String get bufferCacheSize => 'Cache Size';
+
+  @override
+  String get bufferResetDefaults => 'Reset to defaults';
+
+  @override
+  String get ttsListen => 'Listen';
+
+  @override
+  String get ttsBackToReading => 'Back to reading';
+
+  @override
+  String get ttsPreviousSentence => 'Previous sentence';
+
+  @override
+  String get ttsNextSentence => 'Next sentence';
+
+  @override
+  String get ttsPlaybackSpeed => 'Playback speed';
+
+  @override
+  String ttsMinutes(int count) {
+    return '$count minutes';
+  }
+
+  @override
+  String get ttsEndOfChapter => 'End of chapter';
+
+  @override
+  String get ttsNamePronunciations => 'Name pronunciations';
+
+  @override
+  String get ttsNameHint => 'Name=pronunciation';
+
+  @override
+  String get ttsVoiceFailed => 'Couldn’t start the system voice.';
+
+  @override
+  String get ttsVoiceFailedRetry =>
+      'Couldn’t start the system voice. Tap Play to retry.';
+
+  @override
+  String get ttsNoText => 'This chapter has no text to read aloud.';
+
+  @override
+  String get ttsVoice => 'Voice';
+
+  @override
+  String get ttsSystemVoice => 'Phone voice';
+
+  @override
+  String get ttsVoiceDownloadFailed =>
+      'Couldn’t download the voice. Check your connection and try again.';
+
+  @override
+  String get ttsVoiceUnavailable =>
+      'This voice isn’t available on this device. Using the phone voice.';
+
+  @override
+  String get ttsFemale => 'Female';
+
+  @override
+  String get ttsMale => 'Male';
+
+  @override
+  String get ttsNeutral => 'Neutral';
+
+  @override
+  String get ttsAllVoices => 'All';
+
+  @override
+  String get ttsRemoveVoice => 'Remove download';
+
+  @override
+  String ttsVoiceSheetHint(int mb) {
+    return 'Each voice downloads once (about $mb MB) and then works offline.';
+  }
+
+  @override
+  String ttsEngineNote(int mb) {
+    return 'The first one also downloads a $mb MB engine.';
+  }
+
+  @override
+  String get ttsDownload => 'Download';
+
+  @override
+  String get ttsNames => 'Names';
+
+  @override
+  String get ttsReader => 'Reader';
+
+  @override
+  String get ttsUnpacking => 'Unpacking…';
+
+  @override
+  String get ttsStartingVoice => 'Starting voice…';
+
+  @override
+  String ttsDownloadingPercent(int percent) {
+    return 'Downloading $percent%';
+  }
+
+  @override
+  String get bufferSectionPrefetch => 'الجلب المسبق والتخزين المؤقت';
+
+  @override
+  String get cacheNextEpisodeEarly => 'Cache next episode early';
+
+  @override
+  String get cacheNextEpisodeEarlyDescription =>
+      'Get the next episode ready near the end of this one so it starts faster. Uses a little data.';
+
+  @override
+  String nextUpHeader(int seconds) {
+    return 'التالي · $secondsث';
+  }
+
+  @override
+  String nextUpEpisodePrefix(String number) {
+    return 'ح $number';
+  }
+
+  @override
+  String get nextEpisodeCountdown => 'عدّاد الحلقة التالية';
+
+  @override
+  String get showNextEpisodePopup => 'إظهار نافذة الحلقة التالية';
+
+  @override
+  String get showNextEpisodePopupDescription =>
+      'Show a countdown card near the end of an episode, before the next one starts. Needs autoplay next.';
+
+  @override
+  String remainingMinutesLeft(int minutes) {
+    return 'متبقي $minutes د';
+  }
+
+  @override
+  String remainingHoursMinutesLeft(int hours, int minutes) {
+    return 'متبقي $hours س $minutes د';
+  }
+
+  @override
+  String remainingHoursLeft(int hours) {
+    return 'متبقي $hours س';
+  }
+
+  @override
+  String continueSeasonEpisode(int season, String episode) {
+    return 'م$season ح$episode';
+  }
+
+  @override
+  String get seekbarStyle => 'نمط شريط التمرير';
+
+  @override
+  String get seekbarStyleWavy => 'متموج';
+
+  @override
+  String get seekbarStyleNormal => 'عادي';
 }

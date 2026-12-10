@@ -23,7 +23,10 @@ class DownloadService {
   static FlutterBackgroundService get instance => _service;
 
   static const String channelId = 'zangetsu_downloads';
-  static const String sharedDir = 'AnimePlex';
+  // Legacy app-private root: keep background HLS journals and completion
+  // markers readable after upgrading. Public video output paths are controlled
+  // by DownloadManager._sharedDir (now AnimePlex), not this value.
+  static const String sharedDir = 'Zangetsu';
   static const String resultsDirName = '.results';
 
   /// Configure the service once at app start (does not start it).

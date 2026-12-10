@@ -1,0 +1,149 @@
+name: AnimePlex Unsigned APK
+
+on:
+  push:
+    branches:
+      - updated
+      - Ai
+      - Ai2
+    paths-ignore:
+      - 'android/app/src/main/assets/yuki/avatar.js'
+      - '.github/workflows/yuki-runtime.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: animeplex-unsigned-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build unsigned release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ZANGETSU_NO_DISCORD: "1"
+      ZANGETSU_UNSIGNED_APK: "1"
+
+    steps:
+      - name: Checkout updated branch
+        uses: actions/checkout@v4
+
+      - name: Install Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter and Pub cache
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.7"
+          channel: stable
+          cache: true
+          pub-cache: true
+
+      - name: Restore and save Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Bundle the offline VRM renderer
+        working-directory: android/app/src/main/assets/yuki
+        run: |
+          temp_dir="$(mktemp -d)"
+          cp avatar.js "$temp_dir/avatar.js"
+          npm install --prefix "$temp_dir" --no-audit --no-fund three@0.180.0 @pixiv/three-vrm@3.4.2 @pixiv/three-vrm-animation@3.4.2 esbuild@0.25.10
+          "$temp_dir/node_modules/.bin/esbuild" "$temp_dir/avatar.js" --bundle --format=esm --minify --outfile=bundle.js
+          cp viewer.js "$temp_dir/viewer.js"
+          "$temp_dir/node_modules/.bin/esbuild" "$temp_dir/viewer.js" --bundle --format=iife --minify --outfile=viewer.bundle.js
+
+      - name: Package verified offline Yuki motion clips
+        working-directory: android/app/src/main/assets/yuki
+        run: |
+          set -euo pipefail
+          mkdir -p motions
+          base="https://raw.githubusercontent.com/Undi95/Hanami/5cf4afaac1ad8499d0890101a7c93762bf1dc8b0/vrma"
+          while read -r name expected; do
+            curl --fail --location --retry 3 --silent --show-error "$base/$name" -o "motions/$name"
+            test "$(git hash-object "motions/$name")" = "$expected"
+          done <<'MOTIONS'
+          rb-idle.vrma 690bfe97204e3714fba81cf3cf969e959c301d13
+          rb-idle-2.vrma c1742b7692fe58ccaf0047aa8ffae7af32bc61d9
+          rb-idle-3.vrma d1024d8a842bd0050f9da2c65a5821df3130f5f4
+          rb-idle-talking.vrma 3b5e3ef3465f8cc270654c6b8e41339e6d77cf5c
+          rb-idle-talking-2.vrma ed1df287a4d822560916f3388d5cc81d39867d04
+          rb-listen.vrma e28c9f83037bb5ac948a6459915e018e7c6a75a4
+          rb-think.vrma ae1873d50f73247cbfef944814db2428a81e06f5
+          rb-think-2.vrma 145a8dcfb0e06a69da6a8a1009ca721e18545fe1
+          rb-wave.vrma bbbcaec40eb56d5167fa9f5297c4382bcb8ec8d9
+          rb-happy.vrma e189199f41fa73ca0532534e704c3f97edb45377
+          rb-happy-2.vrma 54b8eb327131abc610fa62a3367ace30522354c5
+          rb-laugh.vrma a81b6bd7b25d11da6ef82ec11b1861fc19e3ff8f
+          rb-sad.vrma 9c10d1a070154121e0b91613e90f271351b67cae
+          rb-angry.vrma a96126b7531e7041b5ec6835fe9f13a0241d347c
+          rb-shrug.vrma d203e6cd4acb973c333b01e572100dbde3e5ad9d
+          rb-nod.vrma aaaf1d2f644abb8c676d98e100b8f44982a317d1
+          rb-relaxed.vrma 1400e07ea649a2533dd4e168c94ff25e58a42dde
+          world-walk.vrma cb71454023ca8c77893434f75b721a237238e816
+          world-walk-slow.vrma f687ecdfc849d196ea6f2ad308eb121dd16b4713
+          world-strafe-left.vrma c5d7c1fba6817fd276cf43e063ad5ea8948ec1e3
+          world-strafe-right.vrma ce5ebadce1eb71cbfeece8a5ede8e8b51bcf7ce8
+          relaxed.vrma c0d18c3851ab7fe771cf9ff3da8f828c89a71c79
+          NOTICE.md 4e9d941c3605d56032ff1920e5cf58a576156fe8
+          MOTIONS
+          cp /usr/share/common-licenses/Apache-2.0 motions/LICENSE-APACHE-2.0.txt
+
+      - name: Fetch Flutter dependencies
+        run: flutter pub get
+
+      - name: Test assistant movie title matching
+        run: flutter test test/features/assistant/yuki_title_test.dart
+
+      - name: Prepare Android release build
+        run: flutter build apk --release --config-only
+
+      # Gradle builds this directly because the Flutter APK copier assumes
+      # a signed app-release.apk and cannot locate app-release-unsigned.apk.
+      # This is the same approach verified by the earlier successful build.
+      - name: Assemble unsigned release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd android
+          ./gradlew --no-daemon --build-cache :app:assembleRelease
+
+      - name: Verify and prepare unsigned APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=$(find build/app/outputs android/app/build/outputs -type f -name '*release-unsigned.apk' -print -quit 2>/dev/null || true)
+          if [[ -z "$apk" || ! -s "$apk" ]]; then
+            echo "::error::Unsigned APK missing after Gradle assembleRelease."
+            exit 1
+          fi
+          unzip -tqq "$apk"
+          unzip -p "$apk" AndroidManifest.xml > /dev/null
+          signer="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
+          if [[ -z "$signer" ]]; then
+            echo "::error::Android apksigner not found."
+            exit 1
+          fi
+          if "$signer" verify "$apk"; then
+            echo "::error::APK is signed; refusing to upload as unsigned."
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$apk" dist/AnimePlex-unsigned.apk
+          echo "Unsigned APK ready: $(du -h dist/AnimePlex-unsigned.apk | cut -f1)"
+
+      - name: Upload unsigned APK only
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnimePlex-unsigned-${{ github.run_number }}
+          path: dist/AnimePlex-unsigned.apk
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

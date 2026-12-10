@@ -33,6 +33,24 @@ void main() {
     });
   });
 
+  test(
+    'restores the last tracker view without backing up sign-in data',
+    () async {
+      final selection = await Hive.openBox('tracker_switch_prefs');
+      await selection.put('lastTracker', 'AniList');
+      final auth = await Hive.openBox('anilist');
+      await auth.put('token', 'test-only-token');
+
+      final backup = SettingsBackup().build();
+      expect(backup['tracker_switch_prefs'], {'lastTracker': 'AniList'});
+      expect(backup.containsKey('anilist'), isFalse);
+      await selection.clear();
+      await SettingsBackup().merge(backup);
+      expect(selection.get('lastTracker'), 'AniList');
+      expect(auth.get('token'), 'test-only-token');
+    },
+  );
+
   test('backs up viewer profile metadata', () async {
     final profile = {
       'id': 'default',
@@ -72,6 +90,10 @@ void _driftGuard() {
     /// Boxes deliberately left out, each with the reason it must stay out.
     /// Adding one here is a decision; leaving a box in neither list is a bug.
     const excluded = <String, String>{
+      // The pattern usually carries a private API key, so a backup file must
+      // not copy it around.
+      'custom_poster_source':
+          'Holds a poster-service URL that usually contains a private key',
       // Secrets / tokens — must never leave the device in a backup file.
       'anilist': 'oauth token',
       'mal': 'oauth token',
@@ -85,12 +107,16 @@ void _driftGuard() {
       'download_prefs': 'device-specific download location',
       // Reference source ids the restoring device may not have installed.
       'pinned_sources': 'source ids',
-      'subscriptions': 'source ids',
+      // Carried by the Notifications bundle instead (NotificationsBackup).
+      'subscriptions': 'notifications bundle',
       'zmode_matches': 'source ids',
       // Installed sources — carried by the separate Sources bundle.
       'provider_settings': 'sources bundle',
       'provider_registry': 'sources bundle',
       'provider_repos': 'sources bundle',
+      // Which profile has which source. Carried in the Sources bundle instead
+      // (as a merge), so the lists restore together with the sources they name.
+      'profile_sources': 'sources bundle',
       'cs_repos': 'sources bundle',
       'aniyomi_installed': 'sources bundle',
       'lnreader_plugins': 'sources bundle',
@@ -103,6 +129,7 @@ void _driftGuard() {
       'list_status': 'library backup',
       'list_categories': 'library backup',
       'tracker_bindings': 'library backup',
+      'my_list_series_groups': 'library backup',
       'reader_overrides': 'per-title, library-shaped',
       'chapter_downloads': 'downloads, not settings',
       'downloads': 'downloads, not settings',
@@ -117,7 +144,7 @@ void _driftGuard() {
       'source_health': 'transient',
       'zmode_source_score': 'derived play counts, rebuilt from use',
       'updates': 'transient',
-      'announcements': 'transient',
+      'announcements': 'notifications bundle',
       'search_history': 'transient',
       'content_mode': 'restored per device',
       'home_cache': 'cache',

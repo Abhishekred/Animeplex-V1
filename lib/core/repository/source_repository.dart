@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 
 import '../aniyomi/aniyomi_filters.dart';
 import '../aniyomi/aniyomi_provider.dart';
@@ -22,6 +22,7 @@ import '../models/media_item.dart';
 import '../models/page_content.dart';
 import '../models/video_source.dart';
 import '../playback/playback_prefs.dart';
+import '../playback/source_selection.dart' show awaitOrEmpty;
 import '../playback/source_health_store.dart';
 import '../provider/base_provider.dart';
 import '../i18n/source_languages.dart';
@@ -106,6 +107,21 @@ class SourceRepository implements CatalogueRepository {
   /// every mirror stalls (the cached links are likely dead).
   final Map<String, ({DateTime at, List<VideoSource> sources})> _resolved = {};
   static const Duration _resolvedTtl = Duration(minutes: 20);
+
+  /// Fast lookups running right now, so a second caller for the same episode
+  /// waits for the first instead of starting a duplicate (a Next tap landing
+  /// while the early look-up near the end of an episode is still searching).
+  final Map<String, Future<List<VideoSource>>> _fastLookups = {};
+
+  /// How long a caller waits on someone else's lookup before doing its own.
+  /// Bounds the cost when that lookup is slow or never answers; without
+  /// sharing, the two would simply have run side by side.
+  @visibleForTesting
+  Duration fastJoinWait = const Duration(seconds: 6);
+
+  /// Bumped by every [invalidateSources], so a caller that was already waiting
+  /// on a lookup when a reload happened knows its answer is from before it.
+  int _reloads = 0;
 
   /// Search result cache (opt-in via [searchStatus]'s `cache` flag) + in-flight
   /// dedup, so a repeat search or a scope/filter toggle doesn't re-hit every
@@ -577,10 +593,8 @@ class SourceRepository implements CatalogueRepository {
     return false;
   }
 
-  /// Ensures a JS provider is loaded into the QuickJS runtime so it can be
-  /// searched/resolved. On phone, providers are loaded at boot; on TV, loadAll
-  /// is skipped and providers load on demand. Non-JS sources (CS/Aniyomi/etc.)
-  /// are always available through their native managers.
+  /// Loads an installed JS provider on demand when its runtime isn't ready.
+  /// Non-JS sources (CS/Aniyomi/etc.) use their native managers.
   ///
   /// Returns true if the provider is now available (was already loaded or
   /// loaded successfully). Returns false on timeout or failure — callers
@@ -641,13 +655,9 @@ class SourceRepository implements CatalogueRepository {
   /// [_providerFor], but gives a JS provider that is not in the runtime yet a
   /// chance to load before we give up on it.
   ///
-  /// On phone every provider is loaded at boot, so this costs nothing —
-  /// [ensureSourceLoaded] returns straight away for a provider already in the
-  /// runtime and for every non-JS ecosystem. On TV `loadAll` is skipped and
-  /// providers load on demand, so opening a title before anything else had
-  /// touched its source (straight into a show from Continue Watching, rather
-  /// than via the home rail) threw `Provider not loaded` for a source that was
-  /// installed the whole time.
+  /// [ensureSourceLoaded] returns straight away for loaded providers and
+  /// native sources. Home and title opening also work while the phone warms
+  /// the remaining JS providers in the background.
   ///
   /// A source that still will not load falls through to [_providerFor] and
   /// throws exactly as it did before.
@@ -711,6 +721,7 @@ class SourceRepository implements CatalogueRepository {
   ///   * `mihon_latest`  → the Mihon manga provider's `latest(page:)`
   ///   * `lnr_popular` → the LNReader novel provider's `popular(page:)`
   ///   * `cs_mainpage` → the CloudStream provider's `browseMainPage(id, page)`
+  ///   * `js_home`    → a JS provider's `getHomePage(rowId, page)`
   ///
   /// Never throws — any failure (unknown kind, wrong provider type, provider
   /// error) degrades to an empty list so the caller just stops the scroll.
@@ -747,6 +758,10 @@ class SourceRepository implements CatalogueRepository {
         case 'cs_mainpage':
           return (p is CloudStreamProvider && more.categoryId != null)
               ? p.browseMainPage(more.categoryId!, page)
+              : const [];
+        case 'js_home':
+          return (p is JsProvider && more.categoryId != null)
+              ? p.getHomePage(more.categoryId!, page)
               : const [];
         default:
           return const [];
@@ -969,7 +984,10 @@ class SourceRepository implements CatalogueRepository {
         '[detail] source fetch done title="${d.title}" eps=${d.episodes.length} '
         '${sw.elapsedMilliseconds}ms',
       );
-      return d;
+      // Providers disagree on order (Aniyomi/Tachiyomi extensions are
+      // newest-first); the toggle only flips, so normalize here, once.
+      final ordered = normalizeEpisodeOrder(d.episodes);
+      return identical(ordered, d.episodes) ? d : d.copyWith(episodes: ordered);
     } catch (e, st) {
       AppLogger.instance.log(
         '[detail] source fetch failed ${sw.elapsedMilliseconds}ms: $e',
@@ -990,8 +1008,9 @@ class SourceRepository implements CatalogueRepository {
     String url, {
     String category = 'sub',
     String? sourceId,
-  }) async =>
-      (await _providerReady(sourceId)).getEpisodes(url, category: category);
+  }) async => normalizeEpisodeOrder(
+    await (await _providerReady(sourceId)).getEpisodes(url, category: category),
+  );
 
   /// The links resolved SO FAR for [episodeUrl], plus whether more may arrive.
   ///
@@ -1049,12 +1068,35 @@ class SourceRepository implements CatalogueRepository {
         return hit.sources;
       }
       // 3. Fresh resolve → cache it for the next re-open.
+      // The provider is resolved BEFORE the running-lookup check on purpose
+      // (see pages()): an await between the check and the registration below
+      // would let a second caller slip past it.
       final provider = await _providerReady(sourceId);
-      final fresh = await provider.getVideoSources(episodeUrl, fast: true);
-      if (fresh.isNotEmpty) {
-        _resolved[key] = (at: DateTime.now(), sources: fresh);
+      final running = _fastLookups[key];
+      if (running != null) {
+        // A shared lookup that failed, found nothing, took too long, or was
+        // overtaken by a reload must not decide this call: it falls through to
+        // its own fresh resolve, as without sharing.
+        final reloads = _reloads;
+        final joined = await awaitOrEmpty(
+          running,
+        ).timeout(fastJoinWait, onTimeout: () => const <VideoSource>[]);
+        if (joined.isNotEmpty && reloads == _reloads) return joined;
       }
-      return fresh;
+      final future = provider.getVideoSources(episodeUrl, fast: true);
+      _fastLookups[key] = future;
+      try {
+        final fresh = await future;
+        // A reload while this was running forgets it (see invalidateSources),
+        // so late links from before the reload never refill the cache the
+        // reload just cleared.
+        if (fresh.isNotEmpty && identical(_fastLookups[key], future)) {
+          _resolved[key] = (at: DateTime.now(), sources: fresh);
+        }
+        return fresh;
+      } finally {
+        if (identical(_fastLookups[key], future)) _fastLookups.remove(key);
+      }
     }
     return (await _providerReady(
       sourceId,
@@ -1234,6 +1276,9 @@ class SourceRepository implements CatalogueRepository {
   }) {
     final key = _prefetchKey(episodeUrl, sourceId);
     final hadResolved = _resolved.remove(key) != null;
+    // A reload must never join a look-up that started before it.
+    _fastLookups.remove(key);
+    _reloads++;
     final hadPrefetch = includePrefetch && _prefetch.remove(key) != null;
     // Logged because there is otherwise no way to tell a working reload from a
     // no-op: the caches are in-memory, and a reload that cleared nothing looks
@@ -1291,6 +1336,37 @@ extension SourceNameTag on SourceRepository {
     final tag = SourceRepository.ecosystemTag(sourceId);
     return tag == null ? name : '$tag · $name';
   }
+}
+
+/// Chronological episode order (1→N) regardless of which provider served the
+/// list. Aniyomi/Tachiyomi extensions — and several other ecosystems — return
+/// episodes newest-first (N→1); without this, a title opens "reversed" with
+/// the reverse toggle off, identically on TV and phone (both share this
+/// funnel — the toggle only flips, it never sorts).
+///
+/// Sorts by (season, number) when every episode is numbered (keeps
+/// 12 → 12.5 → 13 and multi-season lists correct) and returns the list
+/// untouched when already ordered. Unnumbered lists keep arrival order:
+/// direction is unprovable there, and flipping blindly would break
+/// oldest-first sources. ponytail: one funnel, not one fix per provider.
+List<Episode> normalizeEpisodeOrder(List<Episode> eps) {
+  if (eps.length < 2 || eps.any((e) => e.number == null)) return eps;
+  var ordered = true;
+  for (var i = 1; i < eps.length; i++) {
+    final p = eps[i - 1];
+    final c = eps[i];
+    final ps = p.season ?? 0;
+    final cs = c.season ?? 0;
+    if (cs < ps || (cs == ps && c.number! < p.number!)) {
+      ordered = false;
+      break;
+    }
+  }
+  if (ordered) return eps;
+  return [...eps]..sort((a, b) {
+    final s = (a.season ?? 0).compareTo(b.season ?? 0);
+    return s != 0 ? s : a.number!.compareTo(b.number!);
+  });
 }
 
 /// One chapter's page list plus when it was fetched — see

@@ -1,0 +1,15 @@
+name = "animeplex-yuki"
+main = "index.mjs"
+compatibility_date = "2025-09-01"
+workers_dev = true
+[ai]
+binding = "AI"
+[[ratelimits]]
+name = "IP_LIMIT"
+namespace_id = "14730"
+simple = { limit = 60, period = 60 }
+[[ratelimits]]
+name = "USER_LIMIT"
+namespace_id = "14731"
+simple = { limit = 20, period = 60 }
+# Set ELEVENLABS_API_KEY as a Worker secret to enable the selected voice.

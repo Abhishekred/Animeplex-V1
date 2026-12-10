@@ -10,7 +10,10 @@ part of 'settings_screen.dart';
 /// [PlaybackPrefs] singleton; rebuilds after each change so the value
 /// subtitles stay current.
 class PlaybackSettingsScreen extends StatefulWidget {
-  const PlaybackSettingsScreen({super.key});
+  const PlaybackSettingsScreen({super.key, this.loadCacheInfo = true});
+
+  /// Skipped in widget tests where host `path_provider_linux` resolves `/tmp`.
+  final bool loadCacheInfo;
 
   @override
   State<PlaybackSettingsScreen> createState() => _PlaybackSettingsScreenState();
@@ -30,6 +33,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    if (!widget.loadCacheInfo) return;
     _loadCacheSize();
     ShaderPresets.refreshDownloaded().then((v) {
       if (mounted) setState(() => _shadersReady = v);
@@ -54,9 +58,9 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
       _shadersReady = ok;
     });
     if (!ok) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.l10n.shaderDownloadFailedCheckNetwork)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.shaderDownloadFailedCheckNetwork)),
+      );
     } else {
       // Default to Sharpen so the download has an immediate, visible effect.
       if (_prefs.videoShaderStyle == 'off') {
@@ -104,42 +108,6 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
       ..showSnackBar(SnackBar(content: Text(context.l10n.cacheCleared)));
   }
 
-  static List<(String, String)> _bufferSizeOptions(AppLocalizations l10n) => [
-    ('low', l10n.bufferSizeLow),
-    ('default', l10n.bufferSizeDefault),
-    ('high', l10n.bufferSizeHigh),
-  ];
-  static List<(String, String)> _bufferLengthOptions(AppLocalizations l10n) => [
-    ('low', l10n.bufferLengthLow),
-    ('default', l10n.bufferLengthDefault),
-    ('high', l10n.bufferLengthHigh),
-    ('max', l10n.bufferLengthMax),
-  ];
-
-  Future<void> _pickBufferSize() async {
-    final l10n = context.l10n;
-    final picked = await _pick<String>(
-      title: l10n.videoBufferSize,
-      options: _bufferSizeOptions(l10n),
-      current: _prefs.videoBufferSize,
-    );
-    if (picked == null) return;
-    await _prefs.setVideoBufferSize(picked);
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _pickBufferLength() async {
-    final l10n = context.l10n;
-    final picked = await _pick<String>(
-      title: l10n.videoBufferLength,
-      options: _bufferLengthOptions(l10n),
-      current: _prefs.videoBufferLength,
-    );
-    if (picked == null) return;
-    await _prefs.setVideoBufferLength(picked);
-    if (mounted) setState(() {});
-  }
-
   /// Multi-select of which fields the in-player info overlay shows.
   Future<void> _pickPlayerInfo() async {
     final selected = _prefs.playerInfoFields.toSet();
@@ -147,7 +115,9 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
       context: context,
       backgroundColor: AppColors.surface,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => SafeArea(
           child: Column(
@@ -166,7 +136,10 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 2),
                 child: Align(
                   alignment: AlignmentDirectional.centerStart,
-                  child: Text(context.l10n.playerInfoOverlay, style: AppText.headline),
+                  child: Text(
+                    context.l10n.playerInfoOverlay,
+                    style: AppText.headline,
+                  ),
                 ),
               ),
               Padding(
@@ -257,7 +230,10 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     if (mounted) setState(() {});
   }
 
-  static const List<(String, String)> _audioOptions = [('sub', 'Sub'), ('dub', 'Dub')];
+  static const List<(String, String)> _audioOptions = [
+    ('sub', 'Sub'),
+    ('dub', 'Dub'),
+  ];
 
   static const List<(double, String)> _speedOptions = [
     (0.5, '0.5x'),
@@ -272,7 +248,12 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     (5.0, '5x'),
   ];
 
-  static const List<(int, String)> _skipOptions = [(5, '5s'), (10, '10s'), (15, '15s'), (30, '30s')];
+  static const List<(int, String)> _skipOptions = [
+    (5, '5s'),
+    (10, '10s'),
+    (15, '15s'),
+    (30, '30s'),
+  ];
 
   // Same triple as the manga reader's Orientation row.
   static const List<(String, String)> _orientationOptions = [
@@ -290,15 +271,24 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
 
   /// Option picker: bottom sheet on phone, D-pad dialog on TV (Material sheet
   /// focus paints behind opaque rows and is invisible at 10 feet).
-  Future<T?> _pick<T>({required String title, required List<(T, String)> options, required T current}) {
+  Future<T?> _pick<T>({
+    required String title,
+    required List<(T, String)> options,
+    required T current,
+  }) {
     if (sl<AppMode>().isTv) {
       return showDialog<T>(
         context: context,
         barrierColor: Colors.black54,
         builder: (ctx) => Dialog(
           backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          insetPadding: const EdgeInsets.symmetric(horizontal: 80, vertical: 48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 80,
+            vertical: 48,
+          ),
           child: SizedBox(
             width: 400,
             child: Column(
@@ -307,12 +297,17 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
-                  child: Text(title, style: AppText.title.copyWith(color: AppColors.textPrimary)),
+                  child: Text(
+                    title,
+                    style: AppText.title.copyWith(color: AppColors.textPrimary),
+                  ),
                 ),
                 const Divider(height: 1, color: AppColors.hairline),
                 Flexible(
                   child: ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.6),
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.of(context).size.height * 0.6,
+                    ),
                     child: ListView(
                       shrinkWrap: true,
                       clipBehavior: Clip.none,
@@ -325,11 +320,24 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                             onTap: () => Navigator.pop(ctx, value),
                             child: ExcludeSemantics(
                               child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 24,
+                                  vertical: 14,
+                                ),
                                 child: Row(
                                   children: [
-                                    Expanded(child: Text(label, style: AppText.headline)),
-                                    if (value == current) Icon(Icons.check, color: AppColors.accent, size: 20),
+                                    Expanded(
+                                      child: Text(
+                                        label,
+                                        style: AppText.headline,
+                                      ),
+                                    ),
+                                    if (value == current)
+                                      Icon(
+                                        Icons.check,
+                                        color: AppColors.accent,
+                                        size: 20,
+                                      ),
                                   ],
                                 ),
                               ),
@@ -349,7 +357,9 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -373,7 +383,9 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
             const Divider(color: AppColors.hairline, height: 1),
             Flexible(
               child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.6),
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height * 0.6,
+                ),
                 child: ListView(
                   shrinkWrap: true,
                   padding: const EdgeInsets.only(bottom: 8),
@@ -381,8 +393,15 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                     for (final (value, label) in options)
                       ListTile(
                         onTap: () => Navigator.pop(ctx, value),
-                        title: Text(label, style: AppText.body.copyWith(color: AppColors.textPrimary)),
-                        trailing: value == current ? Icon(Icons.check, color: AppColors.accent) : null,
+                        title: Text(
+                          label,
+                          style: AppText.body.copyWith(
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        trailing: value == current
+                            ? Icon(Icons.check, color: AppColors.accent)
+                            : null,
                       ),
                   ],
                 ),
@@ -407,7 +426,11 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
 
   Future<void> _pickDecoder() async {
     final l10n = context.l10n;
-    final picked = await _pick<String>(title: l10n.videoDecoder, options: videoDecoderOptions(l10n), current: _prefs.videoDecoder);
+    final picked = await _pick<String>(
+      title: l10n.videoDecoder,
+      options: videoDecoderOptions(l10n),
+      current: _prefs.videoDecoder,
+    );
     if (picked == null) return;
     await _prefs.setVideoDecoder(picked);
     if (mounted) setState(() {});
@@ -415,28 +438,44 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
 
   Future<void> _pickRenderer() async {
     final l10n = context.l10n;
-    final picked = await _pick<String>(title: l10n.videoRenderer, options: videoRendererOptions(l10n), current: _prefs.videoOutput);
+    final picked = await _pick<String>(
+      title: l10n.videoRenderer,
+      options: videoRendererOptions(l10n),
+      current: _prefs.videoOutput,
+    );
     if (picked == null) return;
     await _prefs.setVideoOutput(picked);
     if (mounted) setState(() {});
   }
 
   Future<void> _pickAudio() async {
-    final picked = await _pick<String>(title: context.l10n.defaultAudio, options: _audioOptions, current: _prefs.defaultCategory);
+    final picked = await _pick<String>(
+      title: context.l10n.defaultAudio,
+      options: _audioOptions,
+      current: _prefs.defaultCategory,
+    );
     if (picked == null) return;
     await _prefs.setDefaultCategory(picked);
     if (mounted) setState(() {});
   }
 
   Future<void> _pickSpeed() async {
-    final picked = await _pick<double>(title: context.l10n.defaultSpeed, options: _speedOptions, current: _prefs.defaultSpeed);
+    final picked = await _pick<double>(
+      title: context.l10n.defaultSpeed,
+      options: _speedOptions,
+      current: _prefs.defaultSpeed,
+    );
     if (picked == null) return;
     await _prefs.setDefaultSpeed(picked);
     if (mounted) setState(() {});
   }
 
   Future<void> _pickSkip() async {
-    final picked = await _pick<int>(title: context.l10n.doubleTapSkip, options: _skipOptions, current: _prefs.doubleTapSeconds);
+    final picked = await _pick<int>(
+      title: context.l10n.doubleTapSkip,
+      options: _skipOptions,
+      current: _prefs.doubleTapSeconds,
+    );
     if (picked == null) return;
     await _prefs.setDoubleTapSeconds(picked);
     if (mounted) setState(() {});
@@ -510,10 +549,15 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     // extras they read, so external subtitles and the resume position may be
     // dropped. Flagged rather than hidden: it's a real caveat, not a blocker.
     final androidPlayerLabel = context.l10n.androidPlayer;
+    // Android first (the default), mpv second, then external apps.
     final options = <(String, String)>[
-      ('', context.l10n.builtInPlayer),
       (PlaybackPrefs.androidPlayerId, androidPlayerLabel),
-      for (final p in players) (p.package, p.known ? p.label : '${p.label}${context.l10n.noSubsResumeSuffix}'),
+      ('', context.l10n.mpvPlayer),
+      for (final p in players)
+        (
+          p.package,
+          p.known ? p.label : '${p.label}${context.l10n.noSubsResumeSuffix}',
+        ),
     ];
     if (players.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -533,14 +577,99 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     final label = picked == PlaybackPrefs.androidPlayerId
         ? androidPlayerLabel
         : match.isEmpty
-            ? ''
-            : match.first.label;
+        ? ''
+        : match.first.label;
     await _prefs.setExternalPlayer(picked, picked.isEmpty ? '' : label);
     if (mounted) setState(() {});
   }
 
   /// A boolean row rendered as a [SwitchListTile.adaptive] styled to sit
   /// inside a [SettingsCard] alongside the [SettingsTile] picker rows.
+  Widget _nextEpisodeCountdownRow() {
+    double val = _prefs.nextEpisodeCountdownSeconds.toDouble();
+    final slider = StatefulBuilder(
+      builder: (context, setLocal) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.timer_outlined,
+                  color: AppColors.textSecondary,
+                  size: 22,
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    context.l10n.nextEpisodeCountdown,
+                    style: AppText.headline.copyWith(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w500,
+                      fontSize: 15,
+                    ),
+                  ),
+                ),
+                Text(
+                  context.l10n.secondsShort(val.round()),
+                  style: AppText.headline.copyWith(
+                    color: AppColors.accent,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                  ),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                Text(
+                  '${PlaybackPrefs.nextEpisodeCountdownMin}',
+                  style: AppText.caption,
+                ),
+                Expanded(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      activeTrackColor: AppColors.accent,
+                      thumbColor: AppColors.accent,
+                      inactiveTrackColor: AppColors.textSecondary.withValues(
+                        alpha: 0.3,
+                      ),
+                      overlayColor: AppColors.accent.withValues(alpha: 0.2),
+                    ),
+                    child: Slider(
+                      min: PlaybackPrefs.nextEpisodeCountdownMin.toDouble(),
+                      max: PlaybackPrefs.nextEpisodeCountdownMax.toDouble(),
+                      divisions:
+                          PlaybackPrefs.nextEpisodeCountdownMax -
+                          PlaybackPrefs.nextEpisodeCountdownMin,
+                      value: val,
+                      label: context.l10n.secondsShort(val.round()),
+                      onChanged: (v) => setLocal(() => val = v),
+                      onChangeEnd: (v) async {
+                        await _prefs.setNextEpisodeCountdownSeconds(v.round());
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ),
+                ),
+                Text(
+                  '${PlaybackPrefs.nextEpisodeCountdownMax}',
+                  style: AppText.caption,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    return SettingsSearchTarget.reveal(
+      context,
+      context.l10n.nextEpisodeCountdown,
+      (_) => slider,
+    );
+  }
+
   Widget _toggleRow({
     required IconData icon,
     required String title,
@@ -571,7 +700,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
   /// persists on release.
   Widget _megaSkipDurationRow() {
     double val = _prefs.megaSkipSeconds.toDouble();
-    return StatefulBuilder(
+    final slider = StatefulBuilder(
       builder: (context, setLocal) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
         child: Column(
@@ -579,7 +708,11 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
           children: [
             Row(
               children: [
-                Icon(Icons.timer_outlined, color: AppColors.textSecondary, size: 22),
+                Icon(
+                  Icons.timer_outlined,
+                  color: AppColors.textSecondary,
+                  size: 22,
+                ),
                 const SizedBox(width: 16),
                 Expanded(
                   child: Text(
@@ -593,7 +726,11 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 ),
                 Text(
                   context.l10n.secondsShort(val.round()),
-                  style: AppText.headline.copyWith(color: AppColors.accent, fontWeight: FontWeight.w700, fontSize: 15),
+                  style: AppText.headline.copyWith(
+                    color: AppColors.accent,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                  ),
                 ),
               ],
             ),
@@ -605,13 +742,16 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                     data: SliderTheme.of(context).copyWith(
                       activeTrackColor: AppColors.accent,
                       thumbColor: AppColors.accent,
-                      inactiveTrackColor: AppColors.textSecondary.withValues(alpha: 0.3),
+                      inactiveTrackColor: AppColors.textSecondary.withValues(
+                        alpha: 0.3,
+                      ),
                       overlayColor: AppColors.accent.withValues(alpha: 0.2),
                     ),
                     child: Slider(
                       min: PlaybackPrefs.megaSkipMin.toDouble(),
                       max: PlaybackPrefs.megaSkipMax.toDouble(),
-                      divisions: PlaybackPrefs.megaSkipMax - PlaybackPrefs.megaSkipMin,
+                      divisions:
+                          PlaybackPrefs.megaSkipMax - PlaybackPrefs.megaSkipMin,
                       value: val,
                       label: context.l10n.secondsShort(val.round()),
                       onChanged: (v) => setLocal(() => val = v),
@@ -629,6 +769,11 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
         ),
       ),
     );
+    return SettingsSearchTarget.reveal(
+      context,
+      context.l10n.megaSkipDuration,
+      (_) => slider,
+    );
   }
 
   @override
@@ -636,7 +781,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     return Scaffold(
       backgroundColor: AppColors.bg,
       appBar: settingsAppBar(context.l10n.playback),
-      body: ListView(
+      body: SettingsSearchList(
         // TV focus chrome paints outside the row, so it must not be clipped.
         // Phone has no focus ring — keep the normal clip so rows don't bleed
         // past the list edge while scrolling.
@@ -651,19 +796,31 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 autofocus: true,
                 icon: Icons.high_quality_outlined,
                 title: context.l10n.defaultQuality,
-                subtitle: _labelFor(_qualityOptions, _prefs.defaultQuality, _prefs.defaultQuality),
+                subtitle: _labelFor(
+                  _qualityOptions,
+                  _prefs.defaultQuality,
+                  _prefs.defaultQuality,
+                ),
                 onTap: _pickQuality,
               ),
               SettingsTile(
                 icon: Icons.translate_rounded,
                 title: context.l10n.defaultAudioAnimeSubDub,
-                subtitle: _labelFor(_audioOptions, _prefs.defaultCategory, _prefs.defaultCategory),
+                subtitle: _labelFor(
+                  _audioOptions,
+                  _prefs.defaultCategory,
+                  _prefs.defaultCategory,
+                ),
                 onTap: _pickAudio,
               ),
               SettingsTile(
                 icon: Icons.speed_outlined,
                 title: context.l10n.defaultSpeed,
-                subtitle: _labelFor(_speedOptions, _prefs.defaultSpeed, '${_prefs.defaultSpeed}x'),
+                subtitle: _labelFor(
+                  _speedOptions,
+                  _prefs.defaultSpeed,
+                  '${_prefs.defaultSpeed}x',
+                ),
                 onTap: _pickSpeed,
               ),
               // Video decoder + Anime4K are mpv-renderer-only — the native TV
@@ -672,7 +829,11 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 SettingsTile(
                   icon: Icons.memory_outlined,
                   title: context.l10n.videoDecoder,
-                  subtitle: _labelFor(videoDecoderOptions(context.l10n), _prefs.videoDecoder, context.l10n.decoderHardwareRecommended),
+                  subtitle: _labelFor(
+                    videoDecoderOptions(context.l10n),
+                    _prefs.videoDecoder,
+                    context.l10n.decoderHardwareRecommended,
+                  ),
                   onTap: _pickDecoder,
                 ),
               // Escape hatch for black video with working audio — see
@@ -682,7 +843,11 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 SettingsTile(
                   icon: Icons.display_settings_outlined,
                   title: context.l10n.videoRenderer,
-                  subtitle: _labelFor(videoRendererOptions(context.l10n), _prefs.videoOutput, context.l10n.rendererAutoRecommended),
+                  subtitle: _labelFor(
+                    videoRendererOptions(context.l10n),
+                    _prefs.videoOutput,
+                    context.l10n.rendererAutoRecommended,
+                  ),
                   onTap: _pickRenderer,
                 ),
               // Anime4K GLSL upscaling — downloaded on demand. One row = Off /
@@ -692,20 +857,36 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                   icon: Icons.auto_awesome_outlined,
                   title: context.l10n.anime4kEnhancement,
                   subtitle: _shaderDownloading
-                      ? context.l10n.downloadingPercent((_shaderProgress * 100).round())
+                      ? context.l10n.downloadingPercent(
+                          (_shaderProgress * 100).round(),
+                        )
                       : (!_shadersReady
                             ? context.l10n.tapToDownloadShaders
-                            : shaderStylePickerLabel(context.l10n, _prefs.videoShaderStyle)),
+                            : shaderStylePickerLabel(
+                                context.l10n,
+                                _prefs.videoShaderStyle,
+                              )),
                   trailing: _shaderDownloading
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
                       : null,
-                  onTap: _shaderDownloading ? null : (!_shadersReady ? _downloadShaders : _pickShaderStyle),
+                  onTap: _shaderDownloading
+                      ? null
+                      : (!_shadersReady ? _downloadShaders : _pickShaderStyle),
                 ),
-              if (!sl<AppMode>().isTv && _shadersReady && _prefs.videoShaderStyle != 'off')
+              if (!sl<AppMode>().isTv &&
+                  _shadersReady &&
+                  _prefs.videoShaderStyle != 'off')
                 SettingsTile(
                   icon: Icons.speed_outlined,
                   title: context.l10n.anime4kGPUTier,
-                  subtitle: shaderTierPickerLabel(context.l10n, _prefs.videoShaderTier),
+                  subtitle: shaderTierPickerLabel(
+                    context.l10n,
+                    _prefs.videoShaderTier,
+                  ),
                   onTap: _pickShaderTier,
                 ),
             ],
@@ -721,23 +902,43 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 SettingsTile(
                   icon: Icons.smart_display_outlined,
                   title: context.l10n.defaultPlayer,
-                  subtitle: _prefs.externalPlayerPackage == PlaybackPrefs.androidPlayerId
+                  subtitle:
+                      _prefs.externalPlayerPackage ==
+                          PlaybackPrefs.androidPlayerId
                       ? context.l10n.androidPlayer
                       : _prefs.externalPlayerPackage.isEmpty
-                          ? context.l10n.builtIn
-                          : (_prefs.externalPlayerLabel.isNotEmpty ? _prefs.externalPlayerLabel : context.l10n.externalApp),
+                      ? context.l10n.mpvPlayer
+                      : (_prefs.externalPlayerLabel.isNotEmpty
+                            ? _prefs.externalPlayerLabel
+                            : context.l10n.externalApp),
                   onTap: _pickPlayer,
                 ),
-                SettingsTile(
-                  icon: Icons.tune_rounded,
-                  title: context.l10n.playerControls,
-                  subtitle: context.l10n.reorderOrHideTheButtonsOnThePlayerBar,
-                  onTap: () async {
-                    await Navigator.of(
-                      context,
-                    ).push(MaterialPageRoute<void>(builder: (_) => const PlayerControlsScreen()));
+                _toggleRow(
+                  icon: Icons.swap_horiz_rounded,
+                  title: context.l10n.autoPlayerFallback,
+                  subtitle: context.l10n.autoPlayerFallbackDescription,
+                  value: _prefs.autoPlayerFallback,
+                  onChanged: (value) async {
+                    await _prefs.setAutoPlayerFallback(value);
                     if (mounted) setState(() {});
                   },
+                ),
+                Builder(
+                  builder: (rowContext) => SettingsTile(
+                    icon: Icons.tune_rounded,
+                    title: context.l10n.playerControls,
+                    subtitle: context.l10n.reorderOrHideTheButtonsOnThePlayerBar,
+                    onTap: () async {
+                      await pushSettingsRoute<void>(
+                        context,
+                        SettingsContainerExpandRoute<void>(
+                          originRect: settingsNavigatorOriginRect(rowContext),
+                          builder: (_) => const PlayerControlsScreen(),
+                        ),
+                      );
+                      if (mounted) setState(() {});
+                    },
+                  ),
                 ),
               ],
             ),
@@ -807,6 +1008,17 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 },
               ),
               _toggleRow(
+                icon: Icons.picture_in_picture_alt_rounded,
+                title: context.l10n.showNextEpisodePopup,
+                subtitle: context.l10n.showNextEpisodePopupDescription,
+                value: _prefs.showNextEpisodePopup,
+                onChanged: (v) async {
+                  await _prefs.setShowNextEpisodePopup(v);
+                  if (mounted) setState(() {});
+                },
+              ),
+              if (_prefs.showNextEpisodePopup) _nextEpisodeCountdownRow(),
+              _toggleRow(
                 icon: Icons.fast_forward_outlined,
                 title: context.l10n.autoSkipFillerEpisodes,
                 subtitle: context.l10n.autoSkipFillerSubtitle,
@@ -843,6 +1055,17 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 value: _prefs.skipIntro,
                 onChanged: (v) async {
                   await _prefs.setSkipIntro(v);
+                  if (mounted) setState(() {});
+                },
+              ),
+              _toggleRow(
+                icon: Icons.shield_outlined,
+                title: 'Content warnings',
+                subtitle:
+                    'A short card (violence, profanity…) when a movie or show starts. Asks a free community site, using only the title’s IMDb id',
+                value: _prefs.parentalGuide,
+                onChanged: (v) async {
+                  await _prefs.setParentalGuide(v);
                   if (mounted) setState(() {});
                 },
               ),
@@ -893,11 +1116,13 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                     ? SettingsTile(
                         icon: Icons.timer_outlined,
                         title: context.l10n.megaSkipDuration,
-                        subtitle: context.l10n.secondsShort(_prefs.megaSkipSeconds),
+                        subtitle: context.l10n.secondsShort(
+                          _prefs.megaSkipSeconds,
+                        ),
                         onTap: _pickMegaSkipDuration,
                       )
                     : _megaSkipDurationRow(),
-              if(sl<AppMode>().isTv && !isAppleTv)
+              if (sl<AppMode>().isTv && !isAppleTv)
                 _toggleRow(
                   icon: Icons.forward_10,
                   title: context.l10n.seekButton,
@@ -908,13 +1133,13 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                     if (mounted) setState(() {});
                   },
                 ),
-              if(_prefs.seekButtons)
+              if (_prefs.seekButtons)
                 SettingsTile(
                   icon: Icons.timer_outlined,
                   title: context.l10n.seekButtonDuration,
                   subtitle: context.l10n.secondsShort(_prefs.tvSeekSeconds),
                   onTap: _pickSeekSecondsForTV,
-                ), 
+                ),
               _toggleRow(
                 icon: Icons.screen_lock_portrait_outlined,
                 title: context.l10n.keepScreenOn,
@@ -929,8 +1154,46 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 SettingsTile(
                   icon: Icons.screen_rotation,
                   title: context.l10n.orientationLock,
-                  subtitle: _labelFor(_orientationOptions, _prefs.playerOrientation, _prefs.playerOrientation),
+                  subtitle: _labelFor(
+                    _orientationOptions,
+                    _prefs.playerOrientation,
+                    _prefs.playerOrientation,
+                  ),
                   onTap: _pickOrientation,
+                ),
+              if (!sl<AppMode>().isTv)
+                _toggleRow(
+                  icon: Icons.width_full_outlined,
+                  title: context.l10n.portraitVideoEdgeToEdge,
+                  value: _prefs.portraitVideoEdgeToEdge,
+                  onChanged: (v) async {
+                    await _prefs.setPortraitVideoEdgeToEdge(v);
+                    if (mounted) setState(() {});
+                  },
+                ),
+              // Portrait-only concept — the TV player has no "watch page" for
+              // it to sit behind. Both engines (mpv and native) read this.
+              if (!sl<AppMode>().isTv)
+                _toggleRow(
+                  icon: Icons.gradient_outlined,
+                  title: context.l10n.ambientPlayer,
+                  subtitle: context.l10n.ambientPlayerDescription,
+                  value: _prefs.ambientPlayer,
+                  onChanged: (v) async {
+                    await _prefs.setAmbientPlayer(v);
+                    if (mounted) setState(() {});
+                  },
+                ),
+              if (!sl<AppMode>().isTv)
+                SeekbarStylePicker(
+                  title: context.l10n.seekbarStyle,
+                  currentStyle: _prefs.seekbarStyle,
+                  wavyLabel: context.l10n.seekbarStyleWavy,
+                  normalLabel: context.l10n.seekbarStyleNormal,
+                  onChanged: (value) async {
+                    await _prefs.setSeekbarStyle(value);
+                    if (mounted) setState(() {});
+                  },
                 ),
               if (sl<AppMode>().isTv && !isAppleTv)
                 _toggleRow(
@@ -953,26 +1216,24 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                   ),
                   onTap: _pickTvDecoderMode,
                 ),
-              // Seek preview (online) removed — the streaming engine was flaky
-              // and re-downloaded video just for thumbnails. Download-file
-              // previews still work (instant + free), so no toggle is needed.
-              /*
-              _toggleRow(
-                icon: Icons.image_outlined,
-                title: 'Seek preview (online)',
-                subtitle: 'Thumbnails while scrubbing streams — costs extra data',
-                value: _prefs.seekPreviewOnline,
-                onChanged: (v) async {
-                  await _prefs.setSeekPreviewOnline(v);
-                  if (mounted) setState(() {});
-                },
-              ),
-              */
+              if ((Platform.isAndroid || Platform.isIOS) && !sl<AppMode>().isTv)
+                _toggleRow(
+                  icon: Icons.close_fullscreen_rounded,
+                  title: context.l10n.inAppMiniPlayer,
+                  subtitle: context.l10n.inAppMiniPlayerSubtitle,
+                  value: _prefs.inAppMiniPlayer,
+                  onChanged: (value) async {
+                    await _prefs.setInAppMiniPlayer(value);
+                    if (!value) dockedPlayer.value?.onClose();
+                    if (mounted) setState(() {});
+                  },
+                ),
               if (Platform.isAndroid && !sl<AppMode>().isTv)
                 _toggleRow(
                   icon: Icons.picture_in_picture_alt_outlined,
                   title: context.l10n.autoPictureInPicture,
-                  subtitle: context.l10n.shrinkToAFloatingWindowWhenYouLeaveTheApp,
+                  subtitle:
+                      context.l10n.shrinkToAFloatingWindowWhenYouLeaveTheApp,
                   value: _prefs.autoPip,
                   onChanged: (v) async {
                     await _prefs.setAutoPip(v);
@@ -984,7 +1245,9 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 title: context.l10n.playerInfoOverlay,
                 subtitle: _prefs.playerInfoFields.isEmpty
                     ? context.l10n.playerInfoOff
-                    : context.l10n.playerInfoFieldsCount(_prefs.playerInfoFields.length),
+                    : context.l10n.playerInfoFieldsCount(
+                        _prefs.playerInfoFields.length,
+                      ),
                 onTap: _pickPlayerInfo,
               ),
               _toggleRow(
@@ -995,8 +1258,8 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 onChanged: (v) async {
                   await _prefs.setAlwaysShowQuality(v);
                   if (mounted) setState(() {});
-                  },
-                ),
+                },
+              ),
             ],
           ),
 
@@ -1008,7 +1271,11 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 SettingsTile(
                   icon: Icons.touch_app_outlined,
                   title: context.l10n.doubleTapSkip,
-                  subtitle: _labelFor(_skipOptions, _prefs.doubleTapSeconds, '${_prefs.doubleTapSeconds}s'),
+                  subtitle: _labelFor(
+                    _skipOptions,
+                    _prefs.doubleTapSeconds,
+                    '${_prefs.doubleTapSeconds}s',
+                  ),
                   onTap: _pickSkip,
                 ),
                 _toggleRow(
@@ -1049,17 +1316,24 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
           SettingsSectionLabel(context.l10n.sectionCache),
           SettingsCard(
             children: [
-              SettingsTile(
-                icon: Icons.memory_rounded,
-                title: context.l10n.videoBufferSize,
-                subtitle: _labelFor(_bufferSizeOptions(context.l10n), _prefs.videoBufferSize, context.l10n.bufferSizeDefault),
-                onTap: _pickBufferSize,
-              ),
-              SettingsTile(
-                icon: Icons.timelapse_rounded,
-                title: context.l10n.videoBufferLength,
-                subtitle: _labelFor(_bufferLengthOptions(context.l10n), _prefs.videoBufferLength, context.l10n.bufferLengthDefault),
-                onTap: _pickBufferLength,
+              Builder(
+                builder: (rowContext) => SettingsTile(
+                  icon: Icons.tune_rounded,
+                  title: context.l10n.bufferAndCache,
+                  subtitle: context.l10n.bufferAndCacheSummary,
+                  onTap: () async {
+                    await pushSettingsRoute<void>(
+                      context,
+                      SettingsContainerExpandRoute<void>(
+                        originRect: settingsNavigatorOriginRect(rowContext),
+                        builder: (_) => BufferCacheScreen(
+                          showCaches: Platform.isAndroid && !sl<AppMode>().isTv,
+                        ),
+                      ),
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
               ),
               SettingsTile(
                 icon: Icons.delete_outline_rounded,
@@ -1069,23 +1343,6 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
               ),
             ],
           ),
-
-          if (Platform.isAndroid && !sl<AppMode>().isTv)
-            SettingsCard(
-              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              children: [
-                SettingsTile(
-                  icon: Icons.storage_rounded,
-                  title: context.l10n.androidPlayerCache,
-                  subtitle: context.l10n.androidPlayerCacheSummary,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const NativePlayerCacheScreen(),
-                    ),
-                  ),
-                ),
-              ],
-            ),
 
           // ── Subtitles ───────────────────────────────────────────────────
           SettingsSectionLabel(context.l10n.subtitles),
@@ -1144,7 +1401,9 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
               _toggleRow(
                 icon: Icons.translate_outlined,
                 title: context.l10n.autoTranslateSubtitles,
-                subtitle: context.l10n.translateToYourLanguageOnPlayWhenTheSourceHasNone,
+                subtitle: context
+                    .l10n
+                    .translateToYourLanguageOnPlayWhenTheSourceHasNone,
                 value: _prefs.autoTranslateSubtitles,
                 onChanged: (v) async {
                   await _prefs.setAutoTranslateSubtitles(v);
@@ -1157,7 +1416,8 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                   title: context.l10n.translateSubtitlesTo,
                   subtitle: _prefs.translateSubtitleTo.isEmpty
                       ? context.l10n.pickALanguage
-                      : (languageByPref(_prefs.translateSubtitleTo)?.name ?? _prefs.translateSubtitleTo.toUpperCase()),
+                      : (languageByPref(_prefs.translateSubtitleTo)?.name ??
+                            _prefs.translateSubtitleTo.toUpperCase()),
                   onTap: _pickTranslateLanguage,
                 ),
             ],
@@ -1179,7 +1439,10 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
   }
 
   Future<void> _pickSubtitleLanguage() async {
-    final picked = await showSubtitleLanguagePicker(context, _prefs.subtitlePreference);
+    final picked = await showSubtitleLanguagePicker(
+      context,
+      _prefs.subtitlePreference,
+    );
     if (picked == null) return; // dismissed
     await _prefs.setSubtitlePreference(picked);
     if (mounted) setState(() {});

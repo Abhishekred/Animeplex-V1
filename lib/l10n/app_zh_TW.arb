@@ -508,7 +508,7 @@
 	"cardsFadeInAsYouScroll": "捲動時卡片淡入",
 	"animationStyle": "動畫風格",
 	"turnOffMaterialYouToPickAColourYourself": "關閉 Material You 後可自選顏色",
-	"downloadsZangetsu": "下載 › 斬月",
+	"downloadsZangetsu": "下載 › AnimePlex",
 	"removableDrive": "可移除磁碟",
 	"chooseFolder": "選擇資料夾…",
 	"resetToDefault": "恢復預設",
@@ -1722,7 +1722,7 @@
 		}
 	},
 	"cloudBackupFailed": "雲端備份失敗。請檢查您的網路連線是否正常—如果備份持續失敗，則可能是雲端備份儲存尚未設定完成。",
-	"savedToDownloadsZangetsu": "已儲存至下載 › 斬月",
+	"savedToDownloadsZangetsu": "已儲存至下載 › AnimePlex",
 	"restoreFailed": "恢復失敗： {error}",
 	"@restoreFailed": {
 		"placeholders": {
@@ -2862,5 +2862,17 @@
 	"shaderTierHighHeavy": "高階GPU－更重，更銳利",
 	"closeConfirmDoubleBackLabel": "返回 — 按兩次返回鍵退出",
 	"closeConfirmAskLabel": "最後確認——離開前請再詢問",
-	"closeConfirmExitImmediatelyLabel": "直接關閉－立即出口"
+	"closeConfirmExitImmediatelyLabel": "直接關閉－立即出口",
+	"bufferSectionPrefetch": "預讀取與預快取",
+	"nextUpHeader": "即將播放 · {seconds}秒",
+	"nextUpEpisodePrefix": "第{number}集",
+	"nextEpisodeCountdown": "下一集倒數時間",
+	"showNextEpisodePopup": "顯示下一集彈窗",
+	"remainingMinutesLeft": "剩餘 {minutes} 分鐘",
+	"remainingHoursMinutesLeft": "剩餘 {hours} 小時 {minutes} 分鐘",
+	"remainingHoursLeft": "剩餘 {hours} 小時",
+	"continueSeasonEpisode": "第{season}季 第{episode}集",
+	"seekbarStyle": "進度條樣式",
+	"seekbarStyleWavy": "波浪",
+	"seekbarStyleNormal": "一般"
 }

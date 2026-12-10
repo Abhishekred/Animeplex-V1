@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hive/hive.dart';
 
 import '../../core/app_mode.dart';
@@ -21,11 +21,11 @@ import '../../core/theme/app_text.dart';
 import '../../core/ui/image_fade.dart';
 import '../../core/ui/native_cover_provider.dart';
 import '../../core/ui/settings_widgets.dart';
+import '../../core/tv/tv_alert_dialog.dart';
 import '../../core/tv/tv_focusable.dart';
 import '../../core/tv/tv_list_focusable.dart';
 import '../../l10n/l10n.dart';
 import '../home/cubit/home_cubit.dart';
-import '../auth/auth_screens.dart' show ProfileAccountSection;
 import 'viewer_profile_editor_screen.dart';
 
 const Object kViewerProfileHeroTag = 'viewer-profile-selector';
@@ -47,31 +47,73 @@ String _pickerBackdropUrl(String url) {
       .toString();
 }
 
+enum _RecoveryAction { dismiss, restore }
+
+class ProfilePickerRoute extends MaterialPageRoute<void> {
+  ProfilePickerRoute({required super.builder, required this.reduceMotion});
+
+  final bool reduceMotion;
+
+  @override
+  Duration get transitionDuration => Duration.zero;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      reduceMotion ? Duration.zero : const Duration(milliseconds: 160);
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => FadeTransition(opacity: animation, child: child);
+}
+
 class ViewerProfilesScreen extends StatefulWidget {
   const ViewerProfilesScreen({
     super.key,
     this.selectionOnly = false,
     this.onSelected,
+    this.onProfilePrepared,
+    this.onSwitchProfile,
   });
 
   final bool selectionOnly;
   final VoidCallback? onSelected;
+  final VoidCallback? onProfilePrepared;
+  final VoidCallback? onSwitchProfile;
 
   @override
   State<ViewerProfilesScreen> createState() => _ViewerProfilesScreenState();
 }
 
 class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _pickerEntrance;
   late final Animation<double> _screenOpacity;
   late final Animation<Offset> _screenSlide;
   late final Animation<double> _titleOpacity;
   late final Animation<double> _footerOpacity;
   final _enableSelectionHero = ValueNotifier(false);
+  static const _avatarArrivalMs = 210;
+  late final _avatarGlide = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 310),
+  );
+  // Clock for the katana slash: runs from the tap until the picker closes, so
+  // the slash keeps repeating for as long as the profile takes to load.
+  static const _slashSpanMs = 300000.0;
+  late final _slash = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300000),
+  );
+  ({ViewerProfile profile, Rect origin, double diameter})? _flyingAvatar;
+  final _pickerBounds = GlobalKey();
   bool _selecting = false;
+  Set<String> _lockedProfileIds = {};
+  int _lockBadgeLoad = 0;
   bool _managingProfiles = false;
-  bool _recoveryPromptShown = false;
   String? _pickerArtworkUrl;
   ProfilePickerArtwork? _pickerArtwork;
   Timer? _artworkRotation;
@@ -96,9 +138,6 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_promptForRecovery());
-    });
     _pickerEntrance = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 700),
@@ -120,6 +159,7 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
       curve: const Interval(0.7, 1, curve: Curves.easeOutCubic),
     );
     if (widget.selectionOnly) {
+      unawaited(_refreshLockBadges());
       if (Hive.isBoxOpen(ViewerProfileStore.boxName)) {
         final artwork = _pickerArtwork = ProfilePickerArtwork(
           box: Hive.box(ViewerProfileStore.boxName),
@@ -139,6 +179,22 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
           _pickerEntrance.forward();
         }
       });
+    }
+  }
+
+  Future<void> _refreshLockBadges() async {
+    if (!sl.isRegistered<ProfileLockStore>()) return;
+    final request = ++_lockBadgeLoad;
+    final owner = _profiles.ownerKey;
+    try {
+      final locked = await sl<ProfileLockStore>().lockedProfileIds(
+        _profiles.profiles.map((profile) => profile.id),
+      );
+      if (mounted && request == _lockBadgeLoad && owner == _profiles.ownerKey) {
+        setState(() => _lockedProfileIds = locked);
+      }
+    } catch (_) {
+      // The picker can show profiles while status is unavailable.
     }
   }
 
@@ -181,44 +237,242 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
     _artworkRotation?.cancel();
     _enableSelectionHero.dispose();
     _pickerEntrance.dispose();
+    _avatarGlide.dispose();
+    _slash.dispose();
     super.dispose();
   }
 
-  Future<void> _switchTo(ViewerProfile profile) async {
+  Future<void> _switchTo(
+    ViewerProfile profile, {
+    BuildContext? avatarContext,
+  }) async {
     // Both the avatar and the name label land here. Sticky: every real flow
     // closes the picker after a selection, so a second tap is always a
     // double-tap, never a new choice.
     if (_selecting) return;
+    _selecting = true;
+    final start = _captureAvatar(avatarContext);
+    final glide = start != null;
     final owner = _profiles.ownerKey;
-    if (!await ensureProfileUnlocked(context, profile)) return;
+    if (!await ensureProfileUnlocked(context, profile)) {
+      _selecting = false;
+      return;
+    }
     if (!mounted ||
         _profiles.ownerKey != owner ||
         !_profiles.profiles.any((p) => p.id == profile.id)) {
+      _selecting = false;
       return;
     }
     final locks = sl.isRegistered<ProfileLockStore>()
         ? sl<ProfileLockStore>()
         : null;
     if (_profiles.activeId != profile.id) locks?.approveSwitch(profile.id);
-    _selecting = true;
     try {
-      await _profiles.switchTo(profile.id);
+      if (glide) {
+        _avatarGlide.duration = const Duration(
+          milliseconds: _avatarArrivalMs + 440,
+        );
+        setState(() {
+          _flyingAvatar = (
+            profile: profile,
+            origin: start.origin,
+            diameter: start.diameter,
+          );
+        });
+      }
+      if (glide) _slash.forward(from: 0);
+      await Future.wait<void>([
+        if (glide) _avatarGlide.forward(from: 0).orCancel,
+        _prepareProfile(owner, profile),
+      ]);
+      if (!mounted) return;
       if (_profiles.ownerKey != owner || _profiles.activeId != profile.id) {
-        _selecting = false;
+        _resetAvatarGlide();
         return;
       }
+      if (glide) _slash.stop();
       final onSelected = widget.onSelected;
       if (mounted && onSelected != null) {
         _enableSelectionHero.value = true;
         onSelected();
       }
       if (mounted && onSelected == null) Navigator.of(context).pop();
+    } on TickerCanceled {
+      _resetAvatarGlide();
     } catch (_) {
-      _selecting = false;
+      _resetAvatarGlide();
       rethrow;
     } finally {
       locks?.consumeSwitchApproval(profile.id);
     }
+  }
+
+  ({Rect origin, double diameter})? _captureAvatar(BuildContext? context) {
+    if (widget.onSelected == null ||
+        MediaQuery.disableAnimationsOf(this.context) ||
+        context?.mounted != true) {
+      return null;
+    }
+    final picker = _pickerBounds.currentContext?.findRenderObject();
+    final avatar = context!.findRenderObject();
+    if (picker is! RenderBox ||
+        avatar is! RenderBox ||
+        !picker.hasSize ||
+        !avatar.hasSize) {
+      return null;
+    }
+    return (
+      origin: MatrixUtils.transformRect(
+        avatar.getTransformTo(picker),
+        Offset.zero & avatar.size,
+      ),
+      diameter: avatar.size.width,
+    );
+  }
+
+  Future<void> _prepareProfile(String owner, ViewerProfile profile) async {
+    await _profiles.switchTo(profile.id);
+    if (mounted &&
+        _profiles.ownerKey == owner &&
+        _profiles.activeId == profile.id) {
+      widget.onProfilePrepared?.call();
+    }
+  }
+
+  void _resetAvatarGlide() {
+    _slash.stop();
+    _selecting = false;
+    if (mounted) setState(() => _flyingAvatar = null);
+  }
+
+  Widget _withLockBadge(ViewerProfile profile, Widget avatar) {
+    if (!_lockedProfileIds.contains(profile.id)) return avatar;
+    return Stack(
+      children: [
+        avatar,
+        PositionedDirectional(
+          end: 0,
+          bottom: 0,
+          child: IgnorePointer(
+            child: Container(
+              key: ValueKey('profile-lock-badge-${profile.id}'),
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.surface2,
+                border: Border.all(color: AppColors.bg, width: 2),
+              ),
+              child: const Icon(
+                Icons.lock_rounded,
+                size: 14,
+                semanticLabel: 'Locked profile',
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAvatarGlide(Size size) {
+    final flight = _flyingAvatar!;
+    final profile = flight.profile;
+    final diameter = flight.diameter;
+    final photo = profilePhotoForFace(
+      profile: profile,
+      accountPhotoUrl: _accountPhoto(),
+    );
+    final center = Rect.fromCenter(
+      center: size.center(Offset.zero),
+      width: diameter,
+      height: diameter,
+    );
+    return AnimatedBuilder(
+      key: const ValueKey('profile-center-glide'),
+      animation: Listenable.merge([_avatarGlide, _slash]),
+      builder: (context, child) {
+        final time = _avatarGlide.value;
+        final arrival =
+            _avatarArrivalMs / _avatarGlide.duration!.inMilliseconds;
+        final waited = _slash.value * _slashSpanMs - _avatarArrivalMs;
+        final pulse = waited <= 0
+            ? 1.0
+            : 1 + 0.04 * (0.5 - 0.5 * math.cos(math.pi * waited / 1000));
+        return Positioned.fromRect(
+          rect: Rect.lerp(
+            flight.origin,
+            center,
+            Interval(0, arrival, curve: Curves.easeInOutCubic).transform(time),
+          )!,
+          // Slow 2s pulse while it waits on the profile, like a loading emblem.
+          child: Transform.scale(scale: pulse, child: child!),
+        );
+      },
+      child: Hero(
+        tag: viewerProfileHeroTag(profile.id),
+        flightShuttleBuilder: (_, animation, _, from, to) {
+          final landingOpacity = ReverseAnimation(
+            animation,
+          ).drive(CurveTween(curve: const Interval(0.6, 1)));
+          return Stack(
+            key: const ValueKey('profile-flight-avatar'),
+            fit: StackFit.expand,
+            children: [
+              FadeTransition(
+                opacity: ReverseAnimation(landingOpacity),
+                child: FittedBox(child: (from.widget as Hero).child),
+              ),
+              FadeTransition(
+                opacity: landingOpacity,
+                child: (to.widget as Hero).child,
+              ),
+            ],
+          );
+        },
+        child: Material(
+          key: ValueKey('profile-avatar-fill-${profile.id}'),
+          color: viewerProfileAvatarColor(profile.avatar),
+          shape: _profileAvatarOutline,
+          clipBehavior: Clip.antiAlias,
+          child: Center(
+            child: ProfileAvatarFace(
+              profile: profile,
+              photoUrl: photo,
+              iconSize: diameter * 0.42,
+              photoDiameter: diameter,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSlash() {
+    final radius = _flyingAvatar!.diameter / 2;
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: _slash,
+            builder: (context, _) {
+              final elapsed = _slash.value * _slashSpanMs - _avatarArrivalMs;
+              return CustomPaint(
+                key: const ValueKey('profile-katana-slash'),
+                painter: elapsed > 0
+                    ? _AvatarKatanaSlash(
+                        elapsedMs: elapsed,
+                        color: AppColors.accent,
+                        avatarRadius: radius,
+                      )
+                    : null,
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _edit([ViewerProfile? profile, int initialAvatar = 0]) async {
@@ -231,7 +485,14 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
       _profiles,
       profile: profile,
       initialAvatar: initialAvatar,
+      onDelete:
+          widget.onSwitchProfile != null &&
+              profile != null &&
+              !profile.isDefault
+          ? (editorContext) => _delete(profile, dialogContext: editorContext)
+          : null,
     );
+    if (mounted && widget.selectionOnly) unawaited(_refreshLockBadges());
   }
 
   /// Turning the launch picker off opens straight into the active profile —
@@ -267,13 +528,17 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
     await _profiles.setAskOnLaunch(false);
   }
 
-  Future<void> _delete(ViewerProfile profile) async {
+  Future<bool> _delete(
+    ViewerProfile profile, {
+    BuildContext? dialogContext,
+  }) async {
+    final target = dialogContext ?? context;
     // A lock that doesn't cover deletion is decoration: removing the profile
     // wipes the PIN with it.
-    if (!await ensureProfileUnlocked(context, profile)) return;
-    if (!mounted) return;
+    if (!await ensureProfileUnlocked(target, profile)) return false;
+    if (!target.mounted) return false;
     final confirmed = await showDialog<bool>(
-      context: context,
+      context: target,
       builder: (context) => AlertDialog(
         title: const Text('Delete profile?'),
         content: Text(
@@ -291,39 +556,78 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true) return false;
     final deleted = await _profiles.delete(profile.id);
-    if (!deleted && mounted) {
+    if (!deleted && target.mounted) {
       ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.l10n.offlineBody)));
+        target,
+      ).showSnackBar(SnackBar(content: Text(target.l10n.offlineBody)));
     }
+    return deleted;
   }
 
-  Future<void> _promptForRecovery() async {
-    if (_recoveryPromptShown || _profiles.recoverableProfiles.isEmpty) return;
-    _recoveryPromptShown = true;
-    final profile = _profiles.recoverableProfiles.first;
-    final restore = await showDialog<bool>(
+  Future<void> _promptForRecovery(ViewerProfile profile) async {
+    final owner = _profiles.ownerKey;
+    final title = '${profile.name} is on this phone only';
+    const body =
+        'This profile is missing from cloud sync. It may have been created offline or deleted on another device. Restore it only if you want it on all your devices. Its local data is safe either way.';
+    final isTv = sl.isRegistered<AppMode>() && sl<AppMode>().isTv;
+    // TV: plain AlertDialog + TextButton has no visible D-pad focus; use the
+    // TV alert with Later focused, like the other TV confirms.
+    final action = isTv
+        ? await showTvAlertDialog<_RecoveryAction>(
+            context,
+            title: title,
+            body: const Text(body),
+            actions: [
+              TvAlertAction(
+                label: 'Later',
+                autofocus: true,
+                onTap: () => Navigator.of(context, rootNavigator: true).pop(),
+              ),
+              TvAlertAction(
+                label: 'Don’t ask again',
+                onTap: () => Navigator.of(
+                  context,
+                  rootNavigator: true,
+                ).pop(_RecoveryAction.dismiss),
+              ),
+              TvAlertAction(
+                label: 'Restore to cloud',
+                primary: true,
+                onTap: () => Navigator.of(
+                  context,
+                  rootNavigator: true,
+                ).pop(_RecoveryAction.restore),
+              ),
+            ],
+          )
+        : await showDialog<_RecoveryAction>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('${profile.name} is on this phone only'),
-        content: const Text(
-          'This profile is missing from cloud sync. It may have been created offline or deleted on another device. Restore it only if you want it on all your devices. Its local data is safe either way.',
-        ),
+        title: Text(title),
+        content: const Text(body),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(context),
             child: const Text('Later'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.pop(context, _RecoveryAction.dismiss),
+            child: const Text('Don’t ask again'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, _RecoveryAction.restore),
             child: const Text('Restore to cloud'),
           ),
         ],
       ),
     );
-    if (!mounted || restore != true) return;
+    if (!mounted || _profiles.ownerKey != owner || action == null) return;
+    if (action == _RecoveryAction.dismiss) {
+      await _profiles.dismissRecovery(profile.id, owner: owner);
+      return;
+    }
     if (!await _profiles.restoreRecoverable(profile.id) && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -343,18 +647,44 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.onSwitchProfile case final onSwitch?) {
+      return _buildSettingsManager(onSwitch);
+    }
     if (widget.selectionOnly && !_managingProfiles) {
       return ValueListenableBuilder<bool>(
         valueListenable: _enableSelectionHero,
         builder: (context, enabled, child) =>
             HeroMode(enabled: enabled, child: child!),
-        child: FadeTransition(
-          key: const ValueKey('profile-picker-entry-screen-fade'),
-          opacity: _screenOpacity,
-          child: SlideTransition(
-            key: const ValueKey('profile-picker-entry-screen-slide'),
-            position: _screenSlide,
-            child: _buildProfilePicker(),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Stack(
+            key: _pickerBounds,
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(color: AppColors.bg),
+              IgnorePointer(
+                ignoring: _flyingAvatar != null,
+                child: HeroMode(
+                  enabled: _flyingAvatar == null,
+                  child: AnimatedOpacity(
+                    opacity: _flyingAvatar == null ? 1 : 0,
+                    duration: const Duration(milliseconds: 140),
+                    child: FadeTransition(
+                      key: const ValueKey('profile-picker-entry-screen-fade'),
+                      opacity: _screenOpacity,
+                      child: SlideTransition(
+                        key: const ValueKey(
+                          'profile-picker-entry-screen-slide',
+                        ),
+                        position: _screenSlide,
+                        child: _buildProfilePicker(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (_flyingAvatar != null) _buildSlash(),
+              if (_flyingAvatar != null) _buildAvatarGlide(constraints.biggest),
+            ],
           ),
         ),
       );
@@ -371,17 +701,6 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
         builder: (context, _, _) => ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
           children: [
-            if (sl.isRegistered<AuthCubit>()) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-                child: Text('Account', style: AppText.headline),
-              ),
-              BlocProvider.value(
-                value: sl<AuthCubit>(),
-                child: const ProfileAccountSection(),
-              ),
-              const Divider(height: 1),
-            ],
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
               child: Row(
@@ -454,6 +773,153 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
       ),
     );
   }
+
+  Widget _buildSettingsManager(VoidCallback onSwitch) => Scaffold(
+    backgroundColor: AppColors.bg,
+    appBar: settingsAppBar('Profiles'),
+    body: ValueListenableBuilder<int>(
+      valueListenable: _profiles.revision,
+      builder: (context, _, _) {
+        final active = _profiles.activeProfile;
+        final otherProfiles = _profiles.profiles.where(
+          (profile) => profile.id != active.id,
+        );
+        final count = _profiles.profiles.length;
+        final canAdd = count < ViewerProfileStore.maxProfiles;
+        return ListView(
+          padding: const EdgeInsets.only(top: 12, bottom: 36),
+          children: [
+            _settingsProfileHeader(active, onSwitch),
+            for (final profile in _profiles.recoverableProfiles)
+              SettingsTile(
+                icon: Icons.restore,
+                title: 'Recover ${profile.name}',
+                subtitle: 'Available on this device only',
+                onTap: () => _promptForRecovery(profile),
+              ),
+            SettingsSectionLabel(
+              otherProfiles.isEmpty ? 'Manage profiles' : 'Other profiles',
+            ),
+            SettingsCard(
+              radius: 26,
+              children: [
+                for (final profile in otherProfiles)
+                  SettingsTile(
+                    icon: viewerProfileAvatarIcon(profile.avatar),
+                    leading: _settingsAvatar(profile, 34),
+                    title: profile.name,
+                    subtitle: profile.isKids ? 'Kids profile' : null,
+                    onTap: () => _edit(profile),
+                    trailing: Tooltip(
+                      message: 'Edit ${profile.name}',
+                      child: const Icon(
+                        Icons.edit_outlined,
+                        size: 20,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                SettingsTile(
+                  icon: Icons.person_add_alt_1_outlined,
+                  title: 'Add profile',
+                  subtitle: canAdd ? null : 'Maximum profiles reached',
+                  onTap: canAdd
+                      ? () => _edit(null, defaultAvatarForNewProfile(count))
+                      : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: SettingsTile(
+                icon: Icons.power_settings_new_rounded,
+                title: 'Ask on launch',
+                subtitle: 'Show the profile picker when the app opens.',
+                subtitleMaxLines: 2,
+                trailing: Switch.adaptive(
+                  value: _profiles.askOnLaunch,
+                  onChanged: (_) => _toggleAskOnLaunch(),
+                ),
+                onTap: _toggleAskOnLaunch,
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
+  Widget _settingsProfileHeader(ViewerProfile profile, VoidCallback onSwitch) {
+    return Card.filled(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      color: AppColors.surface2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _settingsAvatar(profile, 56),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(profile.name, style: AppText.title),
+                      const SizedBox(height: 3),
+                      Text(
+                        profile.isKids
+                            ? 'Current profile · Kids profile'
+                            : 'Current profile',
+                        style: AppText.caption.copyWith(
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 2,
+              children: [
+                FilledButton.tonalIcon(
+                  autofocus: sl.isRegistered<AppMode>() && sl<AppMode>().isTv,
+                  onPressed: onSwitch,
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                  label: const Text('Switch profile'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _edit(profile),
+                  icon: const Icon(Icons.edit_outlined, size: 17),
+                  label: const Text('Edit profile'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _settingsAvatar(ViewerProfile profile, double size) => CircleAvatar(
+    radius: size / 2,
+    backgroundColor: viewerProfileAvatarColor(profile.avatar),
+    child: ProfileAvatarFace(
+      profile: profile,
+      photoUrl: profilePhotoForFace(
+        profile: profile,
+        accountPhotoUrl: _accountPhoto(),
+      ),
+      iconSize: size * 0.55,
+      photoDiameter: size,
+    ),
+  );
 
   Widget _buildProfilePicker() {
     final isTv = sl.isRegistered<AppMode>() && sl<AppMode>().isTv;
@@ -917,18 +1383,21 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
             ),
             child: Row(
               children: [
-                _ProfileAvatarTapTarget(
-                  key: avatarKey,
-                  profileId: profile.id,
-                  diameter: 64,
-                  fill: viewerProfileAvatarColor(profile.avatar),
-                  shape: const CircleBorder(),
-                  onTap: () => _switchTo(profile),
-                  child: ProfileAvatarFace(
-                    profile: profile,
-                    photoUrl: photo,
-                    iconSize: 28,
-                    photoDiameter: 64,
+                _withLockBadge(
+                  profile,
+                  _ProfileAvatarTapTarget(
+                    key: avatarKey,
+                    profileId: profile.id,
+                    diameter: 64,
+                    fill: viewerProfileAvatarColor(profile.avatar),
+                    shape: _profileAvatarOutline,
+                    onTap: () => _switchTo(profile),
+                    child: ProfileAvatarFace(
+                      profile: profile,
+                      photoUrl: photo,
+                      iconSize: 28,
+                      photoDiameter: 64,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -1132,27 +1601,39 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _ProfileAvatarTapTarget(
-            key: avatarKey,
-            profileId: profile.id,
-            diameter: diameter,
-            fill: fill,
-            shape: CircleBorder(
-              side: BorderSide(
-                color: AppColors.textPrimary.withValues(alpha: 0.25),
+          Opacity(
+            opacity: _flyingAvatar?.profile.id == profile.id ? 0 : 1,
+            child: _withLockBadge(
+              profile,
+              _ProfileAvatarTapTarget(
+                key: avatarKey,
+                profileId: profile.id,
+                diameter: diameter,
+                fill: fill,
+                shape: _profileAvatarOutline,
+                onTap: () => _switchTo(
+                  profile,
+                  avatarContext: isTv
+                      ? null
+                      : avatarKey.currentState?._faceKey.currentContext,
+                ),
+                child: ProfileAvatarFace(
+                  profile: profile,
+                  photoUrl: photo,
+                  iconSize: diameter * 0.42,
+                  photoDiameter: diameter,
+                ),
               ),
-            ),
-            onTap: () => _switchTo(profile),
-            child: ProfileAvatarFace(
-              profile: profile,
-              photoUrl: photo,
-              iconSize: diameter * 0.42,
-              photoDiameter: diameter,
             ),
           ),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => _switchTo(profile),
+            onTap: () => _switchTo(
+              profile,
+              avatarContext: isTv
+                  ? null
+                  : avatarKey.currentState?._faceKey.currentContext,
+            ),
             child: Column(
               children: [
                 const SizedBox(height: 6),
@@ -1331,6 +1812,143 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
   }
 }
 
+/// Katana slash behind the chosen avatar. Blade-shaped cuts sweep through, a
+/// flash lands where they cross, and a ring spreads out. A fresh slash (mirrored
+/// every other time, slightly different angle) repeats every [cycleMs] for as
+/// long as the profile takes to load. Drawn in code, so it is sharp on any
+/// screen and needs no download.
+class _AvatarKatanaSlash extends CustomPainter {
+  const _AvatarKatanaSlash({
+    required this.elapsedMs,
+    required this.color,
+    required this.avatarRadius,
+  });
+
+  final double elapsedMs;
+  final Color color;
+  final double avatarRadius;
+
+  static const cycleMs = 760.0;
+
+  // (angle, length, width, delay, sideways offset) in 360pt design units.
+  static const _cuts = <(double, double, double, double, double)>[
+    (-0.62, 440, 9, 0.00, 0),
+    (math.pi - 0.12, 440, 9, 0.10, 0),
+    (0.06, 400, 6, 0.20, 0),
+    (-0.95, 300, 3.2, 0.05, 34),
+    (-0.30, 320, 3.2, 0.15, -40),
+    (math.pi - 0.80, 300, 3, 0.22, 30),
+    (0.35, 260, 2.4, 0.28, -26),
+  ];
+
+  static double _ease(double x) => 1 - math.pow(1 - x, 3).toDouble();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final q = elapsedMs / cycleMs;
+    final cycle = q.floor();
+    final t = q - cycle;
+    final u = size.shortestSide / 360;
+    final center = size.center(Offset.zero);
+    final random = math.Random(cycle * 13 + 1);
+    final flip = cycle.isOdd;
+    final jitter = (random.nextDouble() - 0.5) * 0.35;
+    final fadeAll = 1 - ((t - 0.62) / 0.38).clamp(0.0, 1.0);
+
+    for (final c in _cuts) {
+      final angle = (flip ? math.pi - c.$1 : c.$1) + jitter;
+      final head = _ease(((t - c.$4) / 0.26).clamp(0.0, 1.0));
+      final tail = _ease(((t - c.$4 - 0.10) / 0.5).clamp(0.0, 1.0));
+      if (head <= 0) continue;
+      final length = c.$2 * u;
+      final width = c.$3 * u;
+      final dir = Offset(math.cos(angle), math.sin(angle));
+      final side = Offset(-dir.dy, dir.dx);
+      final origin = center + side * (c.$5 * u);
+      final from = -length / 2 + tail * length * 0.85;
+      final to = -length / 2 + head * length;
+      if (to <= from) continue;
+
+      // Thin at both ends, full in the middle, a little fatter at the head.
+      const steps = 28;
+      final top = <Offset>[];
+      final bottom = <Offset>[];
+      for (var i = 0; i <= steps; i++) {
+        final k = i / steps;
+        final p = origin + dir * (from + (to - from) * k);
+        final half =
+            width /
+            2 *
+            math.pow(math.sin(math.pi * k), 0.7) *
+            (0.55 + 0.45 * k);
+        top.add(p + side * half);
+        bottom.add(p - side * half);
+      }
+      final path = Path()..moveTo(top.first.dx, top.first.dy);
+      for (final p in top) {
+        path.lineTo(p.dx, p.dy);
+      }
+      for (final p in bottom.reversed) {
+        path.lineTo(p.dx, p.dy);
+      }
+      path.close();
+      // Soft glow underneath, bright white blade on top.
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color.withValues(alpha: 0.9 * fadeAll)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 8 * u),
+      );
+      canvas.drawPath(
+        path,
+        Paint()..color = Colors.white.withValues(alpha: fadeAll),
+      );
+    }
+
+    // Flash where the cuts cross.
+    final flash = (1 - (t - 0.18).abs() / 0.16).clamp(0.0, 1.0);
+    if (flash > 0) {
+      final radius = 170 * u;
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..shader = ui.Gradient.radial(
+            center,
+            radius,
+            [
+              Colors.white.withValues(alpha: 0.85 * flash),
+              color.withValues(alpha: 0.35 * flash),
+              color.withValues(alpha: 0),
+            ],
+            [0, 0.35, 1],
+          ),
+      );
+    }
+
+    // Shockwave ring.
+    final ringT = ((t - 0.12) / 0.6).clamp(0.0, 1.0);
+    if (ringT > 0) {
+      canvas.drawCircle(
+        center,
+        avatarRadius + 6 + _ease(ringT) * 170 * u,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = (1 - ringT) * 3.5 + 0.5
+          ..color = color.withValues(alpha: 0.8 * (1 - ringT)),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_AvatarKatanaSlash oldDelegate) =>
+      elapsedMs != oldDelegate.elapsedMs || color != oldDelegate.color;
+}
+
+const _profileAvatarOutline = CircleBorder(
+  side: BorderSide(color: Color(0xFF2B3137), width: 2.8),
+);
+
 class _ProfileAvatarTapTarget extends StatefulWidget {
   const _ProfileAvatarTapTarget({
     super.key,
@@ -1356,6 +1974,7 @@ class _ProfileAvatarTapTarget extends StatefulWidget {
 
 class _ProfileAvatarTapTargetState extends State<_ProfileAvatarTapTarget>
     with SingleTickerProviderStateMixin {
+  final _faceKey = GlobalKey();
   late final AnimationController _controller;
   late final Animation<double> _scale;
   TickerFuture? _releaseAnimation;
@@ -1366,29 +1985,16 @@ class _ProfileAvatarTapTargetState extends State<_ProfileAvatarTapTarget>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 260),
+      duration: const Duration(milliseconds: 160),
     );
     _scale = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 1.0, end: 0.94), weight: 25),
       TweenSequenceItem(
-        tween: Tween<double>(
-          begin: 1,
-          end: 0.94,
-        ).chain(CurveTween(curve: Curves.easeOutCubic)),
-        weight: 25,
-      ),
-      TweenSequenceItem(
-        tween: Tween<double>(
+        tween: Tween(
           begin: 0.94,
-          end: 1.05,
-        ).chain(CurveTween(curve: Curves.easeOutBack)),
-        weight: 35,
-      ),
-      TweenSequenceItem(
-        tween: Tween<double>(
-          begin: 1.05,
-          end: 1,
-        ).chain(CurveTween(curve: Curves.easeInOutCubic)),
-        weight: 40,
+          end: 1.0,
+        ).chain(CurveTween(curve: Curves.easeOutCubic)),
+        weight: 75,
       ),
     ]).animate(_controller);
   }
@@ -1442,7 +2048,9 @@ class _ProfileAvatarTapTargetState extends State<_ProfileAvatarTapTarget>
         key: ValueKey('profile-avatar-${widget.profileId}'),
         scale: _scale,
         child: Hero(
+          key: _faceKey,
           tag: viewerProfileHeroTag(widget.profileId),
+          curve: Curves.linear,
           flightShuttleBuilder: (_, _, _, fromHeroContext, _) => FittedBox(
             key: const ValueKey('profile-flight-avatar'),
             fit: BoxFit.contain,

@@ -59,6 +59,31 @@
         <item name="android:textColorPrimary">@color/settings_text</item>
     </style>
 
+    <style name="Theme.PhonePlayer" parent="android:style/Theme.Black.NoTitleBar.Fullscreen">
+        <!-- Every other screen's theme in this app states its background
+             explicitly; this legacy one never did, so Android shows its own
+             generic grey placeholder for the first frame instead of black. -->
+        <item name="android:windowBackground">@color/phone_player_window_bg</item>
+        <item name="android:windowIsTranslucent">@bool/phone_player_translucent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowAnimationStyle">@style/PhonePlayerWindowAnimation</item>
+        <!-- The legacy Fullscreen ancestor theme doesn't reliably hand off
+             to a runtime-only Window.setStatusBarColor() call on every OEM
+             skin (some keep drawing an opaque scrim regardless) — declaring
+             it here too, the way MainActivity's modern AppCompat theme
+             already effectively does, is what actually makes it stick. -->
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="PhonePlayerWindowAnimation">
+        <item name="android:activityOpenEnterAnimation">@anim/phone_player_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/phone_player_hold</item>
+        <item name="android:activityCloseEnterAnimation">@anim/phone_player_hold</item>
+        <item name="android:activityCloseExitAnimation">@anim/phone_player_exit</item>
+    </style>
+
     <!-- Native TV player control-row button (Episodes / Audio & Subs / Next).
          The Activity handles focus highlight (accent tint + scale) in code so it
          can use the caller's theme accent. -->
@@ -84,5 +109,13 @@
         <item name="android:paddingVertical">9dp</item>
         <item name="android:textSize">13sp</item>
         <item name="android:drawablePadding">7dp</item>
+    </style>
+    <!-- Round icon button in the TV control row (focus/open colours set in code). -->
+    <style name="TvCircleButton">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:focusable">true</item>
+        <item name="android:padding">10dp</item>
+        <item name="android:scaleType">fitCenter</item>
     </style>
 </resources>

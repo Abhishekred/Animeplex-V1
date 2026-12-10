@@ -1,8 +1,10 @@
 import 'dart:math';
+import 'package:hive/hive.dart';
 
 import '../../core/models/watch_status.dart';
 import '../../core/mode/content_mode.dart';
 import '../../core/playback/category_store.dart';
+import '../../core/profiles/profile_scope.dart';
 import '../../core/tracker/tracker.dart';
 import '../../core/tracker/tracker_hub.dart';
 import 'cubit/my_list_cubit.dart';
@@ -103,4 +105,64 @@ class LibraryCategoryCounts {
     _syncScope();
     return _totals.putIfAbsent(categoryId, () => store.countIn(categoryId));
   }
+}
+
+/// The order My List's first tabs show in until the user rearranges them:
+/// Watching leads, then All, until the user arranges their tabs.
+const defaultLibraryTabIds = [
+  'status:watching',
+  'all',
+  'status:planning',
+  'status:completed',
+  'status:paused',
+  'status:dropped',
+];
+
+/// The user's saved tab order (kept in the `ui_prefs` box AnimationPrefs opens
+/// at boot; a missing box just means the default order).
+class LibraryTabPrefs {
+  static const _key = 'libTabOrder';
+  static Box? get _box =>
+      Hive.isBoxOpen('ui_prefs') ? Hive.box('ui_prefs') : null;
+
+  static List<String> order({String profileId = kDefaultProfileId}) {
+    final ownOrder = _box?.get(profileScopedKey(profileId, _key)) as List?;
+    final saved = (ownOrder ?? (_box?.get(_key) as List?) ?? const [])
+        .whereType<String>()
+        .where(
+          (id) =>
+              defaultLibraryTabIds.contains(id) ||
+              (ownOrder != null && id.startsWith('cat:')),
+        )
+        .toSet();
+    // New built-in tabs follow the saved tabs.
+    return [...saved, ...defaultLibraryTabIds.where((i) => !saved.contains(i))];
+  }
+
+  /// Replaces the visible slots while preserving tabs hidden in another mode.
+  static Future<void> save(
+    List<String> ids, {
+    String profileId = kDefaultProfileId,
+  }) async {
+    final visible = ids.toSet();
+    var index = 0;
+    final merged = [
+      for (final id in order(profileId: profileId))
+        if (visible.contains(id)) ids[index++] else id,
+      ...ids.skip(index),
+    ];
+    await _box?.put(profileScopedKey(profileId, _key), merged);
+  }
+}
+
+/// Applies the saved order, followed by tabs the user hasn't arranged yet.
+List<T> orderLibraryTabs<T>(
+  List<T> tabs,
+  String Function(T) idOf, {
+  String profileId = kDefaultProfileId,
+}) {
+  final order = LibraryTabPrefs.order(profileId: profileId);
+  final head = tabs.where((t) => order.contains(idOf(t))).toList()
+    ..sort((a, b) => order.indexOf(idOf(a)).compareTo(order.indexOf(idOf(b))));
+  return [...head, ...tabs.where((t) => !order.contains(idOf(t)))];
 }

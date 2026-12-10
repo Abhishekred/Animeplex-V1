@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import '../assistant/yuki_button.dart';
 import 'dart:async';
 import '../../core/theme/theme_controller.dart';
 import 'dart:math' as math;
@@ -11,10 +13,13 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../search/browse_sources_screen.dart';
 import '../home/home_catalogue_prefs.dart';
+import '../../core/state/active_source_cubit.dart';
+import '../../core/zmode/metadata_provider_prefs.dart';
 import '../../core/app_mode.dart';
 import '../../core/di/injector.dart';
 import '../../core/playback/my_list.dart';
 import '../../core/playback/category_store.dart';
+import '../../core/playback/series_groups.dart';
 import '../../core/playback/watch_history.dart';
 import '../../core/profiles/viewer_profile.dart';
 import '../../core/profiles/viewer_profile_avatar.dart';
@@ -29,6 +34,7 @@ import '../../core/zmode/zmode_prefs.dart';
 import '../../l10n/ui_strings.dart';
 import '../../l10n/l10n.dart';
 import '../../core/ui/nav_prefs.dart';
+import '../../core/ui/adaptive_layout.dart';
 import '../../core/ui/frosted_surface.dart';
 import '../downloads/downloads_screen.dart';
 import '../history/history_screen.dart';
@@ -40,28 +46,32 @@ import '../home/cubit/home_cubit.dart';
 import '../home/home_screen.dart';
 import '../home/my_list_screen.dart';
 import '../home/search_screen.dart';
+import '../settings/settings_route.dart';
 import '../settings/settings_screen.dart';
 import 'dock_icons.dart';
 import 'mode_bar.dart';
 import '../../core/ui/dock_visibility.dart';
 import 'root_shell_tv.dart';
 
-/// Shared pages for [RootShell] (phone bottom nav) and [RootShellTv] (TV left
-/// rail). TV uses Settings at index 3; phone uses its viewer overview instead.
+/// Main pages for [RootShellTv]'s navigation rail.
 ///
 /// [searchFocusSignal] is bumped each time the Search rail item is
 /// (re)selected on TV so the embedded search screen can auto-focus its
-/// field. [RootShell] always passes null — a tapped Search dock tab just
-/// shows its page, and the Home header icon pushes a fresh one.
+/// field.
 ///
 /// [searchFixedSourceId] pins the Search page to one source catalogue. TV
-/// leaves it null; the phone dock passes [dockSearchFixedSourceId].
+/// passes [tvSearchFixedSourceId]; the phone dock passes
+/// [dockSearchFixedSourceId].
 List<Widget> buildShellPages(
   ValueNotifier<int>? searchFocusSignal, {
   bool homeIsActive = true,
+  bool deferHomeStartupPrompts = false,
   String? searchFixedSourceId,
 }) => [
-  HomeScreen(isTabActive: homeIsActive),
+  HomeScreen(
+    isTabActive: homeIsActive,
+    deferStartupPrompts: deferHomeStartupPrompts,
+  ),
   SearchScreen(
     showBack: false,
     focusSignal: searchFocusSignal,
@@ -91,6 +101,19 @@ String? dockSearchFixedSourceId([ContentMode? mode]) {
   return HomeCataloguePrefs.sourceIdFor(m);
 }
 
+/// What the TV Search rail page searches: the installed source Home's Source
+/// Catalogue is showing in [mode] (the current mode when omitted), or null
+/// for the usual metadata search.
+///
+/// Unlike [dockSearchFixedSourceId] this leaves Stremio out: the TV search
+/// page has no Stremio results layout, so a Stremio Home keeps the metadata
+/// search it had before.
+String? tvSearchFixedSourceId([ContentMode? mode]) {
+  if (!HomeCataloguePrefs.sourceSelected) return null;
+  final id = dockSearchFixedSourceId(mode);
+  return id == 'stremio' ? null : id;
+}
+
 /// App-level navigation shell — a reorderable dock (3-5 tabs, [NavPrefs])
 /// via a custom floating capsule (frosted, hovering over the content; no
 /// Material NavigationBar).
@@ -111,7 +134,10 @@ class _RootShellState extends State<RootShell>
   ///
   /// Starts wherever the user chose to land; [NavPrefs.startTab] falls back to
   /// the leftmost tab, so an untouched install still opens on Home.
-  late DockTab _tab = _navPrefs.startTab;
+  late final _selectedTab = ValueNotifier(_navPrefs.startTab);
+  DockTab get _tab => _selectedTab.value;
+  final _visitedTabs = <DockTab>{};
+  String? _visitedTabsProfileId;
 
   /// Whether the floating mode bar (Anime / Movie/TV / Manga / Novel) is
   /// showing above the dock. Z Mode only — the centre button that toggles it
@@ -135,6 +161,25 @@ class _RootShellState extends State<RootShell>
   /// within 2s exits the app; the first just shows the "press back again" toast.
   DateTime? _lastBackPress;
   DateTime? _lastProfileTap;
+  final GlobalKey _profileDockKey = GlobalKey();
+  bool _deferTabsForPicker = false;
+  late final _homePage = HomeScreen(activeDockTab: _selectedTab);
+  late final _deferredHomePage = HomeScreen(
+    activeDockTab: _selectedTab,
+    deferStartupPrompts: true,
+  );
+  late final _profilePage = ViewerProfileHomeScreen(
+    onProfileSelected: () {
+      setState(() => _deferTabsForPicker = true);
+      _onTabSelected(DockTab.home);
+    },
+    onPickerClosed: () {
+      if (mounted && _deferTabsForPicker) {
+        setState(() => _deferTabsForPicker = false);
+      }
+    },
+  );
+  SearchScreen _searchPage = const SearchScreen(showBack: false);
 
   /// Tab-switch entrance: the visible page swaps immediately and the INCOMING
   /// tab fades + slides up into place (200ms, ease-out). We never fade the old
@@ -182,7 +227,8 @@ class _RootShellState extends State<RootShell>
     if (!sl.isRegistered<MyListStore>() ||
         !sl.isRegistered<WatchHistory>() ||
         !sl.isRegistered<ReadHistory>() ||
-        !sl.isRegistered<CategoryStore>()) {
+        !sl.isRegistered<CategoryStore>() ||
+        !sl.isRegistered<SeriesGroupStore>()) {
       return;
     }
     try {
@@ -197,6 +243,7 @@ class _RootShellState extends State<RootShell>
         sl<WatchHistory>().pullFromCloud(forProfileId: profileId),
         sl<ReadHistory>().pullFromCloud(forProfileId: profileId),
         sl<CategoryStore>().pullFromCloud(),
+        sl<SeriesGroupStore>().pullFromCloud(),
       ]).timeout(const Duration(seconds: 8));
       if (mounted && sl<ViewerProfileStore>().activeId == profileId) {
         sl<HomeCubit>().relayout();
@@ -217,7 +264,7 @@ class _RootShellState extends State<RootShell>
     setState(() {
       _modeBarOpen = false;
       final visible = _visibleTabs();
-      if (!visible.contains(_tab)) _tab = visible.first;
+      if (!visible.contains(_tab)) _selectedTab.value = visible.first;
     });
   }
 
@@ -232,7 +279,7 @@ class _RootShellState extends State<RootShell>
     }
     final visible = _visibleTabs();
     setState(() {
-      if (!visible.contains(_tab)) _tab = visible.first;
+      if (!visible.contains(_tab)) _selectedTab.value = visible.first;
     });
   }
 
@@ -252,10 +299,62 @@ class _RootShellState extends State<RootShell>
       );
     }
     _switchCtrl.dispose();
+    _selectedTab.dispose();
     super.dispose();
   }
 
-  void _onTabSelected(DockTab tab) {
+  /// Open AniList and TMDB metadata rather than installed-source browsing.
+  Future<void> _selectAnimeCatalogue() async {
+    if (sl.isRegistered<MetadataProviderPrefs>()) {
+      final providers = sl<MetadataProviderPrefs>();
+      await providers.setAnime(AnimeProvider.anilist);
+      await providers.setVideo(VideoProvider.tmdb);
+    }
+    if (sl.isRegistered<ContentModeCubit>()) {
+      await sl<ContentModeCubit>().setMode(ContentMode.anime);
+    }
+    await ZModePrefs.setStreamKind(StreamKind.anime);
+    await ZModePrefs.setEnabled(true);
+    await HomeCataloguePrefs.setCatalogue(
+      ContentMode.anime,
+      HomeCatalogueKind.metadata,
+    );
+  }
+
+  /// The tab label indicates the *next* catalogue: Anime -> Movie -> Anime.
+  /// Reuse the active/default provider chosen by app/admin when opening Movie.
+  bool _switchingAnimeMovie = false;
+
+  Future<void> _toggleAnimeMovieCatalogue() async {
+    if (_switchingAnimeMovie) return;
+    _switchingAnimeMovie = true;
+    try {
+      if (HomeCataloguePrefs.catalogueKind == HomeCatalogueKind.metadata) {
+        if (sl.isRegistered<ContentModeCubit>()) {
+          await sl<ContentModeCubit>().setMode(ContentMode.anime);
+        }
+        await ZModePrefs.setStreamKind(StreamKind.movie);
+        await ZModePrefs.setEnabled(true);
+        if (sl.isRegistered<ActiveSourceCubit>()) {
+          final id = sl<ActiveSourceCubit>().state;
+          if (id.isNotEmpty) {
+            await HomeCataloguePrefs.setSourceIdFor(ContentMode.anime, id);
+          }
+        }
+        await HomeCataloguePrefs.setCatalogue(
+          ContentMode.anime,
+          HomeCatalogueKind.source,
+        );
+      } else {
+        await _selectAnimeCatalogue();
+      }
+    } finally {
+      _switchingAnimeMovie = false;
+    }
+  }
+
+  void _onTabSelected(DockTab tab, [BuildContext? originContext]) {
+    if (tab == DockTab.sources) unawaited(_toggleAnimeMovieCatalogue());
     if (tab == DockTab.profile) {
       final now = DateTime.now();
       final lastTap = _lastProfileTap;
@@ -263,10 +362,13 @@ class _RootShellState extends State<RootShell>
       if (lastTap != null &&
           now.difference(lastTap) < const Duration(milliseconds: 350)) {
         _lastProfileTap = null;
-        Navigator.of(context).push<void>(
-          MaterialPageRoute<void>(
-            builder: (_) => const SettingsScreen(showBackButton: true),
-          ),
+        final tapContext = originContext ?? _profileDockKey.currentContext;
+        final originRect = tapContext != null && tapContext.mounted
+            ? settingsNavigatorOriginRect(tapContext)
+            : null;
+        pushSettingsRoute<void>(
+          context,
+          SettingsScreen.route(showBackButton: true, originRect: originRect),
         );
         return;
       }
@@ -275,7 +377,7 @@ class _RootShellState extends State<RootShell>
     }
     if (tab == _tab) return; // Re-tapping the current tab: no transition.
     DockScrollCollapse.reset();
-    setState(() => _tab = tab);
+    _selectedTab.value = tab;
     _switchCtrl.forward(from: 0);
     if (tab == DockTab.myList && sl.isRegistered<MyListStore>()) {
       unawaited(sl<MyListStore>().pullFromCloud());
@@ -325,12 +427,25 @@ class _RootShellState extends State<RootShell>
   /// catalogue or metadata) — [dockSearchFixedSourceId], re-read on every
   /// rebuild so it follows catalogue picks. TV keeps its Settings rail
   /// destination.
-  List<Widget> _pagesFor(List<DockTab> tabs, String profileId) {
-    final shared = buildShellPages(
-      null,
-      homeIsActive: _tab == DockTab.home,
-      searchFixedSourceId: dockSearchFixedSourceId(),
-    );
+  List<Widget> _pagesFor(
+    List<DockTab> tabs,
+    String profileId, {
+    required bool deferInactiveTabs,
+  }) {
+    if (_visitedTabsProfileId != profileId) {
+      _visitedTabsProfileId = profileId;
+      _visitedTabs.clear();
+    }
+    _visitedTabs
+      ..retainAll(tabs)
+      ..add(tabs.contains(_tab) ? _tab : tabs.first);
+
+    if (_visitedTabs.contains(DockTab.search)) {
+      final sourceId = dockSearchFixedSourceId();
+      if (sourceId != _searchPage.fixedSourceId) {
+        _searchPage = SearchScreen(showBack: false, fixedSourceId: sourceId);
+      }
+    }
     return [
       for (final t in tabs)
         KeyedSubtree(
@@ -340,17 +455,20 @@ class _RootShellState extends State<RootShell>
           key: ValueKey(
             '$profileId:${t.name}:${ThemeController.revision.value}',
           ),
-          child: switch (t) {
-            DockTab.home => shared[0],
-            DockTab.search => shared[1],
-            DockTab.myList => shared[2],
-            DockTab.profile => const ViewerProfileHomeScreen(),
-            // Both normally get pushed with a back button; as tabs they own the
-            // whole screen, so their own back affordance is suppressed.
-            DockTab.downloads => const DownloadsScreen(showBack: false),
-            DockTab.history => const HistoryScreen(showBack: false),
-            DockTab.sources => const BrowseSourcesScreen(),
-          },
+          child: !_visitedTabs.contains(t)
+              ? const SizedBox.shrink()
+              : switch (t) {
+                  DockTab.home =>
+                    deferInactiveTabs ? _deferredHomePage : _homePage,
+                  DockTab.search => _searchPage,
+                  DockTab.myList => const MyListScreen(),
+                  DockTab.profile => _profilePage,
+                  // Both normally get pushed with a back button; as tabs they own the
+                  // whole screen, so their own back affordance is suppressed.
+                  DockTab.downloads => const DownloadsScreen(showBack: false),
+                  DockTab.history => const HistoryScreen(showBack: false),
+                  DockTab.sources => HomeScreen(isTabActive: _tab == DockTab.sources),
+                },
         ),
     ];
   }
@@ -381,6 +499,10 @@ class _RootShellState extends State<RootShell>
           setState(() {});
         },
         child: Scaffold(
+          floatingActionButton: !kIsWeb && defaultTargetPlatform == TargetPlatform.android &&
+                  !_deferTabsForPicker && !sl<ViewerProfileStore>().activeProfile.isKids
+              ? YukiButton(key: ValueKey((sl<ViewerProfileStore>().ownerKey, sl<ViewerProfileStore>().dataProfileId)))
+              : null,
           backgroundColor: AppColors.bg,
           // Content runs under the floating dock (screens keep their own bottom
           // padding so the last row scrolls clear of it).
@@ -394,8 +516,10 @@ class _RootShellState extends State<RootShell>
             ),
             child: Builder(
               builder: (context) {
+                final deferInactiveTabs =
+                    _deferTabsForPicker ||
+                    ProfileShellScope.shouldDeferTabs(context);
                 final visible = _visibleTabs();
-                final active = visible.indexOf(_tab);
                 return AnimatedBuilder(
                   animation: _switch,
                   builder: (context, child) {
@@ -412,17 +536,21 @@ class _RootShellState extends State<RootShell>
                   // RepaintBoundary → the page is a single cached layer the transition
                   // just composites (opacity + translate), so no repaint per frame.
                   child: RepaintBoundary(
-                    child: ValueListenableBuilder<int>(
-                      valueListenable: ThemeController.revision,
-                      builder: (context, _, _) => IndexedStack(
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([
+                        _selectedTab,
+                        ThemeController.revision,
+                      ]),
+                      builder: (context, _) => IndexedStack(
                         // indexOf can be -1 for one frame if the mode flipped before
                         // the listener ran; clamp rather than throw.
-                        index: active < 0 ? 0 : active,
+                        index: math.max(0, visible.indexOf(_tab)),
                         children: _pagesFor(
                           visible,
                           sl.isRegistered<ViewerProfileStore>()
                               ? sl<ViewerProfileStore>().dataProfileId
                               : 'default',
+                          deferInactiveTabs: deferInactiveTabs,
                         ),
                       ),
                     ),
@@ -433,6 +561,7 @@ class _RootShellState extends State<RootShell>
           ),
           bottomNavigationBar: ListenableBuilder(
             listenable: Listenable.merge([
+              _selectedTab,
               dockHiddenBySection,
               HomeCataloguePrefs.revision,
             ]),
@@ -482,8 +611,8 @@ class _RootShellState extends State<RootShell>
                     // Scaffold's bottomNavigationBar, and the shell sets
                     // extendBody. So every distinct value here relays out the
                     // Scaffold and rebuilds the body — and the body is an
-                    // IndexedStack, which builds EVERY tab, not just the one
-                    // on screen. Easing it smoothly meant ~14 rebuilds of
+                    // IndexedStack, which lays out all mounted tabs. Easing
+                    // it smoothly meant ~14 rebuilds of
                     // Home, My List and Sources for a dock animation, which
                     // measured 13-36ms of build per frame while raster sat
                     // at 3-5ms. It is why opening a Settings section stuttered
@@ -511,8 +640,7 @@ class _RootShellState extends State<RootShell>
                         ignoring: hide,
                         // Scoped to the dock subtree on purpose. The dock's
                         // HEIGHT never changes below, so the Scaffold keeps its
-                        // bottom inset and the body — an IndexedStack that
-                        // builds every tab — is never rebuilt by this.
+                        // bottom inset and the body is never rebuilt by this.
                         child: ValueListenableBuilder<bool>(
                           valueListenable: dockCollapsedByScroll,
                           builder: (context, collapsed, child) {
@@ -527,6 +655,9 @@ class _RootShellState extends State<RootShell>
                                 glassQuality: _navPrefs.glassQuality,
                                 glassBlurEnabled: _navPrefs.glassBlurEnabled,
                                 onSelected: _onTabSelected,
+                                movieToggleNext:
+                                    HomeCataloguePrefs.catalogueKind ==
+                                    HomeCatalogueKind.metadata,
                                 modesEnabled: modesEnabled,
                                 onModeSelected: (mode, kind) async {
                                   await ZModePrefs.setStreamKind(kind);
@@ -542,6 +673,10 @@ class _RootShellState extends State<RootShell>
                               tabs: tabs,
                               active: _tab,
                               onSelected: _onTabSelected,
+                              movieToggleNext:
+                                  HomeCataloguePrefs.catalogueKind ==
+                                  HomeCatalogueKind.metadata,
+                              profileTabKey: _profileDockKey,
                               centre: modesEnabled
                                   ? BlocBuilder<ContentModeCubit, ContentMode>(
                                       bloc: sl<ContentModeCubit>(),
@@ -584,6 +719,7 @@ class _LiquidNavDock extends StatelessWidget {
     required this.glassQuality,
     required this.glassBlurEnabled,
     required this.onSelected,
+    required this.movieToggleNext,
     required this.modesEnabled,
     required this.onModeSelected,
   });
@@ -595,7 +731,8 @@ class _LiquidNavDock extends StatelessWidget {
   final double glassVisibility;
   final GlassQuality glassQuality;
   final bool glassBlurEnabled;
-  final ValueChanged<DockTab> onSelected;
+  final void Function(DockTab, [BuildContext? originContext]) onSelected;
+  final bool movieToggleNext;
   final bool modesEnabled;
   final void Function(ContentMode, StreamKind) onModeSelected;
 
@@ -606,27 +743,32 @@ class _LiquidNavDock extends StatelessWidget {
           ? sl<ViewerProfileStore>().activeProfile
           : null;
       if (profile != null) {
-        // Hero landing spot for the profile-picker avatar flight — the old
-        // dock has the same tag, so the flight works on both navbars. Only
-        // one of icon/activeIcon is ever mounted, so the tag stays unique.
-        return Hero(
-          tag: viewerProfileHeroTag(profile.id),
-          child: ClipOval(
-            child: ProfileAvatarFace(
+        final avatar = ClipOval(
+          child: ProfileAvatarFace(
+            profile: profile,
+            photoUrl: profilePhotoForFace(
               profile: profile,
-              photoUrl: profilePhotoForFace(
-                profile: profile,
-                accountPhotoUrl: sl.isRegistered<AuthCubit>()
-                    ? sl<AuthCubit>().state.avatarUrl
-                    : null,
-              ),
-              iconSize: 18,
-              photoDiameter: 26,
+              accountPhotoUrl: sl.isRegistered<AuthCubit>()
+                  ? sl<AuthCubit>().state.avatarUrl
+                  : null,
             ),
+            iconSize: 18,
+            photoDiameter: 26,
           ),
         );
+        // The glass indicator renders a second, selected copy of nearby tabs.
+        return selected
+            ? avatar
+            : Hero(tag: viewerProfileHeroTag(profile.id), child: avatar);
       }
       return Icon(Icons.person_outline_rounded, color: color);
+    }
+    if (tab == DockTab.sources && movieToggleNext) {
+      return Icon(
+        selected ? Icons.local_movies_rounded : Icons.local_movies_outlined,
+        color: color,
+        size: 23,
+      );
     }
     final glyph = dockGlyphFor(tab);
     if (glyph != null) {
@@ -635,6 +777,19 @@ class _LiquidNavDock extends StatelessWidget {
     final icons = _iconFor(tab)!;
     return Icon(selected ? icons.$2 : icons.$1, color: color);
   }
+
+  Widget _profileIconTab(
+    BuildContext context,
+    DockTab tab, {
+    required bool selected,
+  }) => Builder(
+    builder: (itemContext) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onSelected(tab, itemContext),
+      onLongPress: () => unawaited(openProfileSwitcher(context)),
+      child: _icon(tab, selected: selected),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -657,33 +812,32 @@ class _LiquidNavDock extends StatelessWidget {
               // gesture lives inside our own icon widget: the inner tap
               // forwards selection unchanged, the inner long-press wins
               // the arena and opens the switcher without selecting.
-              ? GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onSelected(tab),
-                  onLongPress: () => unawaited(openProfileSwitcher(context)),
-                  child: _icon(tab),
-                )
+              ? _profileIconTab(context, tab, selected: false)
               : _icon(tab),
           activeIcon: tab == DockTab.profile
-              ? GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onSelected(tab),
-                  onLongPress: () => unawaited(openProfileSwitcher(context)),
-                  child: _icon(tab, selected: true),
-                )
+              ? _profileIconTab(context, tab, selected: true)
               : _icon(tab, selected: true),
-          label: tab.localizedLabel(context),
-          semanticLabel: tab.localizedLabel(context),
+          label: tab == DockTab.sources && movieToggleNext
+              ? 'Movie'
+              : tab.localizedLabel(context),
+          semanticLabel: tab == DockTab.sources && movieToggleNext
+              ? 'Movie'
+              : tab.localizedLabel(context),
         ),
     ];
+    // 12 on a phone, as before; on a tablet the dock keeps a phone-like width
+    // and sits centred instead of stretching across the screen.
+    final side = isTabletLayout(context)
+        ? math.max(12.0, (MediaQuery.sizeOf(context).width - 520) / 2)
+        : 12.0;
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: 96 + bottomInset),
       child: Align(
         alignment: Alignment.bottomCenter,
         child: Padding(
           padding: EdgeInsets.only(
-            left: 12,
-            right: 12,
+            left: side,
+            right: side,
             bottom: bottomInset + 12,
           ),
           child: Row(
@@ -856,6 +1010,8 @@ class _FloatingDock extends StatelessWidget {
     required this.tabs,
     required this.active,
     required this.onSelected,
+    required this.movieToggleNext,
+    this.profileTabKey,
     this.collapsed = false,
     this.centre,
   });
@@ -870,6 +1026,8 @@ class _FloatingDock extends StatelessWidget {
   final List<DockTab> tabs;
   final DockTab active;
   final ValueChanged<DockTab> onSelected;
+  final bool movieToggleNext;
+  final Key? profileTabKey;
 
   /// The Z Mode centre button. Not a [DockTab] — it isn't reorderable,
   /// hideable, or counted toward the tab limit. Null when Z Mode is off.
@@ -878,15 +1036,20 @@ class _FloatingDock extends StatelessWidget {
   Widget _item(BuildContext context, DockTab t, double labels) =>
       t == DockTab.profile
       ? _ProfileDockItem(
+          key: profileTabKey,
           selected: active == t,
           onTap: () => onSelected(t),
           labelOpacity: labels,
         )
       : _DockItem(
           labelOpacity: labels,
-          label: t.localizedLabel(context),
+          label: t == DockTab.sources && movieToggleNext
+              ? 'Movie'
+              : t.localizedLabel(context),
           glyph: dockGlyphFor(t),
-          icon: _iconFor(t),
+          icon: t == DockTab.sources && movieToggleNext
+              ? (Icons.local_movies_outlined, Icons.local_movies_rounded)
+              : _iconFor(t),
           selected: active == t,
           onTap: () => onSelected(t),
         );
@@ -929,6 +1092,9 @@ class _FloatingDock extends StatelessWidget {
   /// can actually hit.
   static const double _tapMin = 48;
 
+  /// Widest the open dock gets on a tablet.
+  static const double _tabletDockMax = 520;
+
   /// iOS-ish: almost all of the travel happens early, then it eases into place
   /// instead of stopping. Slower than a Material fling on purpose — this is a
   /// shape settling, not a thing arriving.
@@ -943,8 +1109,7 @@ class _FloatingDock extends StatelessWidget {
 
     // The SLOT stays the size of the open dock, always. The pill shrinks
     // inside it and hangs from the bottom, so the Scaffold's bottom inset
-    // never moves — and the body, an IndexedStack that builds every tab, is
-    // never relaid out while you scroll.
+    // never moves and the body is never relaid out while you scroll.
     //
     // Taken through the text scaler, not from a constant: at a larger system
     // font the label is taller, and a slot that assumed 10px would clip the
@@ -1002,8 +1167,13 @@ class _FloatingDock extends StatelessWidget {
         12; // the pill's own horizontal padding
     // Never past the open inset — on a screen too narrow to shrink into, the
     // dock simply stays where it is rather than growing.
-    final shutSide = math.max(16.0, (width - shutWidth) / 2);
-    final side = 16 + (shutSide - 16) * t;
+    // On a tablet the open dock keeps a phone-sized width, centred, instead of
+    // stretching across the screen. 16 on a phone, exactly as before.
+    final openSide = isTabletLayout(context)
+        ? math.max(16.0, (width - _tabletDockMax) / 2)
+        : 16.0;
+    final shutSide = math.max(openSide, (width - shutWidth) / 2);
+    final side = openSide + (shutSide - openSide) * t;
     final labels = 1 - t;
     final fab = _fabOpen - (_fabOpen - _fabShut) * t;
     // 9 open, 4 closed — the room the taller tap box needs, given back.
@@ -1044,7 +1214,7 @@ class _FloatingDock extends StatelessWidget {
 (IconData, IconData)? _iconFor(DockTab t) => switch (t) {
   DockTab.downloads => (Icons.download_outlined, Icons.download_rounded),
   DockTab.history => (Icons.history_outlined, Icons.history_rounded),
-  DockTab.sources => (Icons.extension_outlined, Icons.extension_rounded),
+  DockTab.sources => (Icons.play_circle_outline_rounded, Icons.play_circle_rounded),
   _ => null,
 };
 
@@ -1240,6 +1410,7 @@ Future<void> _switchProfile(
 /// the gear used to.
 class _ProfileDockItem extends StatelessWidget {
   const _ProfileDockItem({
+    super.key,
     required this.selected,
     required this.onTap,
     this.labelOpacity = 1,

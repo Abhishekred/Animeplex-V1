@@ -508,7 +508,7 @@
 	"cardsFadeInAsYouScroll": "スクロールに合わせてカードがフェードイン",
 	"animationStyle": "アニメーションのスタイル",
 	"turnOffMaterialYouToPickAColourYourself": "自分で色を選ぶには Material You をオフ",
-	"downloadsZangetsu": "Downloads › AnimePlex",
+	"downloadsZangetsu": "ダウンロード › AnimePlex",
 	"removableDrive": "リムーバブルドライブ",
 	"chooseFolder": "フォルダーを選択…",
 	"resetToDefault": "デフォルトに戻す",
@@ -1722,7 +1722,7 @@
 		}
 	},
 	"cloudBackupFailed": "クラウドバックアップに失敗しました。インターネット接続を確認してください。繰り返し失敗する場合は、クラウドバックアップストアがまだ設定されていない可能性があります。",
-	"savedToDownloadsZangetsu": "ダウンロードに保存済み › 斬月",
+	"savedToDownloadsZangetsu": "ダウンロードに保存済み › AnimePlex",
 	"restoreFailed": "復元に失敗しました: {error}",
 	"@restoreFailed": {
 		"placeholders": {
@@ -2862,5 +2862,17 @@
 	"shaderTierHighHeavy": "ハイエンドGPU - より重く、よりシャープ",
 	"closeConfirmDoubleBackLabel": "戻る — 戻るボタンを2回押して終了します",
 	"closeConfirmAskLabel": "最終確認 - 出発前に必ず確認してください",
-	"closeConfirmExitImmediatelyLabel": "すぐに閉じて、すぐに退出してください。"
+	"closeConfirmExitImmediatelyLabel": "すぐに閉じて、すぐに退出してください。",
+	"bufferSectionPrefetch": "先読みと事前キャッシュ",
+	"nextUpHeader": "次は · {seconds}秒",
+	"nextUpEpisodePrefix": "第{number}話",
+	"nextEpisodeCountdown": "次のエピソードのカウントダウン",
+	"showNextEpisodePopup": "次のエピソードポップアップを表示",
+	"remainingMinutesLeft": "残り{minutes}分",
+	"remainingHoursMinutesLeft": "残り{hours}時間{minutes}分",
+	"remainingHoursLeft": "残り{hours}時間",
+	"continueSeasonEpisode": "S{season} 第{episode}話",
+	"seekbarStyle": "シークバーのスタイル",
+	"seekbarStyleWavy": "ウェーブ",
+	"seekbarStyleNormal": "標準"
 }
