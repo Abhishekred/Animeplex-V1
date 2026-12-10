@@ -18,7 +18,6 @@ import '../settings/settings_route.dart';
 import '../settings/settings_screen.dart';
 import 'viewer_profile_editor_screen.dart';
 import 'viewer_profiles_screen.dart';
-import 'yuki_viewer_screen.dart';
 
 class ViewerProfileHomeScreen extends StatelessWidget {
   const ViewerProfileHomeScreen({
@@ -414,17 +413,6 @@ class ViewerProfileHomeScreen extends StatelessWidget {
       label: 'Remote',
       hint: 'Control your TV with this phone',
       onTap: () => _openRemote(context),
-    ),
-    _ProfileFeature(
-      key: const ValueKey('profile-yuki-entry'),
-      icon: Icons.smart_toy_outlined,
-      label: 'Yuki',
-      hint: 'Open Yuki',
-      onTap: () => Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          builder: (_) => const YukiViewerScreen(),
-        ),
-      ),
     ),
   ];
 
