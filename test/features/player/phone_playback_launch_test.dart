@@ -128,7 +128,7 @@ void main() {
       VideoSource? source,
       int positionMs = 0,
       bool megaSkip = true,
-      int megaSkipSeconds = 85,
+      int megaSkipSeconds = 30,
       bool softwareDecoding = false,
       String? decoderMode,
       bool nativeCacheEnabled = false,
@@ -194,10 +194,10 @@ void main() {
       'MegaSkip preserves its toggle and amount separately from double-tap seeking',
       () {
         expect(args()['megaSkip'], isTrue);
-        expect(args()['megaSkipSeconds'], 85);
-        final custom = args(megaSkip: false, megaSkipSeconds: 30);
+        expect(args()['megaSkipSeconds'], 30);
+        final custom = args(megaSkip: false, megaSkipSeconds: 85);
         expect(custom['megaSkip'], isFalse);
-        expect(custom['megaSkipSeconds'], 30);
+        expect(custom['megaSkipSeconds'], 85);
         expect(custom['seekSeconds'], 15);
         expect(args(megaSkipSeconds: 1)['megaSkipSeconds'], 5);
         expect(args(megaSkipSeconds: 999)['megaSkipSeconds'], 180);

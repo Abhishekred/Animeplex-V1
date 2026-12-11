@@ -1075,17 +1075,18 @@ class PlaybackPrefs {
   /// MegaSkip — a manual "jump forward N seconds" button shown in the player
   /// (Aniyomi-style), independent of the accurate AniSkip OP/ED skip above.
   /// [megaSkip] toggles the button; [megaSkipSeconds] is the jump size, clamped
-  /// 5–180s (default 85 ≈ a typical anime opening).
+  /// 5–180s (default 30 seconds).
   bool get megaSkip => _box.get('megaSkip', defaultValue: true) as bool;
   Future<void> setMegaSkip(bool value) async {
     await _box.put('megaSkip', value);
     remoteSkipChanges.value++;
   }
 
+  static const int megaSkipDefault = 30;
   static const int megaSkipMin = 5;
   static const int megaSkipMax = 180;
   int get megaSkipSeconds {
-    final v = (_box.get('megaSkipSeconds', defaultValue: 85) as num).toInt();
+    final v = (_box.get('megaSkipSeconds', defaultValue: megaSkipDefault) as num).toInt();
     return v.clamp(megaSkipMin, megaSkipMax);
   }
 
@@ -1366,15 +1367,15 @@ class PlaybackPrefs {
   static const String seekbarStyleNormal = 'normal';
 
   /// Normalises stored or wire seekbar style values: only `'wavy'` is wavy,
-  /// anything else (unset, `'normal'`, legacy `'default'`) is `'normal'`.
+  /// anything else (`'normal'`, legacy `'default'`) is `'normal'`.
   static String normalizeSeekbarStyle(Object? raw) =>
       raw == seekbarStyleWavy ? seekbarStyleWavy : seekbarStyleNormal;
 
   /// Active seekbar style across Android Native Player and Flutter MPV:
-  /// `'normal'` (default) or `'wavy'`.
+  /// `'wavy'` (default) or `'normal'`. Preserve explicitly stored choices.
   String get seekbarStyle => Hive.isBoxOpen(boxName)
-      ? normalizeSeekbarStyle(_box.get('seekbarStyle'))
-      : seekbarStyleNormal;
+      ? normalizeSeekbarStyle(_box.get('seekbarStyle', defaultValue: seekbarStyleWavy))
+      : seekbarStyleWavy;
 
   Future<void> setSeekbarStyle(String value) =>
       _box.put('seekbarStyle', normalizeSeekbarStyle(value));

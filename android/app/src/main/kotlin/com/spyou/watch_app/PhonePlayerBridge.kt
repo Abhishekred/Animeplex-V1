@@ -404,7 +404,7 @@ object PhonePlayerBridge {
             }
             i.putExtra(PhonePlayerIntent.EXTRA_MEGA_SKIP, call.argument<Boolean>("megaSkip") ?: true)
             i.putExtra(PhonePlayerIntent.EXTRA_MEGA_SKIP_SECONDS,
-                (call.argument<Number>("megaSkipSeconds") ?: 85).toInt().coerceIn(5, 180))
+                (call.argument<Number>("megaSkipSeconds") ?: 30).toInt().coerceIn(5, 180))
             i.putExtra(
                 PhonePlayerIntent.EXTRA_SEEK_SECONDS,
                 (call.argument<Number>("seekSeconds") ?: 10).toInt(),
@@ -481,7 +481,7 @@ object PhonePlayerBridge {
             )
             i.putExtra(
                 PhonePlayerIntent.EXTRA_SEEKBAR_STYLE,
-                call.argument<String>("seekbarStyle") ?: "normal",
+                call.argument<String>("seekbarStyle") ?: "wavy",
             )
             i.putExtra(PhonePlayerIntent.EXTRA_PORTRAIT_VIDEO_EDGE_TO_EDGE,
                 call.argument<Boolean>("portraitVideoEdgeToEdge") ?: false)

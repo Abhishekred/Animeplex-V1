@@ -18,11 +18,11 @@ void main() {
     if (dir.existsSync()) await dir.delete(recursive: true);
   });
 
-  test('seekbarStyle defaults to normal and safely falls back when closed', () async {
-    expect(PlaybackPrefs().seekbarStyle, PlaybackPrefs.seekbarStyleNormal);
+  test('seekbarStyle defaults to wavy and safely falls back when closed', () async {
+    expect(PlaybackPrefs().seekbarStyle, PlaybackPrefs.seekbarStyleWavy);
 
     await PlaybackPrefs.init();
-    expect(PlaybackPrefs().seekbarStyle, PlaybackPrefs.seekbarStyleNormal);
+    expect(PlaybackPrefs().seekbarStyle, PlaybackPrefs.seekbarStyleWavy);
   });
 
   test('seekbarStyle round-trips wavy and normal and normalizes legacy', () async {
@@ -46,7 +46,15 @@ void main() {
     );
   });
 
-  test('phonePlayerArgs forwards seekbarStyle with normal default', () {
+  test('MegaSkip defaults to 30 and preserves a saved custom duration', () async {
+    await PlaybackPrefs.init();
+    final prefs = PlaybackPrefs();
+    expect(prefs.megaSkipSeconds, 30);
+    await prefs.setMegaSkipSeconds(85);
+    expect(PlaybackPrefs().megaSkipSeconds, 85);
+  });
+
+  test('phonePlayerArgs forwards seekbarStyle with wavy default', () {
     final defaultArgs = phonePlayerArgs(
       title: 'Show',
       episodeLabel: 'Ep 1',
@@ -66,7 +74,8 @@ void main() {
       autoplayNext: true,
       seekSeconds: 10,
     );
-    expect(defaultArgs['seekbarStyle'], PlaybackPrefs.seekbarStyleNormal);
+    expect(defaultArgs['seekbarStyle'], PlaybackPrefs.seekbarStyleWavy);
+    expect(defaultArgs['megaSkipSeconds'], 30);
 
     final normalArgs = phonePlayerArgs(
       title: 'Show',

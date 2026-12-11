@@ -511,7 +511,7 @@ class PhonePlayerActivity : Activity() {
     private var ambientEnabled = true
     private var seekMs = 10_000L
     private var megaSkipEnabled = true
-    private var megaSkipSeconds = 85
+    private var megaSkipSeconds = 30
     private var keepScreenOn = true
     private var subtitlePreference = ""
     private var subtitleScale = 1f
@@ -573,7 +573,7 @@ class PhonePlayerActivity : Activity() {
         controlLayout = PhonePlayerControlLayout.fromJson(intent.getStringExtra(PhonePlayerIntent.EXTRA_CONTROLS))
         adminControlsLocked = intent.getBooleanExtra(PhonePlayerIntent.EXTRA_ADMIN_CONTROLS_LOCKED, false)
         megaSkipEnabled = intent.getBooleanExtra(PhonePlayerIntent.EXTRA_MEGA_SKIP, true)
-        megaSkipSeconds = intent.getIntExtra(PhonePlayerIntent.EXTRA_MEGA_SKIP_SECONDS, 85).coerceIn(5, 180)
+        megaSkipSeconds = intent.getIntExtra(PhonePlayerIntent.EXTRA_MEGA_SKIP_SECONDS, 30).coerceIn(5, 180)
         keepScreenOn = intent.getBooleanExtra(PhonePlayerIntent.EXTRA_KEEP_SCREEN_ON, true)
         autoPipEnabled = intent.getBooleanExtra(PhonePlayerIntent.EXTRA_AUTO_PIP, false)
         inAppMiniPlayerEnabled = intent.getBooleanExtra(PhonePlayerIntent.EXTRA_IN_APP_MINI_PLAYER, true)
@@ -760,7 +760,7 @@ class PhonePlayerActivity : Activity() {
         styleNextUpCard()
         ambientEnabled = intent.getBooleanExtra(PhonePlayerIntent.EXTRA_AMBIENT_ENABLED, true)
         val seekbarStyleExtra = intent.getStringExtra(PhonePlayerIntent.EXTRA_SEEKBAR_STYLE)
-        wavySeekbar = seekbarStyleExtra == "wavy"
+        wavySeekbar = (seekbarStyleExtra ?: "wavy") == "wavy"
         seekMs = (intent.getIntExtra(PhonePlayerIntent.EXTRA_SEEK_SECONDS, 10) * 1000L)
             .coerceAtLeast(1_000L)
         subtitlePreference = intent.getStringExtra(PhonePlayerIntent.EXTRA_SUB_PREFERENCE).orEmpty()

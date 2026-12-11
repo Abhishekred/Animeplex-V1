@@ -101,6 +101,8 @@ jobs:
 
       - name: Test Yuki backend privacy and authorization
         run: node --test cloudflare/animeplex-yuki/security.test.mjs
+      - name: Test playback defaults and user overrides
+        run: flutter test test/core/playback/seekbar_style_pref_test.dart test/features/player/phone_playback_launch_test.dart
       - name: Test assistant movie title matching
         run: flutter test test/features/assistant/yuki_title_test.dart
 
