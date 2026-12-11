@@ -523,6 +523,29 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                         YukiService.instance?.deliverMovie()
                         result.success(null)
                     }
+                    "installDownloadedModel" -> {
+                        val profile = call.argument<String>("profile") ?: error("Missing profile")
+                        val path = call.argument<String>("path") ?: error("Missing download")
+                        val hash = call.argument<String>("sha256") ?: error("Missing checksum")
+                        val bytes = call.argument<Number>("bytes")?.toLong() ?: error("Missing size")
+                        require(prefs.getString("profile", "") == profile) { "Profile changed" }
+                        executor.execute {
+                            try {
+                                val file = YukiModelInstaller.install(applicationContext, path, hash, bytes)
+                                runOnUiThread {
+                                    if (isDestroyed || prefs.getString("profile", "") != profile) {
+                                        result.error("profile_changed", "Profile changed", null)
+                                    } else {
+                                        prefs.edit().putString("model/" + profile, Uri.fromFile(file).toString()).apply()
+                                        YukiService.instance?.reloadModel()
+                                        result.success(null)
+                                    }
+                                }
+                            } catch (_: Exception) {
+                                runOnUiThread { result.error("model_invalid", "Unable to install verified Yuki model", null) }
+                            }
+                        }
+                    }
                     "model" -> {
                         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                             type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE)

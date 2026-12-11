@@ -19,6 +19,7 @@ import '../../core/zmode/zmode_ids.dart';
 import '../player/episode_player_route.dart';
 import '../player/player_screen.dart';
 import 'yuki_audio.dart';
+import 'yuki_model_download.dart';
 import 'yuki_title.dart';
 
 class YukiButton extends StatefulWidget {
@@ -205,13 +206,21 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
         mainAxisSize: MainAxisSize.min, children: [
           TextFormField(initialValue: name, maxLength: 30, decoration: const InputDecoration(labelText: 'साथी का नाम'),
             onChanged: (v) => edited = v.trim()),
-          TextButton(onPressed: () => Navigator.pop(ctx, 'model'), child: const Text('VRM अवतार चुनें')),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'model'), child: const Text('Select Yuki')),
+          TextButton.icon(onPressed: () => Navigator.pop(ctx, 'download'),
+            icon: const Icon(Icons.download_rounded), label: const Text('Download Yuki')),
           const Text('यूकी स्क्रीन पर दिखेगी। टैप करके बातचीत शुरू करें। आवाज़ पहचान के लिए फ़ोन का speech service इस्तेमाल होता है। उपलब्ध होने पर ऑफ़लाइन पहचान, अन्यथा फ़ोन की ऑनलाइन voice typing सेवा इस्तेमाल हो सकती है। केवल पहचाना गया टेक्स्ट यूकी के AI को जाता है।'),
         ]), actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, 'disable'), child: const Text('बंद करें')),
           FilledButton(onPressed: () => Navigator.pop(ctx, 'enable'), child: const Text('चालू करें')),
         ]));
     if (!mounted || action == null || scope != profile) return;
+    if (action == 'download') {
+      await showDialog<void>(context: context, barrierDismissible: false,
+        builder: (_) => YukiModelDownloadDialog(profile: scope,
+          isCurrent: () => mounted && profile == scope && !sl<ViewerProfileStore>().activeProfile.isKids));
+      return;
+    }
     try {
       if (action == 'enable' && !(await Permission.microphone.request()).isGranted) {
         showGlobalSnack('बात करने के लिए माइक्रोफ़ोन की अनुमति चाहिए।');

@@ -56,6 +56,16 @@ class AdminControlsSync {
     }
   }
 
+  static Future<Object?> fetchYukiModel(CancelToken cancelToken) async {
+    final response = await _client.get<List<dynamic>>(_base,
+      queryParameters: {'id': 'eq.true', 'select': 'yuki_model'},
+      cancelToken: cancelToken,
+      options: Options(headers: const {'apikey': _publicKey, 'Accept': 'application/json'},
+        sendTimeout: const Duration(seconds: 10), receiveTimeout: const Duration(seconds: 15)));
+    final rows = response.data;
+    return rows != null && rows.isNotEmpty && rows.first is Map ? (rows.first as Map)['yuki_model'] : null;
+  }
+
   /// Reject malformed/unknown control IDs before they can reach native Android.
   /// The app's sanitiser also guarantees that pinned More stays accessible.
   static PlayerControlsConfig? validatedLayout(Object? raw) {
