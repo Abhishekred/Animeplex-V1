@@ -274,6 +274,28 @@ async function handleDiagnostics(env,account,command){
  const recorded=await recordDiagnostic(env,account,command==='feedback good'?'feedback_good':'feedback_bad');
  return memoryReply(recorded?'Feedback received. You can also tell me how you would prefer the answer.':'Feedback could not be saved. Please try again.');
 }
+
+function userReportCommand(text){
+ const t=String(text??'').trim();
+ if(/^report (?:info|delete)$/i.test(t))return {op:t.toLowerCase().endsWith('info')?'info':'delete'};
+ const m=t.match(/^share report:\s*([\s\S]+)$/i);
+ return m?{op:'share',excerpt:m[1].trim()}:null;
+}
+async function handleUserReport(env,account,cmd){
+ if(cmd.op==='info')return memoryReply('To ask an authorized support admin to review a problematic reply, type share report: followed by only the selected excerpt. This explicitly shares that text for up to 30 days. Never include personal details, passwords, or other people’s private information. Type report delete to remove your submitted reports. No automatic transcript collection.');
+ if(!account||!env.MEMORY)return memoryReply('Sign in to submit or delete a support report.');
+ const db=env.MEMORY;
+ if(cmd.op==='delete'){
+  await db.prepare('DELETE FROM yuki_user_reports WHERE account_id=?').bind(account).run();
+  return memoryReply('Your submitted support reports were deleted.');
+ }
+ const text=cmd.excerpt;
+ if(!text||text.length>500||privateFact.test(text)||responseContainsSecret({reply:text},env)||/\b(?:phone|mobile|address|medical|diagnosis|religion|sexual|political|passport|aadhaar|dob|birthday)\b|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\d{5,}/i.test(text))return memoryReply('Please share a short excerpt (up to 500 characters) without credentials, personal or sensitive details.');
+ const result=await db.prepare("INSERT INTO yuki_user_reports(account_id,excerpt) SELECT ?,? WHERE (SELECT COUNT(*) FROM yuki_user_reports WHERE account_id=? AND created_at>=unixepoch()-30*86400)<10").bind(account,text,account).run();
+ if(!result.meta?.changes)return memoryReply('Report limit reached. Delete old reports before submitting more.');
+ return memoryReply('Your selected excerpt has been shared with authorized support admins for review. Type report delete to remove it.');
+}
+
 function diagnosticsResponse(body,status=200){
  return Response.json(body,{status,headers:{'Cache-Control':'no-store','Access-Control-Allow-Origin':diagnosticOrigin,'Vary':'Origin'}});
 }
@@ -298,9 +320,17 @@ async function adminDiagnostics(request,env){
   const roles=await roleResponse.json();
   if(!Array.isArray(roles)||!roles.some(r=>r.is_active===true&&['owner','admin'].includes(r.role)))return diagnosticsResponse({error:'Forbidden'},403);
   const raw=await request.text();if(raw.length>1024)return diagnosticsResponse({error:'Invalid request'},400);
-  const {accountId:target}=JSON.parse(raw);
+  const {accountId:target,view}=JSON.parse(raw);
   if(typeof target!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target))return diagnosticsResponse({error:'Invalid account'},400);
   const db=env.MEMORY;
+  if(view==='reports'){
+   const batch=await db.batch([
+    db.prepare("DELETE FROM yuki_user_reports WHERE created_at<unixepoch()-30*86400"),
+    db.prepare('INSERT INTO yuki_diagnostics_audit(actor_id,target_id) VALUES(?,?)').bind(actor,target),
+    db.prepare("SELECT id,excerpt,created_at FROM yuki_user_reports WHERE account_id=? AND created_at>=unixepoch()-30*86400 ORDER BY created_at DESC LIMIT 10").bind(target)
+   ]);
+   return diagnosticsResponse({reports:(batch[2].results||[]).filter(row=>!responseContainsSecret({reply:row.excerpt},env))});
+  }
   const consent=await db.prepare('SELECT enabled FROM yuki_diagnostics_consent WHERE account_id=?').bind(target).first();
   if(consent?.enabled!==1)return diagnosticsResponse({available:false,counts:[]});
   const batch=await db.batch([
@@ -316,7 +346,7 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if(path==='/admin/diagnostics')return adminDiagnostics(request,env);
-    if (request.method === 'GET' && path === '/health') return Response.json({ok:true,transcription:true,brain:6,memory:!!env.MEMORY,automaticMemory:!!env.MEMORY},{headers:{'Cache-Control':'no-store'}});
+    if (request.method === 'GET' && path === '/health') return Response.json({ok:true,transcription:true,brain:7,memory:!!env.MEMORY,automaticMemory:!!env.MEMORY},{headers:{'Cache-Control':'no-store'}});
     if (request.method !== 'POST' || !['/chat','/transcribe'].includes(path)) return fail(404, 'Not found');
     try {
     if (!(await env.IP_LIMIT.limit({key: request.headers.get('CF-Connecting-IP') || 'guest'})).success) return fail(429, 'Please try again shortly');
@@ -389,6 +419,8 @@ export default {
     if (!Array.isArray(messages) || !messages.length || messages.length > 24 ||
         !messages.every(m => m && ['user','assistant'].includes(m.role) && typeof m.content === 'string' && m.content.length <= 4000) ||
         messages.at(-1).role !== 'user') return fail(400, 'Invalid conversation');
+    const userReport=userReportCommand(messages.at(-1).content);
+    if(userReport)return Response.json(await handleUserReport(env,data.clientVersion===3?account:null,userReport),{headers:{'Cache-Control':'no-store'}});
     const command=diagnosticCommand(messages.at(-1).content);
     if(command)return Response.json(await handleDiagnostics(env,data.clientVersion===3?account:null,command),{headers:{'Cache-Control':'no-store'}});
     let memory={facts:[],response:null};

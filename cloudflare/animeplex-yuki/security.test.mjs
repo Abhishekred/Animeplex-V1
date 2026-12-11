@@ -16,7 +16,7 @@ function adminRequest(authToken,site=origin){
 }
 test('health version and no sensitive configuration',async()=>{
  const res=await worker.fetch(new Request('https://example.test/health'),environment('hello'));
- const data=await res.json(); assert.equal(data.brain,6);assert.equal(res.headers.get('cache-control'),'no-store');assert.deepEqual(Object.keys(data).sort(),['automaticMemory','brain','memory','ok','transcription']);
+ const data=await res.json(); assert.equal(data.brain,7);assert.equal(res.headers.get('cache-control'),'no-store');assert.deepEqual(Object.keys(data).sort(),['automaticMemory','brain','memory','ok','transcription']);
 });
 test('ordinary chat is preserved',async()=>{const r=await worker.fetch(chat('hello'),environment('Hello there'));assert.equal(r.status,200);assert.match((await r.json()).reply,/Hello there/);});
 test('credentials in model reply are blocked',async()=>{const r=await worker.fetch(chat('hello'),environment('password: example123456'));assert.doesNotMatch((await r.json()).reply,/example123456/);});
@@ -39,4 +39,18 @@ test('admin role, consent and audit fail closed',async(t)=>{
   consent=true;auditFails=true;r=await worker.fetch(adminRequest('fake'),env);assert.equal(r.status,503);
   auditFails=false;r=await worker.fetch(adminRequest('fake'),env);assert.equal(r.status,200);assert.deepEqual(await r.json(),{available:true,counts:[{kind:'chat',hits:3}]});assert.equal(audited,1);
  }finally{globalThis.fetch=realFetch;}
+});
+
+test('report sharing requires an explicit command and signed-in account',async()=>{
+ let r=await worker.fetch(chat('report info'),environment('no'));assert.match((await r.json()).reply,/explicitly shares/);
+ r=await worker.fetch(chat('share report: example reply'),environment('no'));assert.match((await r.json()).reply,/Sign in/);
+});
+test('all structured model output fields are checked for configured secrets',async()=>{
+ const secret='synthetic-secret-example';
+ for(const field of ['reply','title','genre','reactions']){
+  const payload={action:'other',reply:'hello',emotion:'neutral',title:''};
+  if(field==='reactions'){payload.reply=secret;payload.reactions=[{emotion:'neutral',text:secret}];}else payload[field]=secret;
+  const env=environment('no',{ELEVENLABS_API_KEY:secret,AI:{run:async()=>({response:JSON.stringify(payload)})}});
+  const res=await worker.fetch(chat('hello'),env);assert.doesNotMatch(JSON.stringify(await res.json()),/synthetic-secret-example/);
+ }
 });
