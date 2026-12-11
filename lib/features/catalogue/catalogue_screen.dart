@@ -1,6 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+
+import '../../core/ui/liquid_nav_glass.dart';
+import '../../core/ui/nav_prefs.dart';
 
 import '../../core/di/injector.dart';
 import '../../core/admin/catalogue_ui_config.dart';
@@ -217,18 +221,32 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
 
   void seeAllSeries() {
     final items = List<CuratedTitle>.of(series);
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (pageContext) => Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(backgroundColor: const Color(0xffe50914), foregroundColor: Colors.white,
-        title: Text(ui.seriesCount ? 'Web Series (${items.length})' : 'Web Series')),
-      body: SafeArea(child: GridView.builder(
-        padding: const EdgeInsets.all(10),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: 214),
-        itemCount: items.length,
-        itemBuilder: (_, i) => CatalogueTile(title: items[i], height: 170, showRating: true,
-          onTap: () => Navigator.of(pageContext).push(DetailScreen.route(items[i].item))),
-      )),
-    )));
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => CatalogueSeeAllSeriesPage(items: items),
+    ));
+  }
+
+  Widget _seeAllButton() {
+    if (!ui.glassBottom) {
+      return TextButton(onPressed: seeAllSeries,
+        child: const Text('See All', style: TextStyle(color: Colors.white)));
+    }
+    return Padding(
+      padding: const EdgeInsets.only(left: 8),
+      child: GlassButton(
+        icon: const Row(mainAxisSize: MainAxisSize.min, children: [
+          Text('See All', style: TextStyle(color: Colors.white, fontSize: 13)),
+          Icon(Icons.chevron_right_rounded, color: Colors.white, size: 18),
+        ]),
+        label: 'See All Web Series',
+        onTap: seeAllSeries,
+        width: 100,
+        height: 40,
+        quality: _catalogueGlassQuality,
+        settings: liquidNavGlassSettings(0, glassVisibility: 0),
+        isStationary: true,
+      ),
+    );
   }
 
   Widget heading(String name) => SliverToBoxAdapter(
@@ -240,7 +258,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
               Expanded(child: Text(name == 'Web Series' && ui.seriesCount ? '$name (${series.length})' : name,
                 style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 24, letterSpacing: .5))),
               if (name == 'Web Series' && ui.seriesSeeAll)
-                TextButton(onPressed: seeAllSeries, child: const Text('See All', style: TextStyle(color: Colors.white))),
+                _seeAllButton(),
             ]),
     ),
   );
@@ -518,4 +536,117 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       ),
     );
   }
+}
+
+
+GlassQuality get _catalogueGlassQuality => sl.isRegistered<NavPrefs>()
+    ? sl<NavPrefs>().glassQuality
+    : NavPrefs.defaultGlassQuality;
+
+/// Standalone series grid keeps its own back and scroll-to-top controls.
+/// The existing remote glass switch styles this page as well as Catalogue Home.
+class CatalogueSeeAllSeriesPage extends StatefulWidget {
+  const CatalogueSeeAllSeriesPage({super.key, required this.items});
+  final List<CuratedTitle> items;
+
+  @override
+  State<CatalogueSeeAllSeriesPage> createState() => _CatalogueSeeAllSeriesPageState();
+}
+
+class _CatalogueSeeAllSeriesPageState extends State<CatalogueSeeAllSeriesPage> {
+  final _scroll = ScrollController();
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(AdminControlsSync.refresh());
+    _poll = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        unawaited(AdminControlsSync.refresh());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _top() {
+    if (_scroll.hasClients) {
+      unawaited(_scroll.animateTo(0, duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<CatalogueUiConfig>(
+    valueListenable: CatalogueUiConfig.current,
+    builder: (context, ui, _) {
+      final glass = ui.glassBottom;
+      final settings = liquidNavGlassSettings(0, glassVisibility: 0);
+      return Scaffold(
+        backgroundColor: Colors.black,
+        extendBody: glass,
+        appBar: AppBar(
+          backgroundColor: const Color(0xffe50914),
+          foregroundColor: Colors.white,
+          title: Text(ui.seriesCount ? 'Web Series (${widget.items.length})' : 'Web Series'),
+        ),
+        body: SafeArea(
+          bottom: !glass,
+          child: GridView.builder(
+            controller: _scroll,
+            padding: EdgeInsets.fromLTRB(10, 10, 10,
+              glass ? 96 + MediaQuery.viewPaddingOf(context).bottom : 10),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3, crossAxisSpacing: 12, mainAxisSpacing: 12,
+              mainAxisExtent: 214),
+            itemCount: widget.items.length,
+            itemBuilder: (_, i) => CatalogueTile(
+              title: widget.items[i], height: 170, showRating: true,
+              onTap: () => Navigator.of(context).push(
+                DetailScreen.route(widget.items[i].item)),
+            ),
+          ),
+        ),
+        bottomNavigationBar: glass ? SafeArea(
+          top: false,
+          minimum: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: Row(children: [
+            Expanded(child: LayoutBuilder(builder: (context, constraints) =>
+              GlassButton(
+                icon: const Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.arrow_back_rounded, color: Colors.white, size: 22),
+                  SizedBox(width: 8),
+                  Text('Catalogue', style: TextStyle(color: Colors.white)),
+                ]),
+                label: 'Back to Catalogue',
+                onTap: () { Navigator.of(context).maybePop(); },
+                width: constraints.maxWidth,
+                height: 56,
+                quality: _catalogueGlassQuality,
+                settings: settings,
+                isStationary: true,
+              ),
+            )),
+            const SizedBox(width: 8),
+            GlassButton(
+              icon: const Icon(Icons.vertical_align_top_rounded, color: Colors.white),
+              label: 'Scroll to top',
+              onTap: _top,
+              width: 56,
+              height: 56,
+              quality: _catalogueGlassQuality,
+              settings: settings,
+              isStationary: true,
+            ),
+          ]),
+        ) : null,
+      );
+    },
+  );
 }
