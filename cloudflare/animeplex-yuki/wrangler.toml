@@ -13,3 +13,8 @@ name = "USER_LIMIT"
 namespace_id = "14731"
 simple = { limit = 20, period = 60 }
 # Set ELEVENLABS_API_KEY as a Worker secret to enable the selected voice.
+
+[[d1_databases]]
+binding = "MEMORY"
+database_name = "animeplex-yuki-memory"
+database_id = "78119ef0-cbc1-4e55-9d06-e83bf616572d"
