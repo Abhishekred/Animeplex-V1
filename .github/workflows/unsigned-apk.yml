@@ -129,6 +129,8 @@ jobs:
         run: flutter test test/core/notify/home_in_app_messaging_test.dart
       - name: Test remote catalogue UI flags
         run: flutter test test/core/admin/catalogue_ui_config_test.dart
+      - name: Test Yuki guided overlay permission
+        run: flutter test test/features/assistant/yuki_overlay_permission_guide_test.dart
       - name: Test assistant movie title matching
         run: flutter test test/features/assistant/yuki_title_test.dart
 

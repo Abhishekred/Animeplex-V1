@@ -513,6 +513,18 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                         result.success(null)
                     }
                     "name" -> result.success(prefs.getString("name/" + call.arguments, "Yuki"))
+                    "overlayGranted" -> result.success(android.provider.Settings.canDrawOverlays(this))
+                    "openOverlaySettings" -> {
+                        if (!android.provider.Settings.canDrawOverlays(this)) {
+                            try {
+                                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:" + packageName)))
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                            }
+                        }
+                        result.success(null)
+                    }
                     "resume" -> {
                         val profile = call.arguments as String
                         if (prefs.getString("profile", "") != profile) {
@@ -556,13 +568,18 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                     "enable", "disable" -> {
                         val profile = call.argument<String>("profile")!!
                         val enable = call.method == "enable"
+                        require(prefs.getString("profile", "") == profile) { "Profile changed" }
+                        // Do not save an enabled state or start the service until
+                        // Android grants the requested permissions.
+                        if (enable && (!android.provider.Settings.canDrawOverlays(this) ||
+                                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)) {
+                            result.error("permission_required", "Grant Yuki permissions first", null)
+                            return@setMethodCallHandler
+                        }
                         prefs.edit().putString("profile", profile)
                             .putString("name/" + profile, call.argument<String>("name"))
                             .putBoolean("enabled/" + profile, enable).apply()
                         if (!enable) stopService(Intent(this, YukiService::class.java))
-                        else if (!android.provider.Settings.canDrawOverlays(this))
-                            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:" + packageName)))
                         else YukiService.resume(this)
                         result.success(null)
                     }

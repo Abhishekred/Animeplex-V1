@@ -20,6 +20,7 @@ import '../player/episode_player_route.dart';
 import '../player/player_screen.dart';
 import 'yuki_audio.dart';
 import 'yuki_model_download.dart';
+import 'yuki_overlay_permission_guide.dart';
 import 'yuki_title.dart';
 
 class YukiButton extends StatefulWidget {
@@ -222,11 +223,30 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
       return;
     }
     try {
-      if (action == 'enable' && !(await Permission.microphone.request()).isGranted) {
-        showGlobalSnack('बात करने के लिए माइक्रोफ़ोन की अनुमति चाहिए।');
-        return;
+      if (action == 'enable') {
+        // Ask only when the corresponding Android permission is missing.
+        if (!await Permission.microphone.isGranted &&
+            !(await Permission.microphone.request()).isGranted) {
+          if (mounted) showGlobalSnack('यूकी की voice service के लिए माइक्रोफ़ोन की अनुमति चाहिए।');
+          return;
+        }
+        if (!mounted || scope != profile || sl<ViewerProfileStore>().activeProfile.isKids) return;
+        final granted = await channel.invokeMethod<bool>('overlayGranted') == true;
+        if (!mounted || scope != profile) return;
+        if (!granted) {
+          final allowed = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => YukiOverlayPermissionGuide(
+              checkPermission: () async => await channel.invokeMethod<bool>('overlayGranted') == true,
+              openSettings: () => channel.invokeMethod<void>('openOverlaySettings'),
+              isCurrent: () => mounted && scope == profile && !sl<ViewerProfileStore>().activeProfile.isKids,
+            ),
+          );
+          if (allowed != true) return;
+        }
       }
-      if (!mounted || scope != profile) return;
+      if (!mounted || scope != profile || sl<ViewerProfileStore>().activeProfile.isKids) return;
       final message = await channel.invokeMethod<String>(action, {
         'name': edited.isEmpty ? 'Yuki' : edited, 'profile': scope,
       });
