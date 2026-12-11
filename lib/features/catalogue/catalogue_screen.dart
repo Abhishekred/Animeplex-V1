@@ -233,18 +233,13 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     }
     return Padding(
       padding: const EdgeInsets.only(left: 8),
-      child: GlassButton(
-        icon: const Row(mainAxisSize: MainAxisSize.min, children: [
-          Text('See All', style: TextStyle(color: Colors.white, fontSize: 13)),
-          Icon(Icons.chevron_right_rounded, color: Colors.white, size: 18),
-        ]),
-        label: 'See All Web Series',
+      child: _CatalogueGlassAction(
+        label: 'See All',
+        icon: Icons.chevron_right_rounded,
         onTap: seeAllSeries,
-        width: 100,
+        highlighted: true,
+        width: 104,
         height: 40,
-        quality: _catalogueGlassQuality,
-        settings: liquidNavGlassSettings(0, glassVisibility: 0),
-        isStationary: true,
       ),
     );
   }
@@ -587,7 +582,6 @@ class _CatalogueSeeAllSeriesPageState extends State<CatalogueSeeAllSeriesPage> {
     valueListenable: CatalogueUiConfig.current,
     builder: (context, ui, _) {
       final glass = ui.glassBottom;
-      final settings = liquidNavGlassSettings(0, glassVisibility: 0);
       return Scaffold(
         backgroundColor: Colors.black,
         extendBody: glass,
@@ -618,35 +612,142 @@ class _CatalogueSeeAllSeriesPageState extends State<CatalogueSeeAllSeriesPage> {
           minimum: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           child: Row(children: [
             Expanded(child: LayoutBuilder(builder: (context, constraints) =>
-              GlassButton(
-                icon: const Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.arrow_back_rounded, color: Colors.white, size: 22),
-                  SizedBox(width: 8),
-                  Text('Catalogue', style: TextStyle(color: Colors.white)),
-                ]),
-                label: 'Back to Catalogue',
+              _CatalogueGlassAction(
+                label: 'Return to Home',
+                icon: Icons.arrow_back_rounded,
+                iconFirst: true,
                 onTap: () { Navigator.of(context).maybePop(); },
                 width: constraints.maxWidth,
-                height: 56,
-                quality: _catalogueGlassQuality,
-                settings: settings,
-                isStationary: true,
+                height: 54,
               ),
             )),
             const SizedBox(width: 8),
-            GlassButton(
-              icon: const Icon(Icons.vertical_align_top_rounded, color: Colors.white),
+            _CatalogueGlassAction(
               label: 'Scroll to top',
+              icon: Icons.vertical_align_top_rounded,
+              iconOnly: true,
               onTap: _top,
-              width: 56,
-              height: 56,
-              quality: _catalogueGlassQuality,
-              settings: settings,
-              isStationary: true,
+              width: 54,
+              height: 54,
             ),
           ]),
         ) : null,
       );
     },
   );
+}
+
+
+/// Rounded-square glass actions avoid the distorted, stretched oval lens
+/// produced by the previous wide GlassButton. Motion is disabled on request.
+class _CatalogueGlassAction extends StatefulWidget {
+  const _CatalogueGlassAction({
+    required this.label, required this.icon, required this.onTap,
+    required this.width, required this.height,
+    this.highlighted = false, this.iconFirst = false, this.iconOnly = false,
+  });
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  final double width, height;
+  final bool highlighted, iconFirst, iconOnly;
+
+  @override
+  State<_CatalogueGlassAction> createState() => _CatalogueGlassActionState();
+}
+
+class _CatalogueGlassActionState extends State<_CatalogueGlassAction>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _motion = AnimationController(
+    vsync: this, duration: const Duration(milliseconds: 1800),
+  );
+  bool _pressed = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.highlighted && !MediaQuery.disableAnimationsOf(context)) {
+      if (!_motion.isAnimating) _motion.repeat(reverse: true);
+    } else {
+      _motion.stop();
+      _motion.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(widget.highlighted ? 15 : 18);
+    final icon = Icon(widget.icon, color: Colors.white, size: 20);
+    final text = Text(widget.label, overflow: TextOverflow.ellipsis,
+      style: TextStyle(color: Colors.white, fontSize: widget.highlighted ? 13 : 15,
+        fontWeight: FontWeight.w600));
+    return Semantics(
+      button: true,
+      label: widget.label,
+      child: AnimatedBuilder(
+        animation: _motion,
+        builder: (context, _) {
+          final glow = widget.highlighted ? _motion.value : 0.0;
+          return AnimatedScale(
+            scale: _pressed ? .95 : 1,
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero : const Duration(milliseconds: 160),
+            child: ClipRRect(
+              borderRadius: radius,
+              child: Stack(children: [
+                // Keep the existing liquid-glass renderer underneath the
+                // rounded edge and interactive highlight, not an opaque fill.
+                GlassButton(
+                  icon: widget.iconOnly ? icon : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: widget.iconFirst
+                        ? [icon, const SizedBox(width: 8), text]
+                        : [text, icon],
+                  ),
+                  label: widget.label,
+                  onTap: widget.onTap,
+                  width: widget.width,
+                  height: widget.height,
+                  quality: _catalogueGlassQuality,
+                  settings: liquidNavGlassSettings(0, glassVisibility: 0),
+                  isStationary: true,
+                ),
+                Positioned.fill(child: IgnorePointer(child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: radius,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Colors.white.withValues(alpha: .04 + glow * .12),
+                        Colors.transparent],
+                    ),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: .23 + glow * .40),
+                      width: widget.highlighted ? 1.3 : 1,
+                    ),
+                  ),
+                ))),
+                Positioned.fill(child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: radius,
+                    excludeFromSemantics: true,
+                    onHighlightChanged: (value) => setState(() => _pressed = value),
+                    onTap: widget.onTap,
+                  ),
+                )),
+              ]),
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
