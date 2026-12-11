@@ -6,6 +6,7 @@ on:
       - updated
       - Ai
       - Ai2
+      - NewAi
     paths-ignore:
       - 'android/app/src/main/assets/yuki/avatar.js'
       - '.github/workflows/yuki-runtime.yml'
