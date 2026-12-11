@@ -30,7 +30,7 @@ test('admin role, consent and audit fail closed',async(t)=>{
  const realFetch=globalThis.fetch;
  let role={role:'viewer',is_active:true},consent=false,auditFails=false,audited=0;
  globalThis.fetch=async url=>String(url).includes('/auth/v1/user')?Response.json({id:'22222222-2222-4222-8222-222222222222'}):Response.json([role]);
- const db={prepare(sql){return {bind(){return {sql,first:async()=>({enabled:consent?1:0})}}}},async batch(stmts){if(auditFails)throw Error('test audit error');assert.ok(stmts.some(s=>s.sql.includes('INSERT INTO yuki_diagnostics_audit')));audited++;return [{},{},{results:[{kind:'chat',hits:3}]}]}};
+ const db={prepare(sql){return {bind(){return {sql,first:async()=>({enabled:consent?1:0})}}}},async batch(stmts){if(auditFails)throw Error('test audit error');assert.ok(stmts.some(s=>s.sql?.includes('INSERT INTO yuki_diagnostics_audit')));audited++;return [{},{},{results:[{kind:'chat',hits:3}]}]}};
  try{
   const env=environment('no',{MEMORY:db});
   let r=await worker.fetch(adminRequest('fake'),env);assert.equal(r.status,403);
