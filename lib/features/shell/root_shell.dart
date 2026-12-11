@@ -31,6 +31,7 @@ import '../../core/mode/content_mode.dart';
 import '../../core/mode/content_mode_cubit.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/ui/liquid_nav_glass.dart';
+import '../../core/admin/catalogue_ui_config.dart';
 import '../../core/zmode/zmode_prefs.dart';
 import '../../l10n/ui_strings.dart';
 import '../../l10n/l10n.dart';
@@ -567,11 +568,14 @@ class _RootShellState extends State<RootShell>
               _selectedTab,
               dockHiddenBySection,
               HomeCataloguePrefs.revision,
+              CatalogueUiConfig.current,
             ]),
             builder: (context, _) {
               // Slide the dock away only when a Settings section is open AND the
               // Profile tab is showing — every other tab keeps its dock.
               final hide = dockHiddenBySection.value && _tab == DockTab.profile;
+              final remoteGlass = _tab == DockTab.home && HomeCataloguePrefs.curatedSelected && CatalogueUiConfig.current.value.glassBottom;
+              final effectiveStyle = remoteGlass ? NavBarStyle.liquid : _navPrefs.style;
               final modesEnabled =
                   ZModePrefs.enabled &&
                   !(HomeCataloguePrefs.stremioSelected &&
@@ -579,7 +583,7 @@ class _RootShellState extends State<RootShell>
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (modesEnabled && _navPrefs.style == NavBarStyle.dock)
+                  if (modesEnabled && effectiveStyle == NavBarStyle.dock)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: BlocBuilder<ContentModeCubit, ContentMode>(
@@ -648,15 +652,15 @@ class _RootShellState extends State<RootShell>
                           valueListenable: dockCollapsedByScroll,
                           builder: (context, collapsed, child) {
                             final tabs = _visibleTabs();
-                            if (_navPrefs.style == NavBarStyle.liquid) {
+                            if (effectiveStyle == NavBarStyle.liquid) {
                               return _LiquidNavDock(
                                 tabs: tabs,
                                 active: _tab,
                                 collapsed: collapsed && !_keepDockExpanded,
-                                glassTint: _navPrefs.glassTint,
-                                glassVisibility: _navPrefs.glassVisibility,
+                                glassTint: remoteGlass ? 0 : _navPrefs.glassTint,
+                                glassVisibility: remoteGlass ? 0 : _navPrefs.glassVisibility,
                                 glassQuality: _navPrefs.glassQuality,
-                                glassBlurEnabled: _navPrefs.glassBlurEnabled,
+                                glassBlurEnabled: remoteGlass || _navPrefs.glassBlurEnabled,
                                 onSelected: _onTabSelected,
                                 movieToggleNext:
                                     HomeCataloguePrefs.catalogueKind ==

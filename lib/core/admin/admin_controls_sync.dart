@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'catalogue_ui_config.dart';
 
 import '../di/injector.dart';
 import '../playback/playback_prefs.dart';
@@ -32,7 +33,7 @@ class AdminControlsSync {
         queryParameters: {
           'id': 'eq.true',
           'select': 'player_controls_enabled,player_controls,allow_player_customization,'
-              'streaming_region_enabled,streaming_region,allow_region_customization',
+              'streaming_region_enabled,streaming_region,allow_region_customization,catalogue_ui',
         },
         options: Options(
           headers: const {
@@ -73,6 +74,7 @@ class AdminControlsSync {
   }
 
   static Future<void> applyPublicConfig(Map<String, dynamic> row) async {
+    CatalogueUiConfig.apply(row['catalogue_ui']);
     final prefs = sl<PlaybackPrefs>();
     final enabled = row['player_controls_enabled'] == true;
     final layout = validatedLayout(row['player_controls']);

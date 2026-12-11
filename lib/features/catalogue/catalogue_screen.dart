@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/di/injector.dart';
+import '../../core/admin/catalogue_ui_config.dart';
+import '../../core/admin/admin_controls_sync.dart';
 import '../../core/repository/curated_catalogue.dart';
 import '../detail/detail_screen.dart';
 import 'catalogue_art.dart';
@@ -26,6 +28,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   final search = TextEditingController();
   final focus = FocusNode();
   Timer? debounce;
+  Timer? _uiPoll;
+  CatalogueUiConfig get ui => CatalogueUiConfig.current.value;
+  void _uiChanged() { if (mounted) setState(() {}); }
   List<CuratedTitle> series = [], trending = [], movies = [], matches = [];
   List<String> platforms = [];
   String? platform;
@@ -43,12 +48,20 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   void initState() {
     super.initState();
     scroll.addListener(nearEnd);
+    CatalogueUiConfig.current.addListener(_uiChanged);
+    _uiPoll = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        unawaited(AdminControlsSync.refresh());
+      }
+    });
     reload();
   }
 
   @override
   void dispose() {
     debounce?.cancel();
+    _uiPoll?.cancel();
+    CatalogueUiConfig.current.removeListener(_uiChanged);
     focus.dispose();
     search.dispose();
     scroll.dispose();
@@ -56,6 +69,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   }
 
   Future<void> reload() async {
+    unawaited(AdminControlsSync.refresh(force: true));
     final version = ++generation;
     setState(() {
       loading = true;
@@ -201,20 +215,33 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     Navigator.of(context).push(DetailScreen.route(title.item));
   }
 
+  void seeAllSeries() {
+    final items = List<CuratedTitle>.of(series);
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (pageContext) => Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(backgroundColor: const Color(0xffe50914), foregroundColor: Colors.white,
+        title: Text(ui.seriesCount ? 'Web Series (${items.length})' : 'Web Series')),
+      body: SafeArea(child: GridView.builder(
+        padding: const EdgeInsets.all(10),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: 214),
+        itemCount: items.length,
+        itemBuilder: (_, i) => CatalogueTile(title: items[i], height: 170, showRating: true,
+          onTap: () => Navigator.of(pageContext).push(DetailScreen.route(items[i].item))),
+      )),
+    )));
+  }
+
   Widget heading(String name) => SliverToBoxAdapter(
     child: Padding(
       padding: const EdgeInsets.fromLTRB(10, 12, 10, 5),
       child: name == 'Trending'
           ? const CatalogueFireHeading()
-          : Text(
-              name,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-                fontSize: 24,
-                letterSpacing: .5,
-              ),
-            ),
+          : Row(children: [
+              Expanded(child: Text(name == 'Web Series' && ui.seriesCount ? '$name (${series.length})' : name,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 24, letterSpacing: .5))),
+              if (name == 'Web Series' && ui.seriesSeeAll)
+                TextButton(onPressed: seeAllSeries, child: const Text('See All', style: TextStyle(color: Colors.white))),
+            ]),
     ),
   );
 
@@ -380,7 +407,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
                             heading('Web Series'),
                             rail(series, hero: false),
                           ],
-                          if (trending.isNotEmpty) ...[
+                          if (ui.showTrending && trending.isNotEmpty) ...[
                             heading('Trending'),
                             rail(trending, hero: true),
                           ],
@@ -392,8 +419,8 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
                               ),
                               sliver: SliverGrid.builder(
                                 gridDelegate:
-                                    const SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: 3,
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: ui.movieColumns,
                                       crossAxisSpacing: 12,
                                       mainAxisSpacing: 12,
                                       mainAxisExtent: 214,
