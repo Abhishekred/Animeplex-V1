@@ -385,6 +385,12 @@ internal class YukiOverlay(
             focusComposer()
         }
         careBar.addView(memory)
+        panel.addView(pill("Privacy & memory help") {
+            android.app.AlertDialog.Builder(ctx).setTitle("Yuki privacy").setMessage("Online chat uses cloud AI processing. Avoid sharing passwords, tokens or sensitive details. Local chat history and account memory are separate. Type show memory, memory off, or clear memory to manage account memory. Optional automatic preferences: memory auto on / off. Optional security counts: diagnostics info / on / off. Diagnostics do not store chat text or audio.").setPositiveButton("OK",null).create().apply {
+                window?.setType(if(android.os.Build.VERSION.SDK_INT>=26) android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else android.view.WindowManager.LayoutParams.TYPE_PHONE)
+                show()
+            }
+        })
         careBar.addView(pill("Clear chat") { entries.clear(); prefs.edit().remove("history/$scope").apply(); column?.removeAllViews(); focusComposer() })
         val character=pill("Character: "+petName(petKind)) { chooseAvatar() }
         characterChip=character

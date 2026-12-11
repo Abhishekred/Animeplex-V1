@@ -99,6 +99,8 @@ jobs:
       - name: Fetch Flutter dependencies
         run: flutter pub get
 
+      - name: Test Yuki backend privacy and authorization
+        run: node --test cloudflare/animeplex-yuki/security.test.mjs
       - name: Test assistant movie title matching
         run: flutter test test/features/assistant/yuki_title_test.dart
 
