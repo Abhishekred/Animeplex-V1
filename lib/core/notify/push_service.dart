@@ -6,6 +6,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import '../announce/announcement.dart';
 import '../di/injector.dart';
 import 'notification_service.dart';
+import 'push_web_link.dart';
 
 /// Firebase Cloud Messaging — broadcast a custom notification to every user for
 /// free (FCM is $0 on all Firebase plans, unmetered).
@@ -63,17 +64,23 @@ class PushService {
       if (n != null) {
         NotificationService.instance.showMessage(
           id: m.hashCode & 0x7fffffff,
-          title: n.title ?? 'Zangetsu',
+          title: n.title ?? 'AnimePlex',
           body: n.body ?? '',
-          imageUrl: n.android?.imageUrl,
+          imageUrl: notificationWebUri(n.android?.imageUrl ?? m.data['image'])?.toString(),
+          payload: pushLinkPayload(m.data['url'] ?? m.data['link']),
         );
       }
       _record(m);
     });
     // Tapped from the tray (background), or launched by a tap while killed.
-    FirebaseMessaging.onMessageOpenedApp.listen(_record);
+    FirebaseMessaging.onMessageOpenedApp.listen(_open);
     final initial = await fm.getInitialMessage();
-    if (initial != null) _record(initial);
+    if (initial != null) _open(initial);
+  }
+
+  void _open(RemoteMessage m) {
+    _record(m);
+    unawaited(openPushWebLink(m.data['url'] ?? m.data['link']));
   }
 
   /// Persist a received message to the in-app Notifications list. Idempotent
@@ -85,20 +92,16 @@ class PushService {
       final store = sl<AnnouncementStore>();
       final id = 'push_${m.messageId ?? m.hashCode}';
       if (store.has(id)) return;
-      final rawLink = m.data['url'] ?? m.data['link'];
-      final link = rawLink is String &&
-              (rawLink.startsWith('http://') || rawLink.startsWith('https://'))
-          ? rawLink
-          : null;
+      final link = notificationWebUri(m.data['url'] ?? m.data['link'])?.toString();
       unawaited(store.saveNew(
         Announcement(
           id: id,
-          title: n.title ?? 'Zangetsu',
+          title: n.title ?? 'AnimePlex',
           body: n.body ?? '',
           actionLabel: link != null ? 'Open' : null,
           actionUrl: link,
           date: _today(m.sentTime),
-          imageUrl: n.android?.imageUrl,
+          imageUrl: notificationWebUri(n.android?.imageUrl ?? m.data['image'])?.toString(),
         ),
         m.sentTime?.millisecondsSinceEpoch ??
             DateTime.now().millisecondsSinceEpoch,

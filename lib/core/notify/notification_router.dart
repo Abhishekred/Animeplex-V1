@@ -5,6 +5,7 @@ import '../mode/content_mode.dart';
 import '../models/provider_info.dart';
 import '../ui/global_messenger.dart';
 import 'subscription_store.dart';
+import 'push_web_link.dart';
 
 /// Open the Detail screen for the show a new-episode/chapter alert points to.
 /// [payload] is "sourceId|url" (split on the FIRST '|' — a url may contain one).
@@ -12,6 +13,10 @@ import 'subscription_store.dart';
 /// renders immediately; it then re-fetches by sourceId+url anyway.
 Future<void> openShowFromNotification(String? payload) async {
   if (payload == null) return;
+  if (payload.startsWith(pushLinkPrefix)) {
+    await openPushWebLink(payload.substring(pushLinkPrefix.length));
+    return;
+  }
   final i = payload.indexOf('|');
   if (i < 0) return;
   final sourceId = payload.substring(0, i);
