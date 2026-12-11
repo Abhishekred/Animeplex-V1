@@ -198,6 +198,7 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
   }
 
   Future<void> _settings() async {
+    if (sl<ViewerProfileStore>().activeProfile.isKids) return;
     final scope = profile;
     final name = await channel.invokeMethod<String>('name', scope) ?? 'Yuki';
     if (!mounted) return;
@@ -244,6 +245,17 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
             ),
           );
           if (allowed != true) return;
+        }
+        if (!mounted || scope != profile || sl<ViewerProfileStore>().activeProfile.isKids) return;
+        // A readable selected model is enough, including a manually chosen VRM.
+        // Never enable a placeholder avatar when automatic installation fails.
+        final hasModel = await channel.invokeMethod<bool>('selectedModelAvailable', {'profile': scope}) == true;
+        if (!mounted || scope != profile || sl<ViewerProfileStore>().activeProfile.isKids) return;
+        if (!hasModel) {
+          final installed = await showDialog<bool>(context: context, barrierDismissible: false,
+            builder: (_) => YukiModelDownloadDialog(profile: scope, autoFinish: true,
+              isCurrent: () => mounted && scope == profile && !sl<ViewerProfileStore>().activeProfile.isKids));
+          if (installed != true) return;
         }
       }
       if (!mounted || scope != profile || sl<ViewerProfileStore>().activeProfile.isKids) return;

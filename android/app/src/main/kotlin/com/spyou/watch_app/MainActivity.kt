@@ -513,6 +513,25 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                         result.success(null)
                     }
                     "name" -> result.success(prefs.getString("name/" + call.arguments, "Yuki"))
+                    "selectedModelAvailable" -> {
+                        val profile = call.argument<String>("profile") ?: error("Missing profile")
+                        require(prefs.getString("profile", "") == profile) { "Profile changed" }
+                        val selected = prefs.getString("model/" + profile, null)
+                        executor.execute {
+                            val readable = selected != null && runCatching {
+                                contentResolver.openInputStream(Uri.parse(selected))?.use { input ->
+                                    val header = ByteArray(12)
+                                    java.io.DataInputStream(input).readFully(header)
+                                    val b = java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                                    b.int == 0x46546c67 && b.int == 2 && b.int >= 20
+                                } ?: false
+                            }.getOrDefault(false)
+                            runOnUiThread {
+                                result.success(!isDestroyed && prefs.getString("profile", "") == profile &&
+                                    prefs.getString("model/" + profile, null) == selected && readable)
+                            }
+                        }
+                    }
                     "overlayGranted" -> result.success(android.provider.Settings.canDrawOverlays(this))
                     "openOverlaySettings" -> {
                         if (!android.provider.Settings.canDrawOverlays(this)) {

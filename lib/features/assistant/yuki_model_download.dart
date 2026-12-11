@@ -28,7 +28,8 @@ class YukiModelManifest {
 }
 
 class YukiModelDownloadDialog extends StatefulWidget {
-  const YukiModelDownloadDialog({super.key, required this.profile, required this.isCurrent});
+  const YukiModelDownloadDialog({super.key, required this.profile, required this.isCurrent, this.autoFinish = false});
+  final bool autoFinish;
   final String profile;
   final bool Function() isCurrent;
   @override
@@ -112,7 +113,13 @@ class _YukiModelDownloadDialogState extends State<YukiModelDownloadDialog> {
       await _channel.invokeMethod<void>('installDownloadedModel', {
         'profile': widget.profile, 'path': file.path, 'sha256': manifest.hash, 'bytes': manifest.bytes,
       });
-      if (mounted && widget.isCurrent()) setState(() => _done = true);
+      if (mounted && widget.isCurrent()) {
+        setState(() => _done = true);
+        if (widget.autoFinish) {
+          await Future<void>.delayed(MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero : const Duration(milliseconds: 450));
+        }
+      }
     } catch (error) {
       if (mounted && !cancel.isCancelled) {
         setState(() => _error = error is FormatException ? error.message.toString() : 'Download failed. Please retry.');
@@ -121,7 +128,17 @@ class _YukiModelDownloadDialogState extends State<YukiModelDownloadDialog> {
       if (sink != null) { try { await sink.close(); } catch (_) {} }
       if (pending != null) { try { await pending.delete(); } catch (_) {} }
       dio.close(force: true);
-      if (mounted) setState(() { _busy = false; _installing = false; });
+      if (mounted) {
+        setState(() { _busy = false; _installing = false; });
+        if (_done && widget.autoFinish && widget.isCurrent()) {
+          // PopScope must first rebuild with canPop=true after installation.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+              Navigator.of(context).pop(widget.isCurrent());
+            }
+          });
+        }
+      }
     }
   }
 
@@ -153,7 +170,7 @@ class _YukiModelDownloadDialogState extends State<YukiModelDownloadDialog> {
       ]),
       actions: [
         if (_error != null && !_busy) TextButton(onPressed: _download, child: const Text('Retry')),
-        TextButton(onPressed: _installing ? null : () { _cancel?.cancel(); Navigator.of(context).pop(); },
+        TextButton(onPressed: _installing ? null : () { _cancel?.cancel(); Navigator.of(context).pop(_done); },
           child: Text(_done || !_busy ? 'Close' : 'Cancel')),
       ],
     ));

@@ -21,7 +21,20 @@ class YukiOverlayPermissionGuide extends StatefulWidget {
 }
 
 class _YukiOverlayPermissionGuideState extends State<YukiOverlayPermissionGuide>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1050));
+  int _demoStep = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pulse.stop();
+      _pulse.value = 0;
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat(reverse: true);
+    }
+  }
   bool _checking = false;
   bool _opened = false;
   bool _granted = false;
@@ -38,6 +51,7 @@ class _YukiOverlayPermissionGuideState extends State<YukiOverlayPermissionGuide>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _pulse.dispose();
     super.dispose();
   }
 
@@ -126,7 +140,7 @@ class _YukiOverlayPermissionGuideState extends State<YukiOverlayPermissionGuide>
           )),
           const SizedBox(height: 16),
           if (_granted)
-            const Center(child: Text('Permission granted. Starting Yuki…'))
+            const Center(child: Text('Permission granted. Preparing Yuki…'))
           else ...[
             const Text('To keep Yuki visible on your home screen and other apps, Android needs permission to display over other apps.'),
             const SizedBox(height: 14),
@@ -134,14 +148,67 @@ class _YukiOverlayPermissionGuideState extends State<YukiOverlayPermissionGuide>
             const _GuideStep(number: '2', text: 'Select AnimePlex if an app list opens.'),
             const _GuideStep(number: '3', text: 'Turn on Allow display over other apps, then return to AnimePlex.'),
             const SizedBox(height: 10),
+            // Clearly labelled practice preview: not a real Android setting.
+            // No overlay, accessibility service or simulated system touches.
+            Text('Practice preview • not Android Settings',
+              style: Theme.of(context).textTheme.labelSmall),
+            const SizedBox(height: 8),
             Container(
-              decoration: BoxDecoration(color: colors.surfaceContainerHighest, borderRadius: BorderRadius.circular(14)),
+              decoration: BoxDecoration(color: colors.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(14)),
               padding: const EdgeInsets.all(12),
-              child: Row(children: [
-                const Expanded(child: Text('Allow display over other apps\nExample in Android Settings')),
-                Icon(Icons.toggle_on_rounded, size: 40, color: colors.primary),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text(_demoStep == 0 ? 'Display over other apps' : 'AnimePlex',
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 12),
+                if (_demoStep == 0) ...[
+                  const _DimmedDemoRow(label: 'Other apps'),
+                  const SizedBox(height: 5),
+                ],
+                AnimatedBuilder(animation: _pulse, builder: (context, _) {
+                  final glow = _pulse.value;
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colors.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: colors.primary, width: 2 + glow),
+                      boxShadow: [BoxShadow(color: colors.primary.withValues(alpha: .12 + .22 * glow),
+                        blurRadius: 7 + 8 * glow)],
+                    ),
+                    child: Material(color: Colors.transparent, child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => setState(() => _demoStep = (_demoStep + 1) % 3),
+                      child: Padding(padding: const EdgeInsets.all(10), child: Row(children: [
+                        if (_demoStep == 0)
+                          Icon(Icons.apps_rounded, color: colors.primary),
+                        if (_demoStep == 0) const SizedBox(width: 8),
+                        Expanded(child: Text(_demoStep == 0 ? 'AnimePlex' :
+                          'Allow display over other apps',
+                          style: const TextStyle(fontWeight: FontWeight.w600))),
+                        const SizedBox(width: 4),
+                        if (_demoStep != 0)
+                          Icon(_demoStep == 2 ? Icons.toggle_on_rounded : Icons.toggle_off_rounded,
+                            size: 38, color: _demoStep == 2 ? colors.primary : colors.onSurfaceVariant),
+                        Transform.translate(offset: Offset(0, -3 * glow),
+                          child: Icon(Icons.touch_app_rounded, color: colors.primary, size: 25)),
+                      ])),
+                    )),
+                  );
+                }),
+                if (_demoStep == 0) ...[
+                  const SizedBox(height: 5),
+                  const _DimmedDemoRow(label: 'Other apps'),
+                ],
+                const SizedBox(height: 8),
+                Text(_demoStep == 0 ? 'Tap AnimePlex' : _demoStep == 1
+                    ? 'Tap the switch to turn it ON' : 'Now press Back to return to AnimePlex',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colors.primary, fontWeight: FontWeight.w600)),
               ]),
             ),
+            const SizedBox(height: 8),
+            const Text('After granting permission, press Back until you return here. '
+              'Yuki will download automatically if needed, or open your saved avatar.'),
             const SizedBox(height: 10),
             const Text('Yuki uses a foreground voice service with a system notification while enabled. You can turn Yuki off at any time.'),
             if (_message != null) ...[
@@ -176,5 +243,19 @@ class _GuideStep extends StatelessWidget {
       const SizedBox(width: 10),
       Expanded(child: Text(text)),
     ]),
+  );
+}
+
+class _DimmedDemoRow extends StatelessWidget {
+  const _DimmedDemoRow({required this.label});
+  final String label;
+  @override
+  Widget build(BuildContext context) => Opacity(
+    opacity: .28,
+    child: Padding(padding: const EdgeInsets.all(6), child: Row(children: [
+      const Icon(Icons.apps_outlined, size: 18),
+      const SizedBox(width: 10),
+      Text(label),
+    ])),
   );
 }

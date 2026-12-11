@@ -7,7 +7,8 @@ void main() {
     bool granted = false;
     int opened = 0;
     bool? result;
-    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) =>
+    await tester.pumpWidget(MaterialApp(builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(disableAnimations: true), child: child!), home: Builder(builder: (context) =>
       Scaffold(body: TextButton(onPressed: () async {
         result = await showDialog<bool>(context: context, builder: (_) =>
           YukiOverlayPermissionGuide(
