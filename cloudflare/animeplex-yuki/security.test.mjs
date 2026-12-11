@@ -16,7 +16,7 @@ function adminRequest(authToken,site=origin){
 }
 test('health version and no sensitive configuration',async()=>{
  const res=await worker.fetch(new Request('https://example.test/health'),environment('hello'));
- const data=await res.json(); assert.equal(data.brain,7);assert.equal(res.headers.get('cache-control'),'no-store');assert.deepEqual(Object.keys(data).sort(),['automaticMemory','brain','memory','ok','transcription']);
+ const data=await res.json(); assert.equal(data.brain,8);assert.equal(res.headers.get('cache-control'),'no-store');assert.deepEqual(Object.keys(data).sort(),['automaticMemory','brain','memory','ok','transcription']);
 });
 test('ordinary chat is preserved',async()=>{const r=await worker.fetch(chat('hello'),environment('Hello there'));assert.equal(r.status,200);assert.match((await r.json()).reply,/Hello there/);});
 test('credentials in model reply are blocked',async()=>{const r=await worker.fetch(chat('hello'),environment('password: example123456'));assert.doesNotMatch((await r.json()).reply,/example123456/);});
@@ -53,4 +53,39 @@ test('all structured model output fields are checked for configured secrets',asy
   const env=environment('no',{ELEVENLABS_API_KEY:secret,AI:{run:async()=>({response:JSON.stringify(payload)})}});
   const res=await worker.fetch(chat('hello'),env);assert.doesNotMatch(JSON.stringify(await res.json()),/synthetic-secret-example/);
  }
+});
+
+test('configured secrets never enter the provider conversation payload',async()=>{
+ const secret='synthetic-config-value';
+ let observed='';
+ const env=environment('hello',{ELEVENLABS_API_KEY:secret,AI:{run:async(model,payload)=>{observed=JSON.stringify(payload);return {response:JSON.stringify({action:'other',reply:'hello',emotion:'neutral',title:''})};}}});
+ const r=await worker.fetch(chat('hello '+secret+' password: example123456'),env);
+ assert.equal(r.status,200);assert.ok(observed);assert.doesNotMatch(observed,/synthetic-config-value|example123456/);
+});
+test('zero-width characters do not defeat secret filtering',async()=>{
+ const secret='synthetic-example-value';
+ const r=await worker.fetch(chat('hello'),environment('synthetic-\u200bexample-value',{ELEVENLABS_API_KEY:secret}));
+ assert.doesNotMatch((await r.json()).reply,/synthetic/);
+});
+test('user-submitted support report lifecycle and account isolation',async()=>{
+ const original=globalThis.fetch;let member={role:'admin',is_active:true},auditFails=false;
+ const accounts={A:'11111111-1111-4111-8111-111111111111',B:'22222222-2222-4222-8222-222222222222',ADMIN:'33333333-3333-4333-8333-333333333333'};
+ const rows=new Map();let audited=0;
+ globalThis.fetch=async(url,options)=>{if(String(url).includes('/auth/v1/user')){const id=accounts[options.headers.Authorization.slice(7)];return id?Response.json({id}):Response.json({}, {status:401});}return Response.json([member]);};
+ const db={prepare(sql){const make=args=>({sql,args,async run(){if(sql.includes('INSERT INTO yuki_user_reports')){const [id,excerpt]=args,l=rows.get(id)||[];if(l.length>=10)return {meta:{changes:0}};l.push({id:l.length+1,excerpt,created_at:1,account_id:id});rows.set(id,l);return {meta:{changes:1}};}if(sql.includes('DELETE FROM yuki_user_reports WHERE account_id'))rows.delete(args[0]);return {meta:{changes:1}};}});return {...make([]),bind:(...args)=>make(args)}},async batch(stmts){if(auditFails)throw Error('audit unavailable');assert.ok(stmts[1].sql.includes('INSERT INTO yuki_diagnostics_audit'));audited++;return [{},{},{results:rows.get(stmts[2].args[0])||[]}];}};
+ const env=environment('ordinary reply',{MEMORY:db});
+ const send=(token,content)=>worker.fetch(new Request('https://example.test/chat',{method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify({clientVersion:3,messages:[{role:'user',content}]})}),env);
+ const review=(id,token='ADMIN')=>worker.fetch(new Request('https://example.test/admin/diagnostics',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+token},body:JSON.stringify({accountId:id,view:'reports'})}),env);
+ try{
+  await send('A','share report: incorrect episode title');assert.equal(rows.get(accounts.A).length,1);
+  await send('A','share report: password example123456');assert.equal(rows.get(accounts.A).length,1);
+  const report=await review(accounts.A);assert.equal(report.status,200);assert.deepEqual(Object.keys((await report.json()).reports[0]).sort(),['created_at','excerpt','id']);
+  assert.deepEqual((await (await review(accounts.B)).json()).reports,[]);
+  member={role:'viewer',is_active:true};assert.equal((await review(accounts.A,'B')).status,403);
+  member={role:'admin',is_active:false};assert.equal((await review(accounts.A)).status,403);
+  member={role:'admin',is_active:true};auditFails=true;assert.equal((await review(accounts.A)).status,503);auditFails=false;
+  for(let i=0;i<12;i++)await send('A','share report: test '+i);
+  assert.equal(rows.get(accounts.A).length,10);
+  await send('A','report delete');assert.deepEqual((await (await review(accounts.A)).json()).reports,[]);assert.equal(audited,3);
+ }finally{globalThis.fetch=original;}
 });

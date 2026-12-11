@@ -386,7 +386,7 @@ internal class YukiOverlay(
         }
         careBar.addView(memory)
         panel.addView(pill("Privacy & memory help") {
-            android.app.AlertDialog.Builder(ctx).setTitle("Yuki privacy").setMessage("Online chat uses cloud AI processing. Avoid sharing passwords, tokens or sensitive details. Local chat history and account memory are separate. Type show memory, memory off, or clear memory to manage account memory. Optional automatic preferences: memory auto on / off. Optional security counts: diagnostics info / on / off. Diagnostics do not store chat text or audio.").setPositiveButton("OK",null).create().apply {
+            android.app.AlertDialog.Builder(ctx).setTitle("Yuki privacy").setMessage("Online chat uses cloud AI processing. Avoid sharing passwords, tokens or sensitive details. Local chat history and account memory are separate. Type show memory, memory off, or clear memory to manage account memory. Optional automatic preferences: memory auto on / off. Optional security counts: diagnostics info / on / off. Diagnostics do not store chat text or audio. To explicitly share a selected problematic reply with authorized support admins, type report info. Use share report: followed by a short non-sensitive excerpt. Use report delete to remove your reports.").setPositiveButton("OK",null).create().apply {
                 window?.setType(if(android.os.Build.VERSION.SDK_INT>=26) android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else android.view.WindowManager.LayoutParams.TYPE_PHONE)
                 show()
             }
