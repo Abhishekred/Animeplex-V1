@@ -238,9 +238,81 @@ async function classify(env,messages,clientVersion=1,facts=[]) {
   } catch {return {action:'other',title:'',reply:replyFor.other};}
 }
 
+
+const diagnosticsKinds=new Set(['chat','credential_block','feedback_good','feedback_bad']);
+const diagnosticOrigin='https://animeplex-admin-control.vercel.app';
+const diagnosticCommand=text=>{
+ const t=String(text??'').trim().toLowerCase().replace(/[.!?]+$/,'');
+ return ['diagnostics info','diagnostics on','diagnostics off','feedback good','feedback bad'].includes(t)?t:null;
+};
+async function recordDiagnostic(env,account,kind){
+ if(!account||!env.MEMORY||!diagnosticsKinds.has(kind))return;
+ try{
+  const db=env.MEMORY;
+  await db.batch([
+    db.prepare("DELETE FROM yuki_diagnostics_daily WHERE day < date('now','-29 days')"),
+    db.prepare("INSERT INTO yuki_diagnostics_daily(account_id,day,kind,hits) SELECT ?,date('now'),?,1 WHERE EXISTS (SELECT 1 FROM yuki_diagnostics_consent WHERE account_id=? AND enabled=1) ON CONFLICT(account_id,day,kind) DO UPDATE SET hits=hits+1").bind(account,kind,account)
+  ]);
+ }catch{report('diagnostic_write_unavailable',503);}
+}
+async function handleDiagnostics(env,account,command){
+ if(command==='diagnostics info')return memoryReply('Optional diagnostics: type diagnostics on to share daily chat counts, blocked credential-output counts and your good/bad feedback counts with authorized AnimePlex admins for troubleshooting. No chat text, voice, passwords or tokens are saved by diagnostics. Counts are available for 30 days. Admin access is audited. Type diagnostics off to stop sharing and remove saved counts.');
+ if(!account||!env.MEMORY)return memoryReply('Please sign in to use optional account diagnostics.');
+ const db=env.MEMORY;
+ if(command==='diagnostics on'||command==='diagnostics off'){
+  const enabled=command==='diagnostics on'?1:0;
+  const stmts=[db.prepare('INSERT INTO yuki_diagnostics_consent(account_id,enabled) VALUES(?,?) ON CONFLICT(account_id) DO UPDATE SET enabled=excluded.enabled').bind(account,enabled)];
+  if(!enabled)stmts.push(db.prepare('DELETE FROM yuki_diagnostics_daily WHERE account_id=?').bind(account));
+  await db.batch(stmts);
+  return memoryReply(enabled?'Optional diagnostics enabled. Only daily counts are shared, not your chats. Turn them off anytime with diagnostics off.':'Optional diagnostics disabled and saved counts removed.');
+ }
+ const consent=await db.prepare('SELECT enabled FROM yuki_diagnostics_consent WHERE account_id=?').bind(account).first();
+ if(consent?.enabled!==1)return memoryReply('Feedback counters are optional. Type diagnostics info to learn about sharing, or diagnostics on to enable.');
+ await recordDiagnostic(env,account,command==='feedback good'?'feedback_good':'feedback_bad');
+ return memoryReply('Feedback received. You can also tell me how you would prefer the answer.');
+}
+function diagnosticsResponse(body,status=200){
+ return Response.json(body,{status,headers:{'Cache-Control':'no-store','Access-Control-Allow-Origin':diagnosticOrigin,'Vary':'Origin'}});
+}
+async function adminDiagnostics(request,env){
+ if(request.headers.get('Origin')!==diagnosticOrigin)return fail(403,'Forbidden');
+ if(request.method==='OPTIONS')return new Response(null,{status:204,headers:{'Access-Control-Allow-Origin':diagnosticOrigin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'authorization, content-type','Vary':'Origin'}});
+ if(request.method!=='POST'||!env.MEMORY)return diagnosticsResponse({error:'Unavailable'},503);
+ try{
+  if(!(await env.IP_LIMIT.limit({key:request.headers.get('CF-Connecting-IP')||'guest'})).success)return diagnosticsResponse({error:'Try again shortly'},429);
+  const header=request.headers.get('Authorization');
+  if(!header?.startsWith('Bearer '))return diagnosticsResponse({error:'Sign in required'},401);
+  const headers={Authorization:header,apikey:publicKey};
+  const u=await fetch(auth,{headers});
+  if(!u.ok)return diagnosticsResponse({error:'Sign in required'},401);
+  const {id:actor}=await u.json();
+  if(typeof actor!=='string'||!actor)return diagnosticsResponse({error:'Sign in required'},401);
+  if(!(await env.USER_LIMIT.limit({key:actor})).success)return diagnosticsResponse({error:'Try again shortly'},429);
+  const roleURL=new URL(auth);roleURL.pathname='/rest/v1/admin_members';
+  roleURL.searchParams.set('select','role,is_active');roleURL.searchParams.set('user_id','eq.'+actor);
+  const roleResponse=await fetch(roleURL.toString(),{headers});
+  if(!roleResponse.ok)return diagnosticsResponse({error:'Forbidden'},403);
+  const roles=await roleResponse.json();
+  if(!Array.isArray(roles)||!roles.some(r=>r.is_active===true&&['owner','admin'].includes(r.role)))return diagnosticsResponse({error:'Forbidden'},403);
+  const raw=await request.text();if(raw.length>1024)return diagnosticsResponse({error:'Invalid request'},400);
+  const {accountId:target}=JSON.parse(raw);
+  if(typeof target!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target))return diagnosticsResponse({error:'Invalid account'},400);
+  const db=env.MEMORY;
+  const consent=await db.prepare('SELECT enabled FROM yuki_diagnostics_consent WHERE account_id=?').bind(target).first();
+  if(consent?.enabled!==1)return diagnosticsResponse({available:false,counts:[]});
+  const batch=await db.batch([
+   db.prepare("DELETE FROM yuki_diagnostics_audit WHERE created_at < unixepoch()-90*86400"),
+   db.prepare('INSERT INTO yuki_diagnostics_audit(actor_id,target_id) VALUES(?,?)').bind(actor,target),
+   db.prepare("SELECT kind,SUM(hits) AS hits FROM yuki_diagnostics_daily WHERE account_id=? AND day>=date('now','-29 days') AND EXISTS (SELECT 1 FROM yuki_diagnostics_consent WHERE account_id=? AND enabled=1) GROUP BY kind").bind(target,target)
+  ]);
+  return diagnosticsResponse({available:true,counts:batch[2].results||[]});
+ }catch{report('diagnostic_read_unavailable',503);return diagnosticsResponse({error:'Diagnostics unavailable'},503);}
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+    if(path==='/admin/diagnostics')return adminDiagnostics(request,env);
     if (request.method === 'GET' && path === '/health') return Response.json({ok:true,transcription:true,brain:5,memory:!!env.MEMORY,automaticMemory:!!env.MEMORY},{headers:{'Cache-Control':'no-store'}});
     if (request.method !== 'POST' || !['/chat','/transcribe'].includes(path)) return fail(404, 'Not found');
     try {
@@ -314,10 +386,13 @@ export default {
     if (!Array.isArray(messages) || !messages.length || messages.length > 24 ||
         !messages.every(m => m && ['user','assistant'].includes(m.role) && typeof m.content === 'string' && m.content.length <= 4000) ||
         messages.at(-1).role !== 'user') return fail(400, 'Invalid conversation');
+    const command=diagnosticCommand(messages.at(-1).content);
+    if(command)return Response.json(await handleDiagnostics(env,data.clientVersion===3?account:null,command),{headers:{'Cache-Control':'no-store'}});
     let memory={facts:[],response:null};
     try {memory=await accountMemory(env,data.clientVersion===3?account:null,messages.at(-1).content);} catch {report('memory',503);if(memoryCommand(messages.at(-1).content)) memory.response=memoryReply('Memory service abhi unavailable hai. Koi change confirm nahi hua.');}
     let answer=memory.response||await classify(env,messages,[2,3].includes(data.clientVersion)?2:1,memory.facts);
-    if(responseContainsSecret(answer)){report('credential_output_blocked',422);answer=memoryReply('I cannot display private credentials. Please keep account and access details secure.');}
+    if(responseContainsSecret(answer)){report('credential_output_blocked',422);await recordDiagnostic(env,account,'credential_block');answer=memoryReply('I cannot display private credentials. Please keep account and access details secure.');}
+    await recordDiagnostic(env,account,'chat');
     return Response.json(answer,{headers:{'Cache-Control':'no-store'}});
     } catch (_) {
       report(path === '/transcribe' ? 'transcribe_request' : 'chat_request',503);
