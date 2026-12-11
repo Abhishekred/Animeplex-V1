@@ -717,6 +717,7 @@ class _CatalogueGlassActionState extends State<_CatalogueGlassAction>
                   height: widget.height,
                   quality: _catalogueGlassQuality,
                   settings: liquidNavGlassSettings(0, glassVisibility: 0),
+                  shape: LiquidRoundedSuperellipse(borderRadius: widget.highlighted ? 15 : 18),
                   isStationary: true,
                 ),
                 Positioned.fill(child: IgnorePointer(child: DecoratedBox(
