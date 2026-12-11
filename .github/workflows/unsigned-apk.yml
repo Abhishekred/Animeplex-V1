@@ -32,6 +32,27 @@ jobs:
       - name: Checkout updated branch
         uses: actions/checkout@v4
 
+      - name: Configure AnimePlex Firebase
+        if: github.ref_name == 'NewAi'
+        env:
+          FIREBASE_CONFIG: ${{ secrets.ANIMEPLEX_GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib
+          raw = os.environ.get("FIREBASE_CONFIG", "")
+          if not raw.strip():
+              raise SystemExit("Missing ANIMEPLEX_GOOGLE_SERVICES_JSON repository secret")
+          try:
+              config = json.loads(raw)
+              assert config["project_info"]["project_id"] == "animeplex-7361c"
+              assert any(c["client_info"]["android_client_info"]["package_name"] == "com.animeplex_v1" for c in config["client"])
+          except (ValueError, KeyError, TypeError, AssertionError):
+              raise SystemExit("Invalid Firebase config or project/package mismatch")
+          pathlib.Path("android/app/google-services.json").write_text(raw)
+          print("AnimePlex Firebase configuration validated")
+          PY
+
       - name: Install Java 17
         uses: actions/setup-java@v4
         with:
