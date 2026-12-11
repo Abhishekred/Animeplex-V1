@@ -62,7 +62,31 @@ class YukiService : Service() {
     private var conversationTurns = 0
     private var token: String? = sessionToken
 
-    fun updateToken(value: String?) { token = value }
+    private var overlayScope: String? = null
+    private fun tokenOwner(value: String?): String? {
+        if (value.isNullOrBlank()) return "local"
+        return runCatching {
+            val payload = value.split('.')[1]
+            val decoded = android.util.Base64.decode(payload, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
+            org.json.JSONObject(String(decoded, Charsets.UTF_8)).optString("sub").takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+    private fun sessionMatchesScope(): Boolean {
+        val owner = tokenOwner(token) ?: return false
+        return overlayScope == profile && overlayScope?.substringBefore('/') == owner
+    }
+    fun updateToken(value: String?) {
+        val changed = tokenOwner(token) != tokenOwner(value)
+        token = value
+        if (changed && !sessionMatchesScope()) {
+            cancelCapture()
+            stopAudio()
+            overlay?.close()
+            overlay = null
+            overlayScope = null
+            stopSelf()
+        }
+    }
     private fun stopAudio() { stopVoiceInterrupt(); tts?.stop() }
 
     private var recognizer: SpeechRecognizer? = null
@@ -181,7 +205,8 @@ class YukiService : Service() {
             }
             loadUrl("https://appassets.androidplatform.net/index.html"+if(cachedRuntime!=null) "?runtime=remote" else "")
         }
-        overlay = YukiOverlay(this, avatar, name, profile.orEmpty(),
+        overlayScope = profile.orEmpty()
+        overlay = YukiOverlay(this, avatar, name, overlayScope.orEmpty(),
             { beginConversation() }, ::typed)
 
     }
@@ -486,7 +511,10 @@ class YukiService : Service() {
         } finally { conn.disconnect() }
     }
     private fun chat(words:String, typed:Boolean){
+        if(!sessionMatchesScope()) return
         val access=token
+        val requestOwner=tokenOwner(access)
+        val requestScope=overlayScope
         if(chatting){overlay?.add(false,"एक पल, मैं जवाब दे रही हूँ।");return}
         ui.removeCallbacks(listen)
         cancelCapture()
@@ -505,11 +533,11 @@ class YukiService : Service() {
         chatting=true
         network.execute {
             val result=runCatching {
-                org.json.JSONObject(String(cloud("/chat",org.json.JSONObject().put("clientVersion",2).put("messages",messages),access),Charsets.UTF_8))
+                org.json.JSONObject(String(cloud("/chat",org.json.JSONObject().put("clientVersion",3).put("messages",messages),access),Charsets.UTF_8))
             }.getOrElse { org.json.JSONObject().put("action","other").put("reply","अभी जवाब नहीं दे पा रही हूँ। फिर से कोशिश कीजिए।") }
             ui.post {
                 chatting=false
-                if(!alive) return@post
+                if(!alive || !sessionMatchesScope() || tokenOwner(token)!=requestOwner || overlayScope!=requestScope) return@post
                 val title=result.optString("title").trim().take(120)
                 when(result.optString("action")) {
                     "play" -> if(title.isNotBlank()||result.optBoolean("next")) startMovie(title,result.optString("kind","any"),result.optInt("season").takeIf{it>0},result.optInt("episode").takeIf{it>0},result.optBoolean("next")) else ask(Prompt.TITLE,"कौन सा title देखना है? 😊")
@@ -522,10 +550,10 @@ class YukiService : Service() {
             }
         }
     }
-    private fun typed(words:String):Boolean { if(chatting || movieBusy || catalogBusy)return false; if(speaking) { utterance++; speaking=false; stopAudio() }; cancelCapture(); ui.removeCallbacks(listen); overlay?.add(true,words); handleWords(words,true);return true }
+    private fun typed(words:String):Boolean { if(!sessionMatchesScope())return false; if(chatting || movieBusy || catalogBusy)return false; if(speaking) { utterance++; speaking=false; stopAudio() }; cancelCapture(); ui.removeCallbacks(listen); overlay?.add(true,words); handleWords(words,true);return true }
 
     private fun handleWords(words:String, typed:Boolean) {
-        if(movieBusy || catalogBusy) return
+        if(!sessionMatchesScope() || movieBusy || catalogBusy) return
         var phrase = words.lowercase().trim(' ','.','!','?')
         if (SystemClock.elapsedRealtime() > expires) prompt = Prompt.WAKE
         val aliases = mutableListOf(name.lowercase())

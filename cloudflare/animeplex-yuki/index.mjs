@@ -78,6 +78,8 @@ function moodDemo(last) {
 const memoryReply = reply => ({action:'other',title:'',reply,emotion:'caring',kind:'any',next:false,reactions:[]});
 const memoryCommand = text => {
   const t=text.trim().replace(/^(?:yuki|यूकी|युकी)[,\s:]+/i,'').trim();
+  if(/^(?:memory auto on|automatic memory on|auto memory on|auto memory chalu karo)[.!?।]*$/i.test(t)) return {op:'auto_on'};
+  if(/^(?:memory auto off|automatic memory off|auto memory off|auto memory band karo)[.!?।]*$/i.test(t)) return {op:'auto_off'};
   if(/^(?:memory off|disable memory|memory band karo|memory band kr|मेमोरी बंद करो)[.!?।]*$/i.test(t)) return {op:'off'};
   if(/^(?:memory on|enable memory|memory chalu karo|memory on karo|मेमोरी चालू करो)[.!?।]*$/i.test(t)) return {op:'on'};
   if(/^(?:clear memory|delete all memories|forget everything|sab bhool jao|saari memory delete karo|सारी मेमोरी मिटा दो)[.!?।]*$/i.test(t)) return {op:'clear'};
@@ -89,22 +91,46 @@ const memoryCommand = text => {
   return null;
 };
 const privateFact = /https?:\/\/|(?:password|passcode|api[\s_-]*key|otp|aadhaar|aadhar|credit card|debit card|bank account|secret|token|pin code|पासवर्ड|ओटीपी|आधार|टोकन|एपीआई)|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b\d{6,}\b/i;
+
+function automaticPreference(text) {
+  const t=text.trim().toLowerCase().replace(/[.!?।]+$/,'').trim();
+  const genres={'dark':'dark','action':'action','comedy':'comedy','romance':'romance','fantasy':'fantasy','horror':'horror','thriller':'thriller','sci-fi':'sci-fi','slice of life':'slice of life','mystery':'mystery','adventure':'adventure'};
+  const m=t.match(/^(?:i (?:like|love) (dark|action|comedy|romance|fantasy|horror|thriller|sci-fi|slice of life|mystery|adventure) anime|mujhe (dark|action|comedy|romance|fantasy|horror|thriller|sci-fi|slice of life|mystery|adventure) anime pasand (?:hai|hain|h|he))$/);
+  if(m) return {key:'genre:'+genres[m[1]||m[2]],fact:'Likes '+genres[m[1]||m[2]]+' anime'};
+  const negative=t.match(/^(?:i (?:dislike|do not like|don't like) (dark|action|comedy|romance|fantasy|horror|thriller|sci-fi|slice of life|mystery|adventure) anime|mujhe (dark|action|comedy|romance|fantasy|horror|thriller|sci-fi|slice of life|mystery|adventure) anime pasand (?:nahi|nhi) (?:hai|h|hain))$/);
+  if(negative) return {key:'genre:'+genres[negative[1]||negative[2]],fact:'Dislikes '+genres[negative[1]||negative[2]]+' anime'};
+  const lang=t.match(/^reply in (hindi|hinglish|english)$/);
+  if(lang) return {key:'language',fact:'Prefers replies in '+lang[1]};
+  const lang2=t.match(/^(hindi|hinglish|english) me(?:in)? (?:jawab do|baat karo)$/);
+  if(lang2) return {key:'language',fact:'Prefers replies in '+lang2[1]};
+  if(/^(?:i prefer short answers|short jawab do|chhote jawab do)$/.test(t))return {key:'length',fact:'Prefers short answers'};
+  if(/^(?:i prefer detailed answers|detail me jawab do|detail mein jawab do)$/.test(t))return {key:'length',fact:'Prefers detailed answers'};
+  return null;
+}
+
 async function accountMemory(env,account,last) {
   const cmd=memoryCommand(last);
-  if(!account || !env.MEMORY) return {facts:[],response:cmd?memoryReply('Account memory is unavailable. Sign in with your AnimePlex account and try again.'):null};
+  if(!account || !env.MEMORY) return {facts:[],response:cmd?memoryReply('Account memory needs the latest AnimePlex APK and a signed-in account.'):null};
   const db=env.MEMORY;
-  const setting=await db.prepare('SELECT enabled FROM yuki_memory_settings WHERE account_id=?').bind(account).first();
+  const setting=await db.prepare('SELECT enabled,auto_enabled FROM yuki_memory_settings WHERE account_id=?').bind(account).first();
   const enabled=setting?.enabled!==0;
+  const autoEnabled=setting?.auto_enabled===1;
+  if(cmd?.op==='auto_on'||cmd?.op==='auto_off') {
+    if(cmd.op==='auto_on'&&!enabled)return {facts:[],response:memoryReply('Memory off hai. Pehle memory on likho.')};
+    await db.prepare('INSERT INTO yuki_memory_settings(account_id,enabled,auto_enabled) VALUES(?,1,?) ON CONFLICT(account_id) DO UPDATE SET auto_enabled=excluded.auto_enabled').bind(account,cmd.op==='auto_on'?1:0).run();
+    return {facts:[],response:memoryReply(cmd.op==='auto_on'?'Automatic memory on hai. Sirf supported anime genre, language aur reply-length preferences save hongi.':'Automatic memory off hai. Manual memory ab bhi available hai.')};
+  }
   if(cmd?.op==='on'||cmd?.op==='off') {
-    await db.prepare('INSERT INTO yuki_memory_settings(account_id,enabled) VALUES(?,?) ON CONFLICT(account_id) DO UPDATE SET enabled=excluded.enabled').bind(account,cmd.op==='on'?1:0).run();
+    await db.prepare('INSERT INTO yuki_memory_settings(account_id,enabled) VALUES(?,?) ON CONFLICT(account_id) DO UPDATE SET enabled=excluded.enabled,auto_enabled=CASE WHEN excluded.enabled=0 THEN 0 ELSE auto_enabled END').bind(account,cmd.op==='on'?1:0).run();
     return {facts:[],response:memoryReply(cmd.op==='on'?'Memory on hai. Yaad rakhna: ke baad jo preference batana chaho, likho.':'Memory off hai. Saved facts ab chat mein use nahi honge. Unhe delete karne ke liye clear memory likho.')};
   }
   if(cmd?.op==='clear') {
-    await db.prepare('DELETE FROM yuki_memory WHERE account_id=?').bind(account).run();
+    await db.batch([db.prepare('DELETE FROM yuki_memory WHERE account_id=?').bind(account),db.prepare('DELETE FROM yuki_auto_facts WHERE account_id=?').bind(account)]);
     return {facts:[],response:memoryReply('Is account ki saved Yuki memory clear kar di. Local chat history alag hai.')};
   }
   if(cmd?.op==='forget') {
-    const result=await db.prepare('DELETE FROM yuki_memory WHERE account_id=? AND fact=?').bind(account,cmd.fact).run();
+    const results=await db.batch([db.prepare('DELETE FROM yuki_memory WHERE account_id=? AND fact=?').bind(account,cmd.fact),db.prepare('DELETE FROM yuki_auto_facts WHERE account_id=? AND fact=?').bind(account,cmd.fact)]);
+    const result={meta:{changes:results.reduce((n,r)=>n+(r.meta?.changes||0),0)}};
     return {facts:[],response:memoryReply(result.meta?.changes?'Ye saved memory delete kar di.':'Exact memory nahi mili. Show memory likhkar saved text dekho.')};
   }
   if(cmd?.op==='remember') {
@@ -116,8 +142,13 @@ async function accountMemory(env,account,last) {
     return {facts:[],response:memoryReply(saved?'Is account mein yaad rakh liya.':'Memory save nahi hui. Memory limit 30 facts hai; purani memory delete karke try karo.')};
   }
   if(!enabled&&!cmd)return {facts:[],response:null};
+  if(!cmd && enabled && autoEnabled) {
+    const candidate=automaticPreference(last);
+    if(candidate)await db.prepare('INSERT INTO yuki_auto_facts(account_id,preference_key,fact) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM yuki_memory_settings WHERE account_id=? AND enabled=1 AND auto_enabled=1) ON CONFLICT(account_id,preference_key) DO UPDATE SET fact=excluded.fact').bind(account,candidate.key,candidate.fact,account).run();
+  }
   const rows=await db.prepare('SELECT fact FROM yuki_memory WHERE account_id=? ORDER BY created_at DESC, fact LIMIT 30').bind(account).all();
-  const facts=(rows.results||[]).map(row=>String(row.fact).slice(0,240));
+  const automatic=await db.prepare('SELECT fact FROM yuki_auto_facts WHERE account_id=? ORDER BY preference_key LIMIT 20').bind(account).all();
+  const facts=[...new Set([...(rows.results||[]),...(automatic.results||[])].map(row=>String(row.fact).slice(0,240)))];
   if(cmd?.op==='list')return {facts:[],response:memoryReply(facts.length?'Saved memory:\n'+facts.map(f=>'- '+f).join('\n'):'Abhi koi saved memory nahi hai.')};
   return {facts:enabled?facts:[],response:null};
 }
@@ -193,7 +224,7 @@ async function classify(env,messages,clientVersion=1,facts=[]) {
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
-    if (request.method === 'GET' && path === '/health') return Response.json({ok:true,transcription:true,brain:3,memory:!!env.MEMORY},{headers:{'Cache-Control':'no-store'}});
+    if (request.method === 'GET' && path === '/health') return Response.json({ok:true,transcription:true,brain:4,memory:!!env.MEMORY,automaticMemory:!!env.MEMORY},{headers:{'Cache-Control':'no-store'}});
     if (request.method !== 'POST' || !['/chat','/transcribe'].includes(path)) return fail(404, 'Not found');
     try {
     if (!(await env.IP_LIMIT.limit({key: request.headers.get('CF-Connecting-IP') || 'guest'})).success) return fail(429, 'Please try again shortly');
@@ -267,8 +298,8 @@ export default {
         !messages.every(m => m && ['user','assistant'].includes(m.role) && typeof m.content === 'string' && m.content.length <= 4000) ||
         messages.at(-1).role !== 'user') return fail(400, 'Invalid conversation');
     let memory={facts:[],response:null};
-    try {memory=await accountMemory(env,account,messages.at(-1).content);} catch {report('memory',503);if(memoryCommand(messages.at(-1).content)) memory.response=memoryReply('Memory service abhi unavailable hai. Koi change confirm nahi hua.');}
-    return Response.json(memory.response||await classify(env,messages,data.clientVersion===2?2:1,memory.facts),{headers:{'Cache-Control':'no-store'}});
+    try {memory=await accountMemory(env,data.clientVersion===3?account:null,messages.at(-1).content);} catch {report('memory',503);if(memoryCommand(messages.at(-1).content)) memory.response=memoryReply('Memory service abhi unavailable hai. Koi change confirm nahi hua.');}
+    return Response.json(memory.response||await classify(env,messages,[2,3].includes(data.clientVersion)?2:1,memory.facts),{headers:{'Cache-Control':'no-store'}});
     } catch (_) {
       report(path === '/transcribe' ? 'transcribe_request' : 'chat_request',503);
       return fail(503,'SERVICE_UNAVAILABLE');
