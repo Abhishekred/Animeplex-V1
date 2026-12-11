@@ -1,3 +1,5 @@
+// Adapted from PR #232 by Goutam Bohra (frmewtwo).
+import '../../core/ui/performance_prefs.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -26,6 +28,7 @@ import 'letterbox_detector.dart';
 import '../../core/ui/backdrop_focus.dart';
 import '../../core/ui/image_fade.dart';
 import '../../core/ui/detail_prefs.dart';
+import '../../core/ui/floating_glass_header.dart';
 import '../../core/ui/poster_palette.dart';
 import '../../core/ui/mobile_hero_art.dart';
 import '../player/engine/z_player.dart';
@@ -927,6 +930,14 @@ class _DetailViewState extends State<_DetailView>
   // ── Scroll-driven app-bar title fade. PRESERVED EFFECT — reads the outer
   // NestedScrollView offset (Sozo Read's pattern). The title fades in as the
   // hero scrolls past and STAYS in while the body scrolls. ──────────────────
+  double get _headerScrollProgress {
+    if (!_scrollController.hasClients) return 0;
+    const fadeDistance = 64.0;
+    final collapseOffset = _heroHeight - kToolbarHeight;
+    return (1 - (collapseOffset - _scrollController.offset) / fadeDistance)
+        .clamp(0.0, 1.0);
+  }
+
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final shouldShow =
@@ -1592,6 +1603,13 @@ class _DetailViewState extends State<_DetailView>
         manager: manager,
         ref: ref,
         title: title,
+        nuvioHints: nuvioLinksAvailable ? StremioNuvioHints(
+          tmdbId: detail.tmdbId, imdbId: detail.imdbId, malId: detail.malId,
+          isTv: detail.tmdbIsTv ? true : null,
+          season: episodes[index].season,
+          episode: seasonEpisodeOf(episodes, episodes[index]) ?? episodes[index].number?.toInt(),
+          title: detail.title,
+        ) : null,
         bannerUrl: detail.banner ?? detail.cover,
         bannerHeaders: detail.coverHeaders,
       );
@@ -3031,13 +3049,19 @@ class _DetailViewState extends State<_DetailView>
                 // pushed down with it, so the whole page stretches.
                 expandedHeight: _heroHeight + pull,
                 pinned: true,
-                // iOS-style chip with its own background (no top fade needed).
-                // Padded to sit 14px off the edge, mirroring the top-right
-                // trailer controls.
                 leadingWidth: 62,
-                leading: const Padding(
-                  padding: EdgeInsets.only(left: 14),
-                  child: _DetailBackButton(),
+                leading: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 14),
+                  child: AnimatedBuilder(
+                    animation: _scrollController,
+                    builder: (context, _) {
+                      final progress = _headerScrollProgress;
+                      return FloatingGlassMotion(
+                        scrollProgress: progress,
+                        child: _DetailBackButton(scrollProgress: progress),
+                      );
+                    },
+                  ),
                 ),
                 // Opaque while adaptive colour is on, painted in the same wash as the
                 // body, so the pinned bar hides scrolled content instead of letting
@@ -3123,6 +3147,20 @@ class _DetailViewState extends State<_DetailView>
                         Positioned.fill(
                           child: _HeroFade(
                             tint: ThemeController.adaptiveColour ? _tint : null,
+                          ),
+                        ),
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: AnimatedBuilder(
+                            animation: _scrollController,
+                            builder: (context, _) => FloatingGlassTopScrim(
+                              scrollProgress: _headerScrollProgress,
+                              color: ThemeController.adaptiveColour
+                                  ? (_tint.value ?? AppColors.bg)
+                                  : AppColors.bg,
+                            ),
                           ),
                         ),
                         // Title and genres on the banner. They fade away as the

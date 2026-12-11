@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.3.7+23703
+version: 2.3.8+23804
 
 environment:
   sdk: ^3.11.5
@@ -178,6 +178,7 @@ dependencies:
   firebase_analytics: ^12.4.5
   supabase_flutter: ^2.16.0
   firebase_messaging: ^16.4.3
+  firebase_in_app_messaging: 0.9.2+6
   fluttertoast: ^10.0.0
   dynamic_color: ^2.1.0
   local_auth: ^3.0.2
@@ -244,6 +245,8 @@ flutter:
     - assets/js/lnreader_cheerio.js
     # require()/fetch shims + plugin loader that runs LNReader plugins on top.
     - assets/js/lnreader_harness.js
+    - assets/js/nuvio_harness.js
+    - assets/js/nuvio_cryptojs.js
     # Brand wordmark extracted from the logo (exact lettering) for header/splash.
     - assets/icon/wordmark.png
     # Square app icon — shown on the About screen.

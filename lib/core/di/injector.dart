@@ -1,3 +1,5 @@
+// Adapted from PR #232 by Goutam Bohra (frmewtwo).
+
 import 'package:watch_app/core/notify/notify_sync.dart';
 import 'package:watch_app/core/notify/cs_notify.dart';
 import 'package:watch_app/core/backup/notifications_backup.dart';
@@ -22,6 +24,9 @@ import '../announce/announcement.dart';
 import '../backup/backup_cloud.dart';
 import '../logging/log_report_service.dart';
 import '../mangayomi/mangayomi_manager.dart';
+import '../nuvio/nuvio_bootstrap.dart';
+import '../nuvio/nuvio_manager.dart';
+import '../nuvio/nuvio_runtime.dart';
 import '../announce/announcement_service.dart';
 import '../cache/app_image_cache.dart';
 import '../platform/apple_tv.dart';
@@ -52,6 +57,9 @@ import '../profiles/synced_profile_lock_store.dart';
 import '../profiles/profile_avatar_uploader.dart';
 import '../search/title_suggestion_service.dart';
 import '../ui/animation_prefs.dart';
+import '../ui/glass_prefs.dart';
+import '../profiles/profile_local_data.dart';
+import '../ui/performance_prefs.dart';
 import '../ui/detail_prefs.dart';
 import '../playback/parental_guide_service.dart';
 import '../playback/skip_service.dart';
@@ -335,6 +343,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
         }
       },
       isolateGuestData: () => sl<ViewerProfileStore>().isolateGuestData(),
+      hasLocalData: profileHasLocalData,
     ),
   );
   String currentProfileId() => sl<ViewerProfileStore>().dataProfileId;
@@ -506,6 +515,8 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   await SearchHistory.init();
   sl.registerSingleton<SearchHistory>(SearchHistory());
   await AnimationPrefs.init(); // list/grid reveal toggle (phone/iOS only)
+  await PerformancePrefs.init(); // one-switch low-end mode (default off)
+  await GlassPrefs.init(); // top bar look: liquid glass (default off) + bar mode
   await DetailPrefs.init(); // episode lists open reversed when enabled
   await IncognitoMode.init(); // privacy: pause history/tracking/RPC when on
   await PinnedSources.init(); // favourite sources pinned atop the source picker
@@ -772,7 +783,21 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
             {
               'url': url,
               'method': method,
-              'headers': mergedHeaders.map((k, v) => MapEntry(k, v.toString())),
+              // Android fills in the device UA itself when none is sent and
+              // leaves a plugin's own UA alone (WebNovel serves an unparseable
+              // layout to a mobile UA). So drop OUR default UA unless the
+              // plugin set one.
+              'headers': ({
+                ...mergedHeaders,
+              }..removeWhere(
+                  (k, _) =>
+                      Platform.isAndroid &&
+                      k == 'User-Agent' &&
+                      !pluginHeaders.keys.any(
+                        (p) => p.toLowerCase() == 'user-agent',
+                      ),
+                ))
+                  .map((k, v) => MapEntry(k, v.toString())),
               'body': init['body'] is String
                   ? init['body'] as String
                   : init['body']?.toString(),
@@ -861,6 +886,16 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   sl.registerSingleton<ProviderReposRegistry>(repos);
   sl.registerSingleton<ProviderSettingsRepository>(settings);
   sl.registerSingleton<ProviderRegistry>(registry);
+  final nuvioNetwork = Dio(BaseOptions(
+    connectTimeout: const Duration(seconds: 8),
+    receiveTimeout: const Duration(seconds: 8),
+    sendTimeout: const Duration(seconds: 8),
+  ));
+  final nuvioManager = NuvioManager(
+    dio: nuvioNetwork,
+    profiles: profileSources,
+    platform: isAppleTv ? 'tvos' : Platform.operatingSystem,
+  );
   sl.registerSingleton<BackupService>(
     BackupService(
       SourcesBackup(
@@ -871,9 +906,10 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
         mihon: MihonExtensionService(),
         lnreader: lnrService,
         mangayomi: mangayomiManager,
+        nuvio: nuvioManager,
       ),
       LibraryBackup(),
-      SettingsBackup(),
+      SettingsBackup(currentUserId: currentUserId),
       notifications: NotificationsBackup(
         subscriptions: () => sl<SubscriptionStore>(),
         announcements: () => sl<AnnouncementStore>(),
@@ -882,6 +918,13 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
         onSubscriptionsChanged: CsNotify.sync,
       ),
       stremio: () => sl<StremioBackup>(),
+      nuvio: nuvioManager,
+      nuvioSettingsLayout: (script, uid, settings) =>
+          sl<NuvioRuntime>().settingsLayout(
+            code: script,
+            scraperUid: uid,
+            settings: settings,
+          ),
       authorize: () => (sl<ProfileLockStore>() as SyncedProfileLockStore)
           .requireBackupAccess(),
     ),
@@ -1074,6 +1117,10 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     ),
   );
 
+  sl<ActiveSourceCubit>().onRestored = () {
+    if (sl.isRegistered<HomeCubit>()) sl<HomeCubit>().load();
+  };
+
   // App-wide content mode (anime/manga/novel), persisted, with a separate
   // remembered active source per mode so switching modes never disturbs the
   // anime source pick. Registered right after ActiveSourceCubit since it
@@ -1140,6 +1187,10 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       mangaLangs: mangaLangPrefs,
       animeLangs: animeLangPrefs,
     ),
+  );
+
+  await registerNuvioDependencies(
+    sl, manager: nuvioManager, network: nuvioNetwork, catalogue: dio,
   );
 
   // Z Mode: the catalogue router and its metadata side. Off by default;
@@ -1288,4 +1339,5 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       debugPrint('[cloudstream] deferred load failed (non-fatal): $e\n$st');
     }
   });
+  refreshNuvioAfterBoot(nuvioManager);
 }

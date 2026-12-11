@@ -21,6 +21,8 @@ import 'core/app_config.dart';
 import 'core/app_mode.dart';
 import 'core/boot_network.dart';
 import 'core/di/injector.dart';
+import 'core/ui/glass_prefs.dart';
+import 'core/ui/performance_prefs.dart';
 import 'core/ui/splash_style.dart';
 import 'core/hive/safe_box.dart';
 import 'core/discord/discord_rpc.dart';
@@ -30,6 +32,7 @@ import 'features/auth/auth_connection_screen.dart';
 import 'core/stremio/stremio_sync.dart';
 import 'core/logging/app_logger.dart';
 import 'core/logging/crash_reports.dart';
+import 'core/notify/home_in_app_messaging.dart';
 import 'core/platform/apple_tv.dart';
 import 'core/platform/android_mpv.dart';
 import 'core/platform/trusted_certificates.dart';
@@ -247,6 +250,7 @@ Future<void> main() async {
       // device without Play Services) still boots — analytics just stays off.
       try {
         await Firebase.initializeApp().timeout(const Duration(seconds: 8));
+        await HomeInAppMessaging.suppressAtStartup();
         Analytics.enabled = true;
         // After initializeApp, and only if it worked — a build with no
         // google-services.json has no Firebase to report to.
@@ -662,6 +666,8 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     // The UI font is baked into every AppText getter and into ThemeData, so a
     // change has to rebuild MaterialApp — same as an accent change.
     AppFontPrefs.revision.addListener(_onThemeChanged);
+    PerformancePrefs.revision.addListener(_onThemeChanged);
+    GlassPrefs.revision.addListener(_onThemeChanged);
     LocaleController.revision.addListener(_onLocaleChanged);
     ZModePrefs.revision.addListener(_onStreamKindChanged);
     MetadataProviderPrefs.revision.addListener(_onMetadataProviderChanged);
@@ -675,6 +681,8 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
   void dispose() {
     ThemeController.revision.removeListener(_onThemeChanged);
     AppFontPrefs.revision.removeListener(_onThemeChanged);
+    PerformancePrefs.revision.removeListener(_onThemeChanged);
+    GlassPrefs.revision.removeListener(_onThemeChanged);
     LocaleController.revision.removeListener(_onLocaleChanged);
     ZModePrefs.revision.removeListener(_onStreamKindChanged);
     MetadataProviderPrefs.revision.removeListener(_onMetadataProviderChanged);
@@ -1072,7 +1080,7 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
           ],
         ],
         home: _buildHome(),
-        builder: (_, child) {
+        builder: (context, child) {
           final content = shellFeatures
               ? Stack(
                   children: [
@@ -1143,17 +1151,25 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
                 )
               : (child ?? const SizedBox.shrink());
           final isTv = sl.isRegistered<AppMode>() && sl<AppMode>().isTv;
-          return PosterCardScope(
-            child: AuthConnectionOverlay(
-              phase: _authConnectionPhase,
-              child: isTv
-                  ? TvViewport(child: content)
-                  : (Platform.isAndroid || Platform.isIOS) && shellFeatures
-                  ? InAppMiniPlayerHost(
-                      dockedPlayer: dockedPlayer,
-                      child: NativePlayerFreeze(child: content),
-                    )
-                  : content,
+          return MediaQuery(
+            // Performance mode: anything that honours reduce-motion stops.
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations:
+                  PerformancePrefs.enabled ||
+                  MediaQuery.disableAnimationsOf(context),
+            ),
+            child: PosterCardScope(
+              child: AuthConnectionOverlay(
+                phase: _authConnectionPhase,
+                child: isTv
+                    ? TvViewport(child: content)
+                    : (Platform.isAndroid || Platform.isIOS) && shellFeatures
+                    ? InAppMiniPlayerHost(
+                        dockedPlayer: dockedPlayer,
+                        child: NativePlayerFreeze(child: content),
+                      )
+                    : content,
+              ),
             ),
           );
         },

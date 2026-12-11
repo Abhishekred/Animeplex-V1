@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:spyou_mpv/spyou_mpv.dart' as spyou;
 
+import '../../../core/playback/mpv_renderer.dart';
 import 'z_player.dart';
 
 /// [ZPlayer] on top of the spyou_mpv plugin.
@@ -68,9 +69,10 @@ class SpyouZPlayer implements ZPlayer {
     required bool libass,
     required bool audioOnly,
   }) async {
+    final vo = audioOnly ? 'null' : await mpvRenderer();
     final p = await spyou.MpvPlayer.create(
       options: {
-        'vo': audioOnly ? 'null' : 'gpu-next',
+        'vo': vo,
         'hwdec': 'auto',
         // Same split as before: with styled subtitles mpv draws them, otherwise
         // the app draws plain text itself and mpv must stay quiet.
@@ -331,8 +333,11 @@ class SpyouZPlayer implements ZPlayer {
       _videoConfig = config;
 
   @override
-  Widget buildVideo({required BoxFit fit, bool showEngineSubtitles = false}) =>
-      _SpyouVideo(key: _videoKey, player: this, fit: fit);
+  Widget buildVideo({
+    required BoxFit fit,
+    bool showEngineSubtitles = false,
+    Color fill = const Color(0xFF000000),
+  }) => _SpyouVideo(key: _videoKey, player: this, fit: fit, fill: fill);
 
   // One key per player: fullscreen, the watch page and the mini player each
   // build the video in a different spot. With the key Flutter moves the same
@@ -362,9 +367,15 @@ class _SpyouMpv implements ZMpv {
 
 /// The plugin's view, filled black behind, with the box fit applied to it.
 class _SpyouVideo extends StatefulWidget {
-  const _SpyouVideo({super.key, required this.player, required this.fit});
+  const _SpyouVideo({
+    super.key,
+    required this.player,
+    required this.fit,
+    this.fill = const Color(0xFF000000),
+  });
   final SpyouZPlayer player;
   final BoxFit fit;
+  final Color fill;
 
   @override
   State<_SpyouVideo> createState() => _SpyouVideoState();
@@ -382,7 +393,7 @@ class _SpyouVideoState extends State<_SpyouVideo> {
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
-      color: const Color(0xFF000000),
+      color: widget.fill,
       child: FutureBuilder<spyou.MpvPlayer>(
         future: widget.player._ready,
         builder: (context, snap) {

@@ -1,3 +1,4 @@
+import '../../core/ui/floating_glass_header.dart';
 import 'locked_sources_banner.dart';
 import 'package:flutter/material.dart';
 
@@ -15,6 +16,7 @@ import '../../core/tv/tv_list_focusable.dart';
 import '../../core/tv/tv_row_list_nav.dart';
 import '../../core/tv/tv_text_field.dart';
 import '../../core/ui/app_dialog.dart';
+import '../../core/ui/floating_glass_header.dart';
 import '../../core/ui/source_icon_tile.dart';
 import '../../core/ui/states.dart';
 import 'package:zangetsu_source_bridge/zangetsu_source_bridge.dart';
@@ -26,6 +28,7 @@ import 'sources_ui.dart';
 
 import '../../core/models/source_pref.dart';
 import '../../l10n/l10n.dart';
+import 'package:watch_app/features/settings/settings_route.dart';
 
 part 'mangayomi_sources_screen_tv.dart';
 
@@ -388,7 +391,7 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
     if (!mounted) return;
     await Navigator.push(
       context,
-      MaterialPageRoute<void>(
+      SettingsContainerExpandRoute<void>(
         builder: (sheetContext) => prefs.isEmpty && _isTv
             // TV: a D-pad Back button in place of the app bar's.
             ? Scaffold(
@@ -414,9 +417,11 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
             // looks like a load failure.
             ? Scaffold(
                 backgroundColor: AppColors.bg,
-                appBar: AppBar(
-                  backgroundColor: AppColors.bg,
-                  title: Text(source.name, style: AppText.headline),
+                appBar: floatingGlassPageAppBar(
+                  AppBar(
+                    backgroundColor: AppColors.bg,
+                    title: Text(source.name, style: AppText.headline),
+                  ),
                 ),
                 body: EmptyState(
                   icon: Icons.tune,
@@ -479,31 +484,36 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
     final offeredLangs = _presentLangs();
     return Scaffold(
       backgroundColor: AppColors.bg,
-      appBar: AppBar(
-        title: Text('Mangayomi', style: AppText.barTitle),
-        actions: [
-          if (_langPrefs != null)
-            IconButton(
-              tooltip: 'Languages',
-              onPressed: () => _pickLanguages(isTv),
-              icon: const Icon(Icons.language_rounded),
-            ),
-          if (isTv)
-            IconButton(
-              tooltip: 'Add repository',
-              onPressed: _addRepository,
-              icon: const Icon(Icons.add_rounded),
-            ),
-        ],
-        bottom: sourcesTabBar(const [
-          'Installed',
-          'Repositories',
-          'Updates',
-        ], controller: _tabs),
+      appBar: floatingGlassPageAppBar(
+        AppBar(
+          title: Text('Mangayomi', style: AppText.barTitle),
+          actions: [
+            if (_langPrefs != null)
+              IconButton(
+                tooltip: 'Languages',
+                onPressed: () => _pickLanguages(isTv),
+                icon: const Icon(Icons.language_rounded),
+              ),
+            if (isTv)
+              IconButton(
+                tooltip: 'Add repository',
+                onPressed: _addRepository,
+                icon: const Icon(Icons.add_rounded),
+              )
+            else
+              FloatingGlassClusterAction(
+                tooltip: 'Add repository',
+                onPressed: _addRepository,
+                icon: Icons.add_rounded,
+              ),
+          ],
+          bottom: sourcesTabBar(const [
+            'Installed',
+            'Repositories',
+            'Updates',
+          ], controller: _tabs),
+        ),
       ),
-      floatingActionButton: isTv
-          ? null
-          : sourcesFab(onPressed: _addRepository, label: 'Add repository'),
       body: Column(
         children: [
           // The TV is video-only, so it has no All/Streaming/Manga/Novel row.
