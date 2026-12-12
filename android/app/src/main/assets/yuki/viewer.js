@@ -26,21 +26,31 @@ scene.add(new THREE.HemisphereLight(0xffffff,0x777799,2));
 const light=new THREE.DirectionalLight(0xffffff,2);light.position.set(2,4,3);scene.add(light);
 const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.enablePan=true;controls.minDistance=.15;controls.maxDistance=12;
 controls.touches.TWO=THREE.TOUCH.DOLLY_PAN;
-let vrm, center=new THREE.Vector3(0,1,0), distance=3;
+let vrm, glb, center=new THREE.Vector3(0,1,0), distance=3;
 window.resetCamera=()=>{controls.target.copy(center);camera.position.copy(center).add(new THREE.Vector3(0,0,distance));controls.update();};
 window.resetCamera();
 window.setExpression=(name)=>{if(!vrm?.expressionManager)return;for(const key of ['happy','angry','sad','surprised','relaxed'])vrm.expressionManager.setValue(key,key===name?1:0);};
-const loader=new GLTFLoader();loader.register(parser=>new VRMLoaderPlugin(parser));
+const manager=new THREE.LoadingManager();
+// Selected files must be self-contained; never fetch their external references.
+manager.setURLModifier(url=>{if(/^(blob:|data:)/i.test(url))return url;throw Error('External resources are not supported; select a self-contained GLB or VRM');});
+const loader=new GLTFLoader(manager);loader.register(parser=>new VRMLoaderPlugin(parser));
 window.loadModel=async()=>{try {
 const bytes=Uint8Array.from(atob(window.modelParts.join('')),c=>c.charCodeAt(0));window.modelParts=[];
-const gltf=await loader.parseAsync(bytes.buffer,'');vrm=gltf.userData.vrm;if(!vrm)throw Error('File is not a VRM character');
-VRMUtils.rotateVRM0(vrm);scene.add(vrm.scene);
-const bounds=new THREE.Box3().setFromObject(vrm.scene);bounds.getCenter(center);distance=Math.max(.5,bounds.getSize(new THREE.Vector3()).length()*1.45);window.resetCamera();
-armSigns={left:armSign('left'),right:armSign('right')};mixer=new THREE.AnimationMixer(vrm.scene);loadMotions(vrm);
-status.textContent='';window.YukiStatus?.postMessage('ready');
+const gltf=await loader.parseAsync(bytes.buffer,'');vrm=gltf.userData.vrm;
+const model=vrm?vrm.scene:gltf.scene;if(!model)throw Error('Model has no scene');
+if(vrm)VRMUtils.rotateVRM0(vrm);else glb=model;
+scene.add(model);model.updateMatrixWorld(true);
+const bounds=new THREE.Box3().setFromObject(model);const diagonal=bounds.getSize(new THREE.Vector3()).length();
+if(bounds.isEmpty()||!Number.isFinite(diagonal)||diagonal<=0)throw Error('Model has no valid geometry');
+bounds.getCenter(center);distance=Math.max(.5,diagonal*1.45);
+if(glb){controls.maxDistance=Math.max(12,distance*4);controls.minDistance=Math.min(.15,distance*.1);camera.far=Math.max(100,distance*10);camera.updateProjectionMatrix();renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);}
+window.resetCamera();mixer=new THREE.AnimationMixer(model);
+if(vrm){armSigns={left:armSign('left'),right:armSign('right')};loadMotions(vrm);}
+else if(gltf.animations.length){mixer.clipAction(gltf.animations[0]).play();}
+status.textContent='';window.YukiStatus?.postMessage(vrm?'ready':'ready-glb');
 }catch(e){status.textContent=String(e);window.YukiStatus?.postMessage(String(e));}};window.modelParts=[];window.YukiStatus?.postMessage('renderer-ready');
-const clock=new THREE.Clock();let t=0;
-renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05);t+=dt;
+const clock=new THREE.Clock();let t=0,glbFrameTime=0;
+renderer.setAnimationLoop(()=>{let dt=clock.getDelta();if(glb){glbFrameTime+=dt;if(glbFrameTime<1/30)return;dt=glbFrameTime;glbFrameTime=0;}dt=Math.min(dt,glb ? .1 : .05);t+=dt;
 if(vrm){elapsed+=dt;if(action&&elapsed>=nextAt){walking=false;const options=clips.filter(c=>c.name!=='world-walk');if(options.length){const choices=options.filter(c=>c!==action.getClip());const pool=choices.length?choices:options;const clip=pool[Math.floor(Math.random()*pool.length)];play(clip,Math.max(3,clip.duration));}else{action.fadeOut(.3);action=null;}}if(walking){walkOffset=Math.min(0,walkOffset+dt*.5);}else{walkOffset*=Math.exp(-dt*5);}vrm.scene.position.z=walkOffset;if(action){mixer.update(dt);}else{const bone=(n)=>vrm.humanoid.getNormalizedBoneNode(n);
 const spine=bone('spine'),head=bone('head'),left=bone('leftUpperArm'),right=bone('rightUpperArm');
 if(spine)spine.rotation.x=.025*Math.sin(t*1.8);
@@ -48,6 +58,6 @@ if(head){head.rotation.y=.08*Math.sin(t*.65);head.rotation.z=.035*Math.sin(t*.9)
 if(left)left.rotation.z=armSigns.left*1.05+.025*Math.sin(t*1.5);
 if(right)right.rotation.z=armSigns.right*1.05-.025*Math.sin(t*1.5);
 }const phase=t%4.7;vrm.expressionManager?.setValue('blink',phase<.18?Math.sin(phase/.18*Math.PI):0);
-vrm.update(dt);}
+vrm.update(dt);}else if(glb){mixer?.update(dt);}
 controls.update();renderer.render(scene,camera);});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
