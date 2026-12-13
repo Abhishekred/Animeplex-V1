@@ -5,6 +5,7 @@ import json
 import pathlib
 import shutil
 import subprocess
+import sys
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -50,7 +51,11 @@ def main():
     # model download goes to an outside origin.
     start = worker.index("const MODELS = ")
     end = worker.index(";", start)
-    worker = worker[:start] + 'const MODELS = "models/"' + worker[end:]
+    runtime_only = "--runtime-only" in sys.argv
+    model_origin = MODEL_URL if runtime_only else "models/"
+    worker = worker[:start] + "const MODELS = " + json.dumps(model_origin) + worker[end:]
+    if runtime_only:
+        worker = worker.replace('fetch(MODELS + "manifest.json")', 'fetch("models/manifest.json")')
     (SITE / "worker.js").write_text(worker)
     for name in ("index.html", "lab.js"):
         shutil.copy2(ROOT / name, SITE / name)
@@ -59,6 +64,9 @@ def main():
     selected = manifest["files"]["hi-voices.bin"]
     if selected["sha256"] != EXPECTED:
         raise ValueError("Unexpected Hindi model revision")
+    if runtime_only:
+        print("Staged engine and pinned manifest; model downloads on device.")
+        return
     for stream in selected["streams"]:
         for piece in manifest["streams"][stream]["pieces"]:
             name = piece["file"]

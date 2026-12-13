@@ -8,6 +8,7 @@ on:
       - Ai
       - Ai2
       - NewAi
+      - experiment/yuki-hima-offline
     paths-ignore:
       - 'android/app/src/main/assets/yuki/avatar.js'
       - '.github/workflows/yuki-runtime.yml'
@@ -35,7 +36,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure AnimePlex Firebase
-        if: github.ref_name == 'NewAi'
+        if: github.ref_name == 'NewAi' || github.ref_name == 'experiment/yuki-hima-offline'
         env:
           FIREBASE_CONFIG: ${{ secrets.ANIMEPLEX_GOOGLE_SERVICES_JSON }}
         run: |
@@ -119,6 +120,23 @@ jobs:
           NOTICE.md 4e9d941c3605d56032ff1920e5cf58a576156fe8
           MOTIONS
           cp /usr/share/common-licenses/Apache-2.0 motions/LICENSE-APACHE-2.0.txt
+
+      - name: Set up Emscripten for experimental voice lab
+        if: github.ref_name == 'experiment/yuki-hima-offline'
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '3.1.74'
+
+      - name: Bundle pinned Hima voice runtime (no model weights)
+        if: github.ref_name == 'experiment/yuki-hima-offline'
+        run: |
+          set -euo pipefail
+          node --check tools/yuki-hima-offline/lab.js
+          python3 -m py_compile tools/yuki-hima-offline/prepare.py
+          python3 tools/yuki-hima-offline/prepare.py --runtime-only
+          mkdir -p android/app/src/main/assets/yuki_hima
+          cp -R tools/yuki-hima-offline/.build/site/. android/app/src/main/assets/yuki_hima/
+          test -s android/app/src/main/assets/yuki_hima/hima.wasm
 
       - name: Fetch Flutter dependencies
         run: flutter pub get

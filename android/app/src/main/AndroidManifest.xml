@@ -71,6 +71,7 @@
         android:dataExtractionRules="@xml/companion_extraction_rules"
         android:enableOnBackInvokedCallback="false"
         android:supportsRtl="true">
+        <activity android:name=".YukiHimaLabActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity android:name=".YukiPetSettingsActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" android:windowSoftInputMode="adjustResize" />
         <service android:name=".YukiService" android:exported="false" android:foregroundServiceType="microphone"/>
         <service
