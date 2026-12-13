@@ -33,6 +33,55 @@ def download(name, target, expected_size=None):
     finally:
         tmp.unlink(missing_ok=True)
 
+def serial_build():
+    core = SRC / "src/hima.cpp"
+    s = subprocess.check_output(["git","show","HEAD:src/hima.cpp"], cwd=SRC, text=True)
+    a = s.index("struct Pool {")
+    b = s.index("static inline double now_ms()", a)
+    s = s[:a] + """struct Pool {
+  int n = 1;
+  explicit Pool(int) {}
+  void tiles(int64_t nt, const std::function<void(int64_t)>& f, int = 0) {
+    ++g_wasm_nested; for(int64_t t=0;t<nt;++t) f(t); --g_wasm_nested;
+  }
+  void parallel_for(int64_t total, int64_t, const std::function<void(int64_t,int64_t)>& f) { f(0,total); }
+};
+""" + s[b:]
+    core.write_text(s)
+    main = SRC / "src/main.cpp"
+    s = subprocess.check_output(["git","show","HEAD:src/main.cpp"], cwd=SRC, text=True)
+    a = s.index("        std::vector<std::vector<float>> wavs(idx.size());")
+    b = s.index("        for (size_t j = 0; j < idx.size(); j++) {",a)
+    s = s[:a] + "        auto frames = m.generate_batch(jobs);\n" + s[b:]
+    s = s.replace("ct > 0 ? std::move(wavs[j]) : m.decode(frames[j])","m.decode(frames[j])")
+    main.write_text(s)
+    s = subprocess.check_output(["git","show","HEAD:web/build.sh"], cwd=SRC, text=True)
+    s = s.replace(" -pthread "," ").replace("-sDEFAULT_PTHREAD_STACK_SIZE=2MB","")
+    s = "\n".join(x for x in s.splitlines() if "-sPTHREAD_POOL_SIZE=" not in x)+"\n"
+    (SRC / "web/build.sh").write_text(s)
+    run("bash","web/build.sh",cwd=SRC)
+
+def patch_worker(w):
+    w = w.replace("const threads = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));","const threads = 1;")
+    a = w.index("async function opfs()")
+    b = w.index("// ---- download:",a)
+    w = w[:a] + (ROOT/"pack-cache.js").read_text()+"\n"+w[b:]
+    a = w.index("async function ensure(file)")
+    b = w.index("self.onmessage =",a)
+    w = w[:a]+(ROOT/"pack-load.js").read_text()+"\n"+w[b:]
+    old = "    const M = await engine();\n    if (q.type"
+    if old not in w:
+        raise ValueError("Worker protocol changed")
+    w = w.replace(old,'''    if (q.type === "pack-status" || q.type === "download-pack") {
+      const f = (await getManifest()).files["hi-voices.bin"];
+      if (q.type === "download-pack") await downloadPack("hi-voices.bin");
+      post({type:"pack-status", installed:await hasPack(f)});
+      return;
+    }
+    const M = await engine();
+    if (q.type''',1)
+    return w
+
 def main():
     if not shutil.which("em++"):
         raise SystemExit("Activate Emscripten SDK first (em++ must be on PATH).")
@@ -40,7 +89,7 @@ def main():
     if not SRC.exists():
         run("git", "clone", "https://github.com/Prahaladha-Reddy/hima-tts-cpp.git", str(SRC))
     run("git", "checkout", "--detach", CPP_REV, cwd=SRC)
-    run("bash", "web/build.sh", cwd=SRC)
+    serial_build()
     models = SITE / "models"
     models.mkdir(parents=True, exist_ok=True)
     for name in ("hima.js", "hima.wasm"):
@@ -56,7 +105,7 @@ def main():
     worker = worker[:start] + "const MODELS = " + json.dumps(model_origin) + worker[end:]
     if runtime_only:
         worker = worker.replace('fetch(MODELS + "manifest.json")', 'fetch("models/manifest.json")')
-    (SITE / "worker.js").write_text(worker)
+    (SITE / "worker.js").write_text(patch_worker(worker))
     for name in ("index.html", "lab.js"):
         shutil.copy2(ROOT / name, SITE / name)
     download("manifest.json", models / "manifest.json")

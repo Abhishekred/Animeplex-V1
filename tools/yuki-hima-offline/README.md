@@ -14,3 +14,5 @@ Uses the original Hima browser runtime at a pinned source revision and pinned pa
 6. Future app integration must stage assets on the phone and test with the computer disconnected; this lab alone does not establish standalone Android offline support.
 
 The model setup requires an initial download and build. No cloud VM or paid API is created. Model/engine runtime and Android playback are not yet validated here.
+
+Experimental Android update: single-thread WASM, explicit voice pack download, verified IndexedDB storage. Five labels share one pack. Normal Yuki chat voice is not wired to this lab yet. Device persistence and inference require testing.

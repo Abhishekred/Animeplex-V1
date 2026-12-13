@@ -1,12 +1,14 @@
 "use strict";
 const $=id=>document.getElementById(id);
+let worker=null,timer=null,busy=false,installed=false,url=null;
 const allowed=new Set(["Meera","Sneha","Nandini"]);
-let worker=null, timer=null, busy=false, url=null;
-function reset(message) {
-  clearTimeout(timer); timer=null; if(worker)worker.terminate(); worker=null; busy=false;
-  $("go").disabled=false; $("status").textContent=message; $("audio").pause();
-  $("audio").removeAttribute("src"); $("audio").load(); $("audio").hidden=true;
-  if(url)URL.revokeObjectURL(url); url=null;
+function controls(){
+ $("download").disabled=busy||installed;$("go").disabled=busy||!installed;
+ $("pack").textContent=installed?"Voice pack installed · 5 voice choices":"Voice pack not downloaded";
+}
+function reset(message){
+ clearTimeout(timer);if(worker)worker.terminate();worker=null;busy=false;
+ $("status").textContent=message;$("audio").pause();$("audio").removeAttribute("src");$("audio").load();$("audio").hidden=true;if(url)URL.revokeObjectURL(url);url=null;controls();
 }
 function wav(samples) {
   const b=new ArrayBuffer(44+samples.length*2),v=new DataView(b);
@@ -17,31 +19,28 @@ function wav(samples) {
   for(let i=0;i<samples.length;i++)v.setInt16(44+i*2,Math.max(-1,Math.min(1,samples[i]))*32767,true);
   return new Blob([b],{type:"audio/wav"});
 }
-$("stop").onclick=()=>reset("Cancelled. Model cache retained if supported.");
+
+function start(){
+ if(worker)return worker;
+ worker=new Worker("worker.js");worker.onerror=e=>reset("Worker failed: "+e.message);
+ worker.onmessage=e=>{
+ const m=e.data;
+ if(m.type==="progress")$("status").textContent=m.text+(m.total?" ("+Math.min(100,Math.round(100*m.done/m.total))+"%)":"");
+ else if(m.type==="error"){if(/Download voice pack first/.test(m.text))installed=false;reset(m.text);}
+ else if(m.type==="pack-status"){clearTimeout(timer);busy=false;installed=m.installed;controls();$("status").textContent=installed?"Ready. Select voice and generate.":"Tap Download voice pack.";}
+ else if(m.type==="audio"){clearTimeout(timer);busy=false;controls();if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(wav(m.samples));$("audio").src=url;$("audio").hidden=false;$("status").textContent="Generated "+m.info.seconds.toFixed(2)+" s. Tap play.";}
+ };return worker;
+}
+function request(msg,timeout){
+ if(busy)return;busy=true;controls();
+ try{timer=setTimeout(()=>reset("Timed out. Try again."),timeout);start().postMessage(msg);}catch(e){reset(String(e));}
+}
+$("stop").onclick=()=>{reset("Cancelled.");request({type:"pack-status"},15000);};
+$("download").onclick=()=>{if(!installed){$("status").textContent="Downloading…";request({type:"download-pack"},900000);}};
 $("go").onclick=()=>{
-  if(busy)return;
-  if(!crossOriginIsolated||typeof SharedArrayBuffer==="undefined"){reset("This browser does not support the required isolated WASM runtime.");return;}
-  const text=$("text").value.trim(),voice=$("voice").value;
-  if(!text||!allowed.has(voice))return;
-  $("audio").pause(); busy=true; $("go").disabled=true; $("status").textContent="Starting local inference...";
-  try {
-    if(!worker) {
-      worker=new Worker("worker.js");
-      worker.onerror=e=>reset("Worker failed: "+e.message);
-      worker.onmessage=e=>{
-        const m=e.data;
-        if(m.type==="progress"){$("status").textContent=m.text+(m.total?" ("+Math.round(100*m.done/m.total)+"%)":"");}
-        else if(m.type==="error"){reset(m.text);}
-        else if(m.type==="audio"){
-          clearTimeout(timer);timer=null;busy=false;$("go").disabled=false;
-          if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(wav(m.samples));
-          $("audio").src=url;$("audio").hidden=false;
-          $("status").textContent="Generated "+m.info.seconds.toFixed(2)+" s in "+(m.info.ms/1000).toFixed(2)+" s. Tap play.";
-        }
-      };
-    }
-    timer=setTimeout(()=>reset("Timed out. Try a shorter reply or another browser."),180000);
-    worker.postMessage({type:"speak",text,voice,seed:42});
-  } catch(e){reset(String(e));}
+ const text=$("text").value.trim(),voice=$("voice").value;
+ if(!installed||!text||!allowed.has(voice))return;
+ $("audio").pause();$("status").textContent="Generating locally…";request({type:"speak",text,voice,seed:42},300000);
 };
 window.addEventListener("pagehide",()=>reset("Closed"));
+request({type:"pack-status"},15000);
