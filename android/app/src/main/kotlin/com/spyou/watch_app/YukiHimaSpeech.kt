@@ -28,7 +28,7 @@ internal class YukiHimaSpeech(private val context: Context) {
         val start: () -> Unit, val done: () -> Unit, val failure: (String) -> Unit,
         val audio: ByteArrayOutputStream = ByteArrayOutputStream(), var dispatched: Boolean = false)
 
-    private inner class Bridge {
+    inner class Bridge {
         @JavascriptInterface fun ready() { ui.post { if (!closed) { ready = true; dispatch() } } }
         @JavascriptInterface fun chunk(id: String, data: String) {
             if (data.length > 45000) return

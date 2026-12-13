@@ -453,7 +453,7 @@ class YukiService : Service() {
     private fun speakSegment(id:String,index:Int) {
         if (!alive || !speaking || id != utterance.toString() || activeSegment != index) return
         val segment=speechSegments.getOrNull(index) ?: return
-        val spoken=segment.second.replace(Regex("[\\\\p{So}\\\\p{Sk}\\\\uFE0F\\\\u200D]"),"").trim().ifBlank{"हम्म"}
+        val spoken=segment.second.replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"),"").trim().ifBlank{"हम्म"}
         val selected = YukiHimaChoice.get(this, profile.orEmpty())
         val preset = YukiHimaChoice.voices[selected]
         if (preset != null && !modelFailedForUtterance && !YukiHimaLabActivity.open) {
@@ -474,7 +474,7 @@ class YukiService : Service() {
     private fun speakPhone(id:String,index:Int,spoken:String,mood:String) {
         val engine=tts
         if(!ttsReady || engine==null){voiceUnavailable(id,"Phone ki Hindi TTS voice install karo. Jawab chat mein hai.");return}
-        val isHindi=spoken.any { it in '\\u0900'..'\\u097f' }
+        val isHindi=spoken.any { it in '\u0900'..'\u097f' }
         val voice=engine.voices.orEmpty().filter{!it.isNetworkConnectionRequired && "notInstalled" !in it.features}
             .filter{it.locale.language=="hi" || (!isHindi && it.locale.language=="en")}
             .maxByOrNull{it.quality+(if(it.locale.language==(if(isHindi)"hi" else "en"))1000 else 0)+(if(it.locale.country=="IN")100 else 0)}

@@ -5,7 +5,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.net.Uri
 import fi.iki.elonen.NanoHTTPD
 
 /** Shared loopback origin preserves the lab's already downloaded IndexedDB pack. Main thread only. */
