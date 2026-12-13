@@ -106,7 +106,7 @@ def main():
     if runtime_only:
         worker = worker.replace('fetch(MODELS + "manifest.json")', 'fetch("models/manifest.json")')
     (SITE / "worker.js").write_text(patch_worker(worker))
-    for name in ("index.html", "lab.js"):
+    for name in ("index.html", "lab.js", "auto.html", "auto.js"):
         shutil.copy2(ROOT / name, SITE / name)
     download("manifest.json", models / "manifest.json")
     manifest = json.loads((models / "manifest.json").read_text())

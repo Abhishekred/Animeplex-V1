@@ -3,7 +3,7 @@
 <title>Yuki offline voice lab</title>
 <style>body{font:16px system-ui;background:#16121c;color:#f8efff;max-width:620px;margin:32px auto;padding:16px}textarea,select,button{box-sizing:border-box;font:inherit;padding:12px;border-radius:10px;border:1px solid #665671;background:#241d30;color:inherit}textarea{width:100%;min-height:120px}button{background:#8b4acb}button:disabled{opacity:.5}audio{width:100%;margin-top:16px}label{display:block;margin:12px 0}p{line-height:1.5}</style>
 <h1>Yuki voice lab</h1><p>Hindi / Hinglish · local WASM inference · no TTS API</p>
-<p><button id="download" disabled>Download voice pack (~90 MB)</button></p><p id="pack" role="status">Checking voice pack…</p><label>Voice <select id="voice"><option value="Meera">Aarohi (Meera)</option><option value="Sneha">Ira (Sneha)</option><option value="Nandini">Kavya (Nandini)</option><option value="Meera">Meera</option><option value="Sneha">Sneha</option></select></label>
+<p><button id="download" disabled>Download voice pack (~90 MB)</button></p><p id="pack" role="status">Checking voice pack…</p><label>Voice <select id="voice"><option value="Aarohi">Aarohi (Meera)</option><option value="Ira">Ira (Sneha)</option><option value="Kavya">Kavya (Nandini)</option><option value="Meera">Meera</option><option value="Sneha">Sneha</option></select></label><p><button id="use" disabled>Use this voice for Yuki</button> <button id="phone">Use phone TTS</button></p><p id="activevoice"></p>
 <label for="text">Text (Hindi in Devanagari, English words may stay in Latin script)</label>
 <textarea id="text" maxlength="500">अरे सुनो ना! आज तुम्हारा दिन कैसा था? चलो, थोड़ा मुस्कुराओ।</textarea>
 <p><button id="go" disabled>Generate voice</button> <button id="stop">Cancel / reset</button></p>

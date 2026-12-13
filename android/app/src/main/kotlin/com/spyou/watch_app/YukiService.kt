@@ -87,7 +87,13 @@ class YukiService : Service() {
             stopSelf()
         }
     }
-    private fun stopAudio() { stopVoiceInterrupt(); tts?.stop() }
+    private var himaSpeech: YukiHimaSpeech? = null
+    private var modelFailedForUtterance = false
+    private fun stopAudio() { stopVoiceInterrupt(); himaSpeech?.cancel(); tts?.stop() }
+    internal fun releaseHimaForLab() {
+        if (speaking) { stopAudio(); finishSpeech(utterance.toString()) }
+        himaSpeech?.close(); himaSpeech = null
+    }
 
     private var recognizer: SpeechRecognizer? = null
     private var interruptRecognizer: SpeechRecognizer? = null
@@ -431,21 +437,6 @@ class YukiService : Service() {
         overlay?.reaction(selectedMood,intensity)
         overlay?.phase("thinking")
         stopAudio()
-        val engine = tts
-        if (!ttsReady || engine == null) {
-            voiceUnavailable(id, "Phone ki Hindi TTS voice install karo. Jawab chat mein hai.")
-            return
-        }
-        val isHindi = message.any { it in '\u0900'..'\u097f' }
-        val offline = engine.voices.orEmpty().filter { !it.isNetworkConnectionRequired && "notInstalled" !in it.features }
-        val voice = offline.filter { it.locale.language == "hi" || (!isHindi && it.locale.language == "en") }
-            .maxByOrNull { it.quality + (if (it.locale.language == (if(isHindi) "hi" else "en")) 1000 else 0) + (if(it.locale.country == "IN") 100 else 0) }
-        if (voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS) {
-            voiceUnavailable(id, "Offline Hindi voice install karo. Jawab chat mein hai.")
-            return
-        }
-        engine.setSpeechRate(when(selectedMood) { "sad","sleepy","sleep","caring" -> .85f; "happy","excited","laugh" -> 1.05f; else -> .97f })
-        engine.setPitch(when(selectedMood) { "sad","sleepy","angry" -> .92f; "happy","excited","surprised","love" -> 1.08f; else -> 1f })
         val pieces=mutableListOf<Pair<String,String>>()
         if(reactions!=null) for(i in 0 until minOf(4,reactions.length())){
             val item=reactions.optJSONObject(i)?:continue
@@ -456,17 +447,47 @@ class YukiService : Service() {
         fun plain(text:String)=text.replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"),"").replace(Regex("\\s+")," ").trim()
         speechSegments=if(pieces.isNotEmpty()&&plain(pieces.joinToString(" "){it.second})==plain(message))pieces else listOf(selectedMood to message)
         activeSegment=0
-        fun enqueue(index:Int): Boolean {
-            val segment=speechSegments[index]
-            val spoken=plain(segment.second).ifBlank{"हम्म"}
-            return engine.speak(spoken,if(index==0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,id+":"+index)==TextToSpeech.SUCCESS
-        }
-        if(!enqueue(0))voiceUnavailable(id,"Phone ki voice abhi available nahi hai.")
+        modelFailedForUtterance=false
+        speakSegment(id,0)
+    }
+    private fun speakSegment(id:String,index:Int) {
+        if (!alive || !speaking || id != utterance.toString() || activeSegment != index) return
+        val segment=speechSegments.getOrNull(index) ?: return
+        val spoken=segment.second.replace(Regex("[\\\\p{So}\\\\p{Sk}\\\\uFE0F\\\\u200D]"),"").trim().ifBlank{"हम्म"}
+        val selected = YukiHimaChoice.get(this, profile.orEmpty())
+        val preset = YukiHimaChoice.voices[selected]
+        if (preset != null && !modelFailedForUtterance && !YukiHimaLabActivity.open) {
+            val model = himaSpeech ?: YukiHimaSpeech(this).also { himaSpeech = it }
+            model.speak(spoken,preset,
+                start={onSegmentStart("$id:$index")},
+                done={onSegmentDone("$id:$index")},
+                failure={
+                    if (alive && speaking && id==utterance.toString() && activeSegment==index) {
+                        modelFailedForUtterance=true
+                        overlay?.localReply("Model voice unavailable — using phone voice.")
+                        stopVoiceInterrupt()
+                        speakPhone(id,index,spoken,segment.first)
+                    }
+                })
+        } else speakPhone(id,index,spoken,segment.first)
+    }
+    private fun speakPhone(id:String,index:Int,spoken:String,mood:String) {
+        val engine=tts
+        if(!ttsReady || engine==null){voiceUnavailable(id,"Phone ki Hindi TTS voice install karo. Jawab chat mein hai.");return}
+        val isHindi=spoken.any { it in '\\u0900'..'\\u097f' }
+        val voice=engine.voices.orEmpty().filter{!it.isNetworkConnectionRequired && "notInstalled" !in it.features}
+            .filter{it.locale.language=="hi" || (!isHindi && it.locale.language=="en")}
+            .maxByOrNull{it.quality+(if(it.locale.language==(if(isHindi)"hi" else "en"))1000 else 0)+(if(it.locale.country=="IN")100 else 0)}
+        if(voice==null || engine.setVoice(voice)!=TextToSpeech.SUCCESS){voiceUnavailable(id,"Offline Hindi voice install karo. Jawab chat mein hai.");return}
+        engine.setSpeechRate(when(mood){"sad","sleepy","sleep","caring"->.85f;"happy","excited","laugh"->1.05f;else->.97f})
+        engine.setPitch(when(mood){"sad","sleepy","angry"->.92f;"happy","love","excited","surprised"->1.08f;else->1f})
+        if(engine.speak(spoken,TextToSpeech.QUEUE_FLUSH,null,"$id:$index")!=TextToSpeech.SUCCESS)voiceUnavailable(id,"Phone ki voice abhi available nahi hai.")
     }
     private fun onSegmentStart(id:String?) {
         val parts=id?.split(":")?:return
         if(parts.firstOrNull()!=utterance.toString()||!alive||!speaking)return
         val index=parts.getOrNull(1)?.toIntOrNull()?:0
+        if(index!=activeSegment)return
         val mood=speechSegments.getOrNull(index)?.first?:return
         overlay?.reaction(mood);overlay?.phase("speaking")
         startVoiceInterrupt(utterance.toString())
@@ -475,15 +496,12 @@ class YukiService : Service() {
         val parts=id?.split(":")?:return
         if(parts.firstOrNull()!=utterance.toString()||!alive||!speaking)return
         val index=parts.getOrNull(1)?.toIntOrNull()?:0
+        if(index!=activeSegment)return
         if(index+1>=speechSegments.size){finishSpeech(utterance.toString());return}
         val next=index+1;activeSegment=next
-        val segment=speechSegments[next]
-        val engine=tts
-        if(engine==null){finishSpeech(utterance.toString());return}
-        engine.setSpeechRate(when(segment.first){"sad","sleepy","caring"->.85f;"happy","excited","laugh"->1.05f;else->.97f})
-        engine.setPitch(when(segment.first){"sad","angry"->.92f;"happy","love","excited"->1.08f;else->1f})
-        val spoken=segment.second.replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"),"").trim().ifBlank{"हम्म"}
-        if(engine.speak(spoken,TextToSpeech.QUEUE_FLUSH,null,utterance.toString()+":"+next)!=TextToSpeech.SUCCESS)finishSpeech(utterance.toString())
+        stopVoiceInterrupt()
+        overlay?.phase("thinking")
+        speakSegment(utterance.toString(),next)
     }
 
     private fun voiceUnavailable(id:String,message:String) {
@@ -668,7 +686,7 @@ class YukiService : Service() {
     }
     override fun onDestroy() {
         alive = false; cancelCapture(); instance = null; ui.removeCallbacksAndMessages(null)
-        network.shutdownNow(); stopAudio(); tts?.shutdown(); tts=null; ttsReady=false
+        network.shutdownNow(); stopAudio(); himaSpeech?.close(); himaSpeech=null; tts?.shutdown(); tts=null; ttsReady=false
         overlay?.close(); overlay=null
         super.onDestroy()
     }

@@ -1,9 +1,9 @@
 "use strict";
 const $=id=>document.getElementById(id);
 let worker=null,timer=null,busy=false,installed=false,url=null;
-const allowed=new Set(["Meera","Sneha","Nandini"]);
+const voices={Aarohi:"Meera",Ira:"Sneha",Kavya:"Nandini",Meera:"Meera",Sneha:"Sneha"};
 function controls(){
- $("download").disabled=busy||installed;$("go").disabled=busy||!installed;
+ $("download").disabled=busy||installed;$("use").disabled=busy||!installed||!window.YukiVoiceChoice;$("go").disabled=busy||!installed;
  $("pack").textContent=installed?"Voice pack installed · 5 voice choices":"Voice pack not downloaded";
 }
 function reset(message){
@@ -38,9 +38,17 @@ function request(msg,timeout){
 $("stop").onclick=()=>{reset("Cancelled.");request({type:"pack-status"},15000);};
 $("download").onclick=()=>{if(!installed){$("status").textContent="Downloading…";request({type:"download-pack"},900000);}};
 $("go").onclick=()=>{
- const text=$("text").value.trim(),voice=$("voice").value;
- if(!installed||!text||!allowed.has(voice))return;
+ const text=$("text").value.trim(),voice=voices[$("voice").value];
+ if(!installed||!text||!voice)return;
  $("audio").pause();$("status").textContent="Generating locally…";request({type:"speak",text,voice,seed:42},300000);
 };
 window.addEventListener("pagehide",()=>reset("Closed"));
 request({type:"pack-status"},15000);
+
+if(window.YukiVoiceChoice){
+ const current=YukiVoiceChoice.selected();
+ if(voices[current])$("voice").value=current;
+ $("activevoice").textContent="Yuki chat voice: "+current;
+ $("use").onclick=()=>{if(installed){const v=$("voice").value;YukiVoiceChoice.select(v);$("activevoice").textContent="Yuki chat voice: "+v;$("status").textContent="Selected for automatic replies."; }};
+ $("phone").onclick=()=>{YukiVoiceChoice.select("Phone TTS");$("activevoice").textContent="Yuki chat voice: Phone TTS";};
+}else{$("phone").disabled=true;}

@@ -16,3 +16,5 @@ Uses the original Hima browser runtime at a pinned source revision and pinned pa
 The model setup requires an initial download and build. No cloud VM or paid API is created. Model/engine runtime and Android playback are not yet validated here.
 
 Experimental Android update: single-thread WASM, explicit voice pack download, verified IndexedDB storage. Five labels share one pack. Normal Yuki chat voice is not wired to this lab yet. Device persistence and inference require testing.
+
+Automatic Yuki replies now select the locally downloaded pack by default (Aarohi). In Voice Lab, Use this voice for Yuki saves the choice per profile. Phone TTS remains selectable and is a fallback if model generation fails. A shared loopback origin reuses existing IndexedDB storage; the auto renderer cannot fetch remote page assets. Native MediaPlayer plays locally generated WAV. Test device latency, interruption, profile switching, background playback and airplane mode before release.
