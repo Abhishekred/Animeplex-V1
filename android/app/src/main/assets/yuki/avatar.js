@@ -19,7 +19,39 @@ loader.register(parser => new VRMLoaderPlugin(parser));
 try {
   const gltf = await loader.loadAsync('/avatar.vrm');
   const avatar = gltf.userData.vrm;
-  if (!avatar) throw new Error('VRM required');
+  if (!avatar) {
+    // A generic GLB has its own rig and clips, not a VRM humanoid.
+    const model=gltf.scene;
+    if(!model)throw Error('GLB scene missing');
+    scene.add(model);model.updateMatrixWorld(true);
+    const bounds=new THREE.Box3().setFromObject(model);
+    const center=bounds.getCenter(new THREE.Vector3()),size=bounds.getSize(new THREE.Vector3());
+    const radius=size.length()/2;
+    if(bounds.isEmpty()||!Number.isFinite(radius)||radius<=0)throw Error('Invalid GLB geometry');
+    const fit=()=>{
+      const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);
+      camera.aspect=w/h;
+      const v=THREE.MathUtils.degToRad(camera.fov)/2;
+      const angle=Math.min(v,Math.atan(Math.tan(v)*camera.aspect));
+      const distance=radius/Math.sin(angle)*1.08;
+      camera.near=Math.max(.0001,distance/1000);
+      camera.far=Math.max(100,distance+radius*4);
+      camera.position.copy(center).add(new THREE.Vector3(0,0,distance));
+      camera.lookAt(center);camera.updateProjectionMatrix();renderer.setSize(w,h);
+    };
+    renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));
+    new ResizeObserver(fit).observe(document.body);fit();
+    const mixer=new THREE.AnimationMixer(model);
+    if(gltf.animations.length)mixer.clipAction(gltf.animations[0]).play();
+    window.yukiRuntimeReady=true;
+    status.textContent='';
+    let last=performance.now();
+    renderer.setAnimationLoop(now=>{
+      const dt=(now-last)/1000;
+      if(dt<1/30)return;
+      last=now;mixer.update(Math.min(dt,.1));renderer.render(scene,camera);
+    });
+  } else {
   VRMUtils.rotateVRM0(avatar);
   scene.add(avatar.scene);
   const box = new THREE.Box3().setFromObject(avatar.scene);
@@ -602,4 +634,5 @@ try {
     }
     renderer.render(scene,camera);
   });
-} catch { status.textContent = 'अवतार नहीं खुल पाया। VRM फ़ाइल फिर चुनें।'; }
+  }
+} catch { status.textContent = 'अवतार नहीं खुल पाया। VRM या GLB फ़ाइल फिर चुनें।'; }

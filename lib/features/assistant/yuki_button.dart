@@ -208,7 +208,7 @@ class _YukiButtonState extends State<YukiButton> with WidgetsBindingObserver {
         mainAxisSize: MainAxisSize.min, children: [
           TextFormField(initialValue: name, maxLength: 30, decoration: const InputDecoration(labelText: 'साथी का नाम'),
             onChanged: (v) => edited = v.trim()),
-          TextButton(onPressed: () => Navigator.pop(ctx, 'model'), child: const Text('Select Yuki')),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'model'), child: const Text('Select Yuki (VRM / GLB)')),
           TextButton.icon(onPressed: () => Navigator.pop(ctx, 'download'),
             icon: const Icon(Icons.download_rounded), label: const Text('Download Yuki')),
           const Text('यूकी स्क्रीन पर दिखेगी। टैप करके बातचीत शुरू करें। आवाज़ पहचान के लिए फ़ोन का speech service इस्तेमाल होता है। उपलब्ध होने पर ऑफ़लाइन पहचान, अन्यथा फ़ोन की ऑनलाइन voice typing सेवा इस्तेमाल हो सकती है। केवल पहचाना गया टेक्स्ट यूकी के AI को जाता है।'),

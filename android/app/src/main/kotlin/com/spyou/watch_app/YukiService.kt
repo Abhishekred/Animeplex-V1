@@ -147,7 +147,8 @@ class YukiService : Service() {
     fun reloadModel() {
         overlay?.close(); overlay=null
         val uri = prefs.getString("model/" + profile, null)
-        val cachedRuntime = runtime.snapshot()
+        // Older downloaded runtime bundles only understand VRM characters.
+        val cachedRuntime = if (prefs.getString("modelKind/" + profile, null) == "glb") null else runtime.snapshot()
         val avatar: View = if (uri == null) TextView(this).apply {
             text = "🎙 " + name
             setTextColor(Color.WHITE); setBackgroundColor(0xaa292339.toInt())

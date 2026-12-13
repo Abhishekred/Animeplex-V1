@@ -160,6 +160,13 @@ jobs:
           fi
           unzip -tqq "$apk"
           unzip -p "$apk" AndroidManifest.xml > /dev/null
+          aapt2="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 2 -type f -name aapt2 | sort -V | tail -n 1)"
+          test -x "$aapt2"
+          "$aapt2" dump xmltree "$apk" --file AndroidManifest.xml > "$RUNNER_TEMP/animeplex-merged-manifest.txt"
+          if grep -Eq 'BIND_NOTIFICATION_LISTENER_SERVICE|android.service.notification.NotificationListenerService|YukiNotifications' "$RUNNER_TEMP/animeplex-merged-manifest.txt"; then
+            echo "::error::Unexpected private notification-reading service in APK."
+            exit 1
+          fi
           signer="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
           if [[ -z "$signer" ]]; then
             echo "::error::Android apksigner not found."

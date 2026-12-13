@@ -469,6 +469,7 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
      *  dies with this activity, so there is nothing extra to undo here. */
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) { YukiService.bridge = null }
 
+    private var pendingYukiModelProfile: String? = null
     private var playerOrientationObserver: PhoneOrientationObserver? = null
     private var discordPresence: DiscordPresenceBridge? = null
 
@@ -567,7 +568,8 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                                     if (isDestroyed || prefs.getString("profile", "") != profile) {
                                         result.error("profile_changed", "Profile changed", null)
                                     } else {
-                                        prefs.edit().putString("model/" + profile, Uri.fromFile(file).toString()).apply()
+                                        prefs.edit().putString("model/" + profile, Uri.fromFile(file).toString())
+                                            .remove("modelKind/" + profile).apply()
                                         YukiService.instance?.reloadModel()
                                         result.success(null)
                                     }
@@ -578,6 +580,9 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                         }
                     }
                     "model" -> {
+                        val profile = call.argument<String>("profile") ?: error("Missing profile")
+                        require(prefs.getString("profile", "") == profile) { "Profile changed" }
+                        pendingYukiModelProfile = profile
                         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                             type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
@@ -2157,21 +2162,33 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
         // Flutter plugins (SAF folder picker, image picks) get their results
         // through the fragment; our own request codes are handled below.
         flutterFragment.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 29474 && resultCode == RESULT_OK) {
+        if (requestCode == 29474) {
+            val selectedProfile = pendingYukiModelProfile
+            pendingYukiModelProfile = null
+            if (resultCode != RESULT_OK || selectedProfile == null) return
             val uri = data?.data ?: return
-            try {
-                val header = ByteArray(12)
-                val input = contentResolver.openInputStream(uri) ?: throw java.io.IOException("File unavailable")
-                java.io.DataInputStream(input).use { it.readFully(header) }
-                require(String(header, 0, 4, Charsets.US_ASCII) == "glTF" && header[4].toInt() == 2) {
-                    "Select a binary VRM avatar"
+            executor.execute {
+                val kind = runCatching {
+                    val input = contentResolver.openInputStream(uri) ?: error("File unavailable")
+                    input.use { YukiLocalModel.inspect(it) }
+                }.getOrNull()
+                runOnUiThread {
+                    val prefs = getSharedPreferences("yuki", MODE_PRIVATE)
+                    if (isDestroyed || prefs.getString("profile", "") != selectedProfile) return@runOnUiThread
+                    if (kind == null) {
+                        android.widget.Toast.makeText(this, "Select a valid self-contained VRM or GLB file (up to 100 MB)", android.widget.Toast.LENGTH_LONG).show()
+                        return@runOnUiThread
+                    }
+                    try {
+                        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        prefs.edit().putString("model/" + selectedProfile, uri.toString())
+                            .putString("modelKind/" + selectedProfile, kind).apply()
+                        YukiService.instance?.reloadModel()
+                        android.widget.Toast.makeText(this, if (kind == "glb") "GLB selected" else "VRM selected", android.widget.Toast.LENGTH_SHORT).show()
+                    } catch (_: Exception) {
+                        android.widget.Toast.makeText(this, "Unable to save model access", android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                val prefs = getSharedPreferences("yuki", MODE_PRIVATE)
-                prefs.edit().putString("model/" + prefs.getString("profile", ""), uri.toString()).apply()
-                YukiService.instance?.reloadModel()
-            } catch (e: Exception) {
-                android.widget.Toast.makeText(this, "Unable to read VRM file", android.widget.Toast.LENGTH_SHORT).show()
             }
             return
         }

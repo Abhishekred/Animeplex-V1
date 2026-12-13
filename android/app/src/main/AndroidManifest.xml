@@ -72,9 +72,6 @@
         android:supportsRtl="true">
         <activity android:name=".YukiPetSettingsActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" android:windowSoftInputMode="adjustResize" />
         <service android:name=".YukiService" android:exported="false" android:foregroundServiceType="microphone"/>
-        <service android:name=".YukiNotifications" android:label="Yuki notification access" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
-        </service>
         <service
             android:name="com.ryanheise.audioservice.AudioService"
             android:exported="false"
