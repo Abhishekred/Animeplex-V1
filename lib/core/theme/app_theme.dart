@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'app_colors.dart';
 import 'app_text.dart';
@@ -16,24 +15,7 @@ ThemeData buildAppTheme() {
     fontFamilyFallback: AppText.fontFamilyFallback,
     colorScheme: scheme,
     scaffoldBackgroundColor: AppColors.bg,
-<<<<<<< HEAD
     splashFactory: InkSparkle.splashFactory,
-=======
-    splashFactory: PerformancePrefs.enabled
-        ? NoSplash.splashFactory
-        : InkSparkle.splashFactory,
-    pageTransitionsTheme: PerformancePrefs.enabled
-        ? const PageTransitionsTheme(
-            builders: {
-              TargetPlatform.android: _InstantTransitions(),
-              // Keep the native slide on iOS: it is what carries the
-              // edge swipe-back, and it costs next to nothing to draw.
-              TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-              TargetPlatform.fuchsia: _InstantTransitions(),
-            },
-          )
-        : null,
->>>>>>> ec19b20d231157f7643b52f68fcb4e80806d185c
     appBarTheme: const AppBarTheme(
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,

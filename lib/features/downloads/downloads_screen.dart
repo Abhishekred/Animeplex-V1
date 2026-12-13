@@ -1,3 +1,4 @@
+import '../../core/download/download_service.dart';
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -341,6 +342,29 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                   max: DownloadPrefs.connectionsMax,
                   onChanged: (n) => connections = n,
                   onCommit: (n) => prefs.setConnectionsPerDownload(n),
+                ),
+                FutureBuilder<({bool supported, bool enabled})>(
+                  future: DownloadService.liveUpdates(),
+                  builder: (context, snapshot) {
+                    final state = snapshot.data;
+                    if (state == null || !state.supported) return const SizedBox.shrink();
+                    return Column(children: [
+                      SwitchListTile(
+                        title: Text(l10n.downloadLiveUpdates),
+                        subtitle: Text(l10n.downloadLiveUpdatesSubtitle),
+                        value: state.enabled,
+                        onChanged: (value) async {
+                          await DownloadService.setLiveUpdates(value);
+                          if (ctx.mounted) setSheet(() {});
+                        },
+                      ),
+                      ListTile(
+                        title: Text(l10n.downloadLiveUpdatesSettings),
+                        trailing: const Icon(Icons.open_in_new),
+                        onTap: DownloadService.openPromotionSettings,
+                      ),
+                    ]);
+                  },
                 ),
                 const SizedBox(height: 12),
               ],

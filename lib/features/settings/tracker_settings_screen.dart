@@ -1,8 +1,5 @@
-<<<<<<< HEAD
+import '../../core/ui/sized_cached_image.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-=======
-import 'settings_scaffold.dart';
->>>>>>> ec19b20d231157f7643b52f68fcb4e80806d185c
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -11,7 +8,6 @@ import '../../l10n/l10n.dart';
 import '../../core/tracker/tracker.dart';
 import '../../core/ui/app_dialog.dart';
 import '../../core/ui/settings_widgets.dart';
-import 'package:watch_app/core/ui/sized_cached_image.dart';
 
 /// Connect / disconnect any [Tracker] (AniList, MyAnimeList, Simkl) and toggle
 /// its auto-sync. Connecting opens the provider's OAuth consent in the browser;
@@ -133,82 +129,6 @@ class _TrackerSettingsScreenState extends State<TrackerSettingsScreen> {
   }
 
   Widget _header(bool connected) {
-<<<<<<< HEAD
-=======
-    final mobile = useMobileSettings;
-    return Builder(
-      builder: (context) {
-        final scheme = Theme.of(context).colorScheme;
-        final cardBg = mobile
-            ? SettingsPresentation.cardColor(context)
-            : AppColors.surface;
-        final accent = mobile
-            ? SettingsPresentation.accent(context, cardBg)
-            : AppColors.accent;
-        final secondary = mobile
-            ? SettingsPresentation.subtitleColor(context)
-            : AppColors.textTertiary;
-
-        return Container(
-          margin: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: cardBg,
-            borderRadius: BorderRadius.circular(mobile ? 22 : 14),
-            border: mobile
-                ? Border.all(color: SettingsPresentation.borderColor(context))
-                : null,
-          ),
-          child: Row(
-            children: [
-              if (connected && (_t.viewerAvatar?.isNotEmpty ?? false))
-                ClipOval(
-                  child: SizedCachedImage(
-                    imageUrl: _t.viewerAvatar!,
-                    width: 52,
-                    height: 52,
-                    fit: BoxFit.cover,
-                    errorWidget: (_, _, _) => _fallbackAvatar(context),
-                  ),
-                )
-              else
-                _fallbackAvatar(context),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      connected
-                          ? (_t.viewerName ?? _t.displayName)
-                          : _t.displayName,
-                      style: AppText.headline.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: mobile
-                            ? scheme.onSurface
-                            : AppColors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      connected ? 'Connected' : 'Not connected',
-                      style: AppText.caption.copyWith(
-                        color: connected ? accent : secondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _fallbackAvatar(BuildContext context) {
-    final mobile = useMobileSettings;
->>>>>>> ec19b20d231157f7643b52f68fcb4e80806d185c
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 6),
       padding: const EdgeInsets.all(18),
@@ -220,7 +140,7 @@ class _TrackerSettingsScreenState extends State<TrackerSettingsScreen> {
         children: [
           if (connected && (_t.viewerAvatar?.isNotEmpty ?? false))
             ClipOval(
-              child: CachedNetworkImage(
+              child: SizedCachedImage(
                 imageUrl: _t.viewerAvatar!,
                 width: 52,
                 height: 52,

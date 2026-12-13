@@ -1,3 +1,4 @@
+import '../../core/ui/sized_cached_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/di/injector.dart';
@@ -9,8 +10,6 @@ import '../../core/theme/app_text.dart';
 import '../../l10n/l10n.dart';
 import '../../core/ui/app_dialog.dart';
 import '../../core/ui/settings_widgets.dart';
-import 'package:watch_app/core/ui/sized_cached_image.dart';
-import 'package:watch_app/core/cache/app_image_cache.dart';
 
 /// Connect Discord (OAuth in the external browser — no token scraping) and
 /// toggle Rich Presence. Presence shows what you're watching/browsing on your
@@ -105,36 +104,17 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                           ? '@${_rpc.username}'
                           : null,
                       leading: _rpc.avatarUrl.isNotEmpty
-<<<<<<< HEAD
                           ? ClipOval(
-                              child: Image.network(
-                                _rpc.avatarUrl,
+                              child: SizedCachedImage(
+                                imageUrl: _rpc.avatarUrl,
                                 width: 42,
                                 height: 42,
                                 fit: BoxFit.cover,
-                                errorBuilder: (_, error, stackTrace) =>
+                                errorWidget: (_, error, stackTrace) =>
                                     const SizedBox(
                                       width: 42,
                                       height: 42,
                                       child: Icon(Icons.person_rounded),
-=======
-                          ? ClipRRect(
-                              borderRadius: BorderRadius.circular(
-                                useMobileSettings ? 12 : 21,
-                              ),
-                              child: SizedCachedImage(
-                                imageUrl: _rpc.avatarUrl,
-                                cacheManager: AppImageCache.manager,
-                                width: useMobileSettings ? 40 : 42,
-                                height: useMobileSettings ? 40 : 42,
-                                fit: BoxFit.cover,
-                                fadeInDuration: Duration.zero,
-                                errorWidget: (_, error, stackTrace) =>
-                                    SizedBox(
-                                      width: useMobileSettings ? 40 : 42,
-                                      height: useMobileSettings ? 40 : 42,
-                                      child: const Icon(Icons.person_rounded),
->>>>>>> ec19b20d231157f7643b52f68fcb4e80806d185c
                                     ),
                               ),
                             )
@@ -389,7 +369,6 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-<<<<<<< HEAD
                   SizedBox(
                     width: 88,
                     height: 88,
@@ -397,14 +376,12 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                       children: [
                         ClipRRect(
                           borderRadius: BorderRadius.circular(10),
-                          child: Image.network(
-                            'https://images.metahub.space/poster/small/tt14986406/img',
+                          child: SizedCachedImage(
+                            imageUrl: 'https://images.metahub.space/poster/small/tt14986406/img',
                             width: 80,
                             height: 80,
                             fit: BoxFit.cover,
-                            cacheWidth: 240,
-                            excludeFromSemantics: true,
-                            errorBuilder: (_, error, stackTrace) => Container(
+                            errorWidget: (_, error, stackTrace) => Container(
                               width: 80,
                               height: 80,
                               color: AppColors.surface2,
@@ -431,44 +408,6 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                                 width: 28,
                                 height: 28,
                                 excludeFromSemantics: true,
-=======
-                  Text(
-                    'Watching ${discordSourceLine(_rpc.nameSrc, title: title, episode: episode, appText: DiscordConfig.appName)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.body.copyWith(color: primary),
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      SizedBox(
-                        width: 88,
-                        height: 88,
-                        child: Stack(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
-                              child: SizedCachedImage(
-                                imageUrl:
-                                    'https://images.metahub.space/poster/small/tt14986406/img',
-                                cacheManager: AppImageCache.manager,
-                                width: 80,
-                                height: 80,
-                                fit: BoxFit.cover,
-                                fadeInDuration: Duration.zero,
-                                errorWidget: (_, error, stackTrace) =>
-                                    Container(
-                                      width: 80,
-                                      height: 80,
-                                      color: mutedFill,
-                                      alignment: Alignment.center,
-                                      child: Icon(
-                                        Icons.movie_outlined,
-                                        color: secondary,
-                                      ),
-                                    ),
->>>>>>> ec19b20d231157f7643b52f68fcb4e80806d185c
                               ),
                             ),
                           ),

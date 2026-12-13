@@ -309,42 +309,41 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       maxHeight: MediaQuery.of(context).size.height * 0.6,
                     ),
                     child: SingleChildScrollView(
+
                       clipBehavior: Clip.none,
                       padding: const EdgeInsets.only(bottom: 12),
-                      child: Column(
-                        children: [
-                          for (final (value, label) in options)
-                            TvListFocusable(
-                              autofocus: value == current,
-                              semanticLabel: label,
-                              onTap: () => Navigator.pop(ctx, value),
-                              child: ExcludeSemantics(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 24,
-                                    vertical: 14,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          label,
-                                          style: AppText.headline,
-                                        ),
+                      child: Column(children: [
+                        for (final (value, label) in options)
+                          TvListFocusable(
+                            autofocus: value == current,
+                            semanticLabel: label,
+                            onTap: () => Navigator.pop(ctx, value),
+                            child: ExcludeSemantics(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 24,
+                                  vertical: 14,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        label,
+                                        style: AppText.headline,
                                       ),
-                                      if (value == current)
-                                        Icon(
-                                          Icons.check,
-                                          color: AppColors.accent,
-                                          size: 20,
-                                        ),
-                                    ],
-                                  ),
+                                    ),
+                                    if (value == current)
+                                      Icon(
+                                        Icons.check,
+                                        color: AppColors.accent,
+                                        size: 20,
+                                      ),
+                                  ],
                                 ),
                               ),
                             ),
-                        ],
-                      ),
+                          ),
+                      ]),
                     ),
                   ),
                 ),
@@ -586,51 +585,13 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
 
   /// A boolean row rendered as a [SwitchListTile.adaptive] styled to sit
   /// inside a [SettingsCard] alongside the [SettingsTile] picker rows.
-<<<<<<< HEAD
-=======
-  /// Performance mode forces these to the cheap look, so the control is shown
-  /// but can't be changed until the mode is turned off.
-  Widget _lockedByPerformance(Widget child) => PerformancePrefs.enabled
-      ? Opacity(opacity: 0.45, child: AbsorbPointer(child: child))
-      : child;
-
-  Widget _playerAppearancePicker({
-    required String title,
-    String? help,
-    required String value,
-    required Map<String, String> options,
-    required Future<void> Function(String) save,
-  }) => SettingsSearchTarget.reveal(
-    context,
-    title,
-    (_) => ListTile(
-      title: Text(title),
-      subtitle: help == null ? null : Text(help),
-      trailing: DropdownButton<String>(
-        value: value,
-        items: [
-          for (final option in options.entries)
-            DropdownMenuItem(value: option.key, child: Text(option.value)),
-        ],
-        onChanged: (value) async {
-          if (value == null) return;
-          await save(value);
-          if (mounted) setState(() {});
-        },
-      ),
-    ),
-  );
-
   Future<void> _pickNextEpisodeCountdown() async {
     final l10n = context.l10n;
     final picked = await _pick<int>(
       title: l10n.nextEpisodeCountdown,
       options: [
-        for (
-          var seconds = PlaybackPrefs.nextEpisodeCountdownMin;
-          seconds <= PlaybackPrefs.nextEpisodeCountdownMax;
-          seconds++
-        )
+        for (var seconds = PlaybackPrefs.nextEpisodeCountdownMin;
+             seconds <= PlaybackPrefs.nextEpisodeCountdownMax; seconds++)
           (seconds, l10n.secondsShort(seconds)),
       ],
       current: _prefs.nextEpisodeCountdownSeconds,
@@ -640,7 +601,6 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     if (mounted) setState(() {});
   }
 
->>>>>>> ec19b20d231157f7643b52f68fcb4e80806d185c
   Widget _nextEpisodeCountdownRow() {
     double val = _prefs.nextEpisodeCountdownSeconds.toDouble();
     final slider = StatefulBuilder(
@@ -1073,7 +1033,15 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                   if (mounted) setState(() {});
                 },
               ),
-              if (_prefs.showNextEpisodePopup) _nextEpisodeCountdownRow(),
+              if (_prefs.showNextEpisodePopup)
+                sl<AppMode>().isTv
+                    ? SettingsTile(
+                        icon: Icons.timer_outlined,
+                        title: context.l10n.nextEpisodeCountdown,
+                        subtitle: context.l10n.secondsShort(_prefs.nextEpisodeCountdownSeconds),
+                        onTap: _pickNextEpisodeCountdown,
+                      )
+                    : _nextEpisodeCountdownRow(),
               _toggleRow(
                 icon: Icons.fast_forward_outlined,
                 title: context.l10n.autoSkipFillerEpisodes,
@@ -1400,7 +1368,6 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
             ],
           ),
 
-<<<<<<< HEAD
           // ── Subtitles ───────────────────────────────────────────────────
           SettingsSectionLabel(context.l10n.subtitles),
           SettingsCard(
@@ -1408,353 +1375,6 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
               // libass is the mpv renderer's .ass styling — the native TV
               // player styles subtitles via ExoPlayer instead, so hide on TV.
               if (!sl<AppMode>().isTv)
-=======
-      // ── Playback behaviour ──────────────────────────────────────────
-      SettingsSectionLabel(context.l10n.playback),
-      SettingsCard(
-        children: [
-          SettingsAnchoredRow(
-            id: 'resumePlayback',
-            child: _toggleRow(
-              icon: Icons.history_outlined,
-              title: context.l10n.resumePlayback,
-              subtitle: context.l10n.continueFromWhereYouLeftOff,
-              value: _prefs.autoResume,
-              onChanged: (v) async {
-                await _prefs.setAutoResume(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'askBeforeJumping',
-            child: _toggleRow(
-              icon: Icons.visibility_outlined,
-              title: context.l10n.askBeforeJumping,
-              subtitle: context.l10n.askBeforeJumpingSubtitle,
-              value: _prefs.askOnJump,
-              onChanged: (v) async {
-                await _prefs.setAskOnJump(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'autoAddToMyList',
-            child: _toggleRow(
-              icon: Icons.playlist_add_check_rounded,
-              title: context.l10n.autoAddToMyList,
-              subtitle: context.l10n.addATitleToMyListWhenYouStartWatchingIt,
-              value: _prefs.autoAddToMyList,
-              onChanged: (v) async {
-                await _prefs.setAutoAddToMyList(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'autoTrack',
-            child: _toggleRow(
-              icon: Icons.sync_rounded,
-              title: context.l10n.autoTrack,
-              subtitle: context.l10n.autoTrackSubtitle,
-              value: _prefs.autoTrack,
-              onChanged: (v) async {
-                await _prefs.setAutoTrack(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'closeConfirmation',
-            child: SettingsTile(
-              icon: Icons.exit_to_app_outlined,
-              title: context.l10n.closeConfirmation,
-              subtitle: switch (_prefs.closeConfirmation) {
-                'confirm' => context.l10n.closeConfirmationAsk,
-                'direct' => context.l10n.closeConfirmationDirect,
-                _ => context.l10n.closeConfirmationDoubleBack,
-              },
-              onTap: _pickCloseConfirmation,
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'autoplayNextEpisode',
-            child: _toggleRow(
-              icon: Icons.skip_next_outlined,
-              title: context.l10n.autoplayNextEpisode,
-              value: _prefs.autoplayNext,
-              onChanged: (v) async {
-                await _prefs.setAutoplayNext(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'showNextEpisodePopup',
-            child: _toggleRow(
-              icon: Icons.picture_in_picture_alt_rounded,
-              title: context.l10n.showNextEpisodePopup,
-              subtitle: context.l10n.showNextEpisodePopupDescription,
-              value: _prefs.showNextEpisodePopup,
-              onChanged: (v) async {
-                await _prefs.setShowNextEpisodePopup(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          if (_prefs.showNextEpisodePopup)
-            SettingsAnchoredRow(
-              id: 'nextEpisodeCountdown',
-              child: sl<AppMode>().isTv
-                  ? SettingsTile(
-                      icon: Icons.timer_outlined,
-                      title: context.l10n.nextEpisodeCountdown,
-                      subtitle: context.l10n.secondsShort(
-                        _prefs.nextEpisodeCountdownSeconds,
-                      ),
-                      onTap: _pickNextEpisodeCountdown,
-                    )
-                  : _nextEpisodeCountdownRow(),
-            ),
-          SettingsAnchoredRow(
-            id: 'autoSkipFillerEpisodes',
-            child: _toggleRow(
-              icon: Icons.fast_forward_outlined,
-              title: context.l10n.autoSkipFillerEpisodes,
-              subtitle: context.l10n.autoSkipFillerSubtitle,
-              value: _prefs.autoSkipFiller,
-              onChanged: (v) async {
-                await _prefs.setAutoSkipFiller(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'autoplayTrailer',
-            child: _toggleRow(
-              icon: Icons.movie_outlined,
-              title: context.l10n.autoplayTrailer,
-              subtitle: context.l10n.playATitleSTrailerOnItsDetailPage,
-              value: _prefs.autoplayTrailer,
-              onChanged: (v) async {
-                await _prefs.setAutoplayTrailer(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'playTrailersInHD',
-            child: _toggleRow(
-              icon: Icons.high_quality_outlined,
-              title: context.l10n.playTrailersInHD,
-              subtitle: context.l10n.playTrailersInHDSubtitle,
-              value: _prefs.trailerHd,
-              onChanged: (v) async {
-                await _prefs.setTrailerHd(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'skipIntroButton',
-            child: _toggleRow(
-              icon: Icons.fast_forward_outlined,
-              title: context.l10n.skipIntroButton,
-              subtitle: context.l10n.showSkipOpeningEndingOnAnimeWhenDetected,
-              value: _prefs.skipIntro,
-              onChanged: (v) async {
-                await _prefs.setSkipIntro(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'settingsContentWarnings',
-            child: _toggleRow(
-              icon: Icons.shield_outlined,
-              title: widget.mobilePage == null
-                  ? 'Content warnings'
-                  : context.l10n.settingsContentWarnings,
-              subtitle: widget.mobilePage != null
-                  ? context.l10n.settingsContentWarningsDescription
-                  : 'A short card (violence, profanity…) when a movie or show starts. Asks a free community site, using only the title’s IMDb id',
-              value: _prefs.parentalGuide,
-              onChanged: (v) async {
-                await _prefs.setParentalGuide(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'autoSkipOpening',
-            child: _toggleRow(
-              icon: Icons.fast_forward_rounded,
-              title: context.l10n.autoSkipOpening,
-              subtitle: context.l10n.jumpPastTheOPOnItsOwnNoTap,
-              value: _prefs.autoSkipOp,
-              onChanged: (v) async {
-                await _prefs.setAutoSkipOp(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'autoSkipRecap',
-            child: _toggleRow(
-              icon: Icons.fast_forward_rounded,
-              title: context.l10n.autoSkipRecap,
-              subtitle: context.l10n.jumpPastThePreviouslyOnRecapNoTap,
-              value: _prefs.autoSkipRecap,
-              onChanged: (v) async {
-                await _prefs.setAutoSkipRecap(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'autoSkipEnding',
-            child: _toggleRow(
-              icon: Icons.fast_forward_rounded,
-              title: context.l10n.autoSkipEnding,
-              subtitle: context.l10n.jumpPastTheEDOnItsOwnNoTap,
-              value: _prefs.autoSkipEd,
-              onChanged: (v) async {
-                await _prefs.setAutoSkipEd(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          SettingsAnchoredRow(
-            id: 'megaskipButton',
-            child: _toggleRow(
-              icon: Icons.keyboard_double_arrow_right_rounded,
-              title: context.l10n.megaskipButton,
-              subtitle: context.l10n.aJumpForwardButtonInThePlayerAnyVideo,
-              value: _prefs.megaSkip,
-              onChanged: (v) async {
-                await _prefs.setMegaSkip(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          // On TV the inline slider traps D-pad focus (↑/↓ change the value
-          // instead of moving on), so use a picker row there instead.
-          if (_prefs.megaSkip)
-            SettingsAnchoredRow(
-              id: 'megaSkipDuration',
-              child: sl<AppMode>().isTv
-                  ? SettingsTile(
-                      icon: Icons.timer_outlined,
-                      title: context.l10n.megaSkipDuration,
-                      subtitle: context.l10n.secondsShort(
-                        _prefs.megaSkipSeconds,
-                      ),
-                      onTap: _pickMegaSkipDuration,
-                    )
-                  : _megaSkipDurationRow(),
-            ),
-          if (sl<AppMode>().isTv && !isAppleTv)
-            SettingsAnchoredRow(
-              id: 'seekButton',
-              child: _toggleRow(
-                icon: Icons.forward_10,
-                title: context.l10n.seekButton,
-                subtitle: context.l10n.seekButtonDescription,
-                value: _prefs.seekButtons,
-                onChanged: (v) async {
-                  await _prefs.setSeekButtons(v);
-                  if (mounted) setState(() {});
-                },
-              ),
-            ),
-          if (_prefs.seekButtons)
-            SettingsAnchoredRow(
-              id: 'seekButtonDuration',
-              child: SettingsTile(
-                icon: Icons.timer_outlined,
-                title: context.l10n.seekButtonDuration,
-                subtitle: context.l10n.secondsShort(_prefs.tvSeekSeconds),
-                onTap: _pickSeekSecondsForTV,
-              ),
-            ),
-          SettingsAnchoredRow(
-            id: 'keepScreenOn',
-            child: _toggleRow(
-              icon: Icons.screen_lock_portrait_outlined,
-              title: context.l10n.keepScreenOn,
-              value: _prefs.keepScreenOn,
-              onChanged: (v) async {
-                await _prefs.setKeepScreenOn(v);
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
-          if (!sl<AppMode>().isTv)
-            SettingsAnchoredRow(
-              id: 'defaultAspect',
-              child: SettingsTile(
-                icon: Icons.aspect_ratio_rounded,
-                title: 'Default aspect ratio',
-                subtitle: _labelFor(
-                  _aspectOptions,
-                  _prefs.defaultAspect,
-                  'Fit',
-                ),
-                onTap: _pickAspect,
-              ),
-            ),
-          // Orientation also controls the phone player's opening layout.
-          if (!sl<AppMode>().isTv)
-            SettingsAnchoredRow(
-              id: 'orientationLock',
-              child: SettingsTile(
-                icon: Icons.screen_rotation,
-                title: context.l10n.orientationLock,
-                subtitle: _labelFor(
-                  _orientationOptions,
-                  _prefs.playerOrientation,
-                  _prefs.playerOrientation,
-                ),
-                onTap: _pickOrientation,
-              ),
-            ),
-          if (!sl<AppMode>().isTv)
-            SettingsAnchoredRow(
-              id: 'portraitVideoEdgeToEdge',
-              child: _toggleRow(
-                icon: Icons.width_full_outlined,
-                title: context.l10n.portraitVideoEdgeToEdge,
-                value: _prefs.portraitVideoEdgeToEdge,
-                onChanged: (v) async {
-                  await _prefs.setPortraitVideoEdgeToEdge(v);
-                  if (mounted) setState(() {});
-                },
-              ),
-            ),
-          // Portrait-only concept — the TV player has no "watch page" for
-          // it to sit behind. Both engines (mpv and native) read this.
-          if (!sl<AppMode>().isTv)
-            SettingsAnchoredRow(
-              id: 'ambientPlayer',
-              child: _lockedByPerformance(
-_toggleRow(
-                icon: Icons.gradient_outlined,
-                title: context.l10n.ambientPlayer,
-                subtitle: context.l10n.ambientPlayerDescription,
-                value: _prefs.ambientPlayer,
-                onChanged: (v) async {
-                  await _prefs.setAmbientPlayer(v);
-                  if (mounted) setState(() {});
-                },
-              ),
-              ),
-            ),
-          if (!sl<AppMode>().isTv)
-            SettingsAnchoredRow(
-              id: 'ambientLandscape',
-              child: _lockedByPerformance(
->>>>>>> ec19b20d231157f7643b52f68fcb4e80806d185c
                 _toggleRow(
                   icon: Icons.subtitles_outlined,
                   title: context.l10n.styledSubtitlesLibass,

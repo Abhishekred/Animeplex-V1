@@ -1,3 +1,4 @@
+import '../../core/ui/sized_cached_image.dart';
 // Cast, Relations and Details tabs.
 part of 'detail_screen.dart';
 

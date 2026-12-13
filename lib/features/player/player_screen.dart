@@ -1,3 +1,4 @@
+import '../../core/cache/playback_memory.dart';
 import 'dart:async';
 import '../assistant/yuki_audio.dart';
 import 'dart:io';
@@ -756,23 +757,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
-<<<<<<< HEAD
     YukiAudio.select = _yukiHindi;
-=======
-    _fitIndex = switch (sl<PlaybackPrefs>().defaultAspect) {
-      'zoom' => 1, // BoxFit.cover
-      'stretch' => 2, // BoxFit.fill
-      _ => 0,
-    };
-    _appResumed =
-        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
-        AppLifecycleState.resumed;
-    WidgetsBinding.instance.addObserver(this);
-    // iPhone only: free picture memory while the video plays.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) PlaybackMemory.trimForPlayback(context);
     });
->>>>>>> ec19b20d231157f7643b52f68fcb4e80806d185c
     // Refresh the "enhancement shaders downloaded?" flag so the in-player picker
     // gates correctly (they're fetched on demand from Settings). Fire-and-forget.
     unawaited(ShaderPresets.refreshDownloaded());

@@ -100,15 +100,10 @@ android {
     // harmless to the per-ABI (arm) split builds.
     packaging {
         jniLibs {
-<<<<<<< HEAD
-            excludes += listOf("**/x86/**", "**/x86_64/**")
-            if (arm64Only) excludes += "**/armeabi-v7a/**"
-=======
-            // Allow emulator ABIs for instrumentation tests without changing release outputs.
-            if (System.getenv("ZANGETSU_DOWNLOADS_EMULATOR") != "1") {
+            if (System.getenv("ZANGETSU_DOWNLOADS_EMULATOR") != "1" || arm64Only) {
                 excludes += listOf("**/x86/**", "**/x86_64/**")
             }
->>>>>>> ec19b20d231157f7643b52f68fcb4e80806d185c
+            if (arm64Only) excludes += "**/armeabi-v7a/**"
             // Piper voice engine: downloaded on first use (see PiperStore), so it
             // adds nothing to the APK. Names are specific to sherpa-onnx.
             excludes += listOf(
