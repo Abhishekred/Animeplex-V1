@@ -14,6 +14,7 @@ import '../../core/models/person.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/states.dart';
+import 'package:watch_app/core/ui/sized_cached_image.dart';
 
 part 'person_page_tv.dart';
 
@@ -300,7 +301,7 @@ class _PersonPageState extends State<PersonPage> {
                           width: 60,
                           height: 60,
                           child: (r.photo != null && r.photo!.isNotEmpty)
-                              ? CachedNetworkImage(
+                              ? SizedCachedImage(
                                   imageUrl: r.photo!,
                                   fit: BoxFit.cover,
                                   placeholder: (_, _) =>
@@ -347,7 +348,7 @@ class _PersonPageState extends State<PersonPage> {
             child: AspectRatio(
               aspectRatio: 2 / 3,
               child: (w.cover != null && w.cover!.isNotEmpty)
-                  ? CachedNetworkImage(
+                  ? SizedCachedImage(
                       imageUrl: w.cover!,
                       fit: BoxFit.cover,
                       placeholder: (_, _) =>

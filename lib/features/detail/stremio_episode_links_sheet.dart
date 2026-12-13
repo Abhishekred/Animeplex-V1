@@ -15,6 +15,8 @@ import '../../core/stremio/stremio_ref.dart';
 import '../../core/stremio/stremio_stream_mapping.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import 'package:watch_app/core/ui/sized_cached_image.dart';
+import 'package:watch_app/core/cache/app_image_cache.dart';
 
 /// Stremio-owned titles bypass the normal extension resolver: Play, Resume
 /// and episode taps open this grouped links sheet instead.
@@ -911,11 +913,13 @@ class _BannerHeader extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-          Image.network(
-            bannerUrl,
-            headers: bannerHeaders,
+          SizedCachedImage(
+            imageUrl: bannerUrl,
+            cacheManager: AppImageCache.manager,
+            httpHeaders: bannerHeaders,
             fit: BoxFit.cover,
-            errorBuilder: (_, _, _) =>
+            fadeInDuration: Duration.zero,
+            errorWidget: (_, _, _) =>
                 ColoredBox(color: AppColors.surface2),
           ),
           // Legibility scrim up top, then a melt into the sheet background
