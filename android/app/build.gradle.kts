@@ -45,6 +45,7 @@ val isNightly =
 // Opt-in for a genuinely unsigned release APK (for manual MT Manager signing).
 // Normal local and CI builds keep their existing signing behaviour.
 val isUnsignedApk = System.getenv("ZANGETSU_UNSIGNED_APK") == "1"
+val arm64Only = System.getenv("ANIMEPLEX_ARM64_ONLY") == "1"
 
 android {
     namespace = "com.spyou.watch_app"
@@ -100,6 +101,7 @@ android {
     packaging {
         jniLibs {
             excludes += listOf("**/x86/**", "**/x86_64/**")
+            if (arm64Only) excludes += "**/armeabi-v7a/**"
             // Piper voice engine: downloaded on first use (see PiperStore), so it
             // adds nothing to the APK. Names are specific to sherpa-onnx.
             excludes += listOf(

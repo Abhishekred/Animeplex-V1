@@ -27,6 +27,7 @@ jobs:
     env:
       ZANGETSU_NO_DISCORD: "1"
       ZANGETSU_UNSIGNED_APK: "1"
+      ANIMEPLEX_ARM64_ONLY: "1"
 
     steps:
       - name: Checkout updated branch
@@ -137,7 +138,7 @@ jobs:
         run: flutter test test/features/assistant/yuki_title_test.dart
 
       - name: Prepare Android release build
-        run: flutter build apk --release --config-only
+        run: flutter build apk --release --target-platform android-arm64 --config-only
 
       # Gradle builds this directly because the Flutter APK copier assumes
       # a signed app-release.apk and cannot locate app-release-unsigned.apk.
@@ -147,7 +148,7 @@ jobs:
         run: |
           set -euo pipefail
           cd android
-          ./gradlew --no-daemon --build-cache :app:assembleRelease
+          ./gradlew --no-daemon --build-cache -Ptarget-platform=android-arm64 :app:assembleRelease
 
       - name: Verify and prepare unsigned APK
         shell: bash
@@ -159,6 +160,14 @@ jobs:
             exit 1
           fi
           unzip -tqq "$apk"
+          python3 - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              abis = {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")}
+              assert abis == {"arm64-v8a"}, f"Unexpected APK ABIs: {abis}"
+              assert "lib/arm64-v8a/libapp.so" in apk.namelist(), "Missing ARM64 Flutter app"
+              print("Verified ARM64-only APK")
+          PY
           unzip -p "$apk" AndroidManifest.xml > /dev/null
           aapt2="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 2 -type f -name aapt2 | sort -V | tail -n 1)"
           test -x "$aapt2"
@@ -177,14 +186,14 @@ jobs:
             exit 1
           fi
           mkdir -p dist
-          cp "$apk" dist/AnimePlex-unsigned.apk
-          echo "Unsigned APK ready: $(du -h dist/AnimePlex-unsigned.apk | cut -f1)"
+          cp "$apk" dist/AnimePlex-arm64-v8a-unsigned.apk
+          echo "Unsigned APK ready: $(du -h dist/AnimePlex-arm64-v8a-unsigned.apk | cut -f1)"
 
       - name: Upload unsigned APK only
         uses: actions/upload-artifact@v4
         with:
-          name: AnimePlex-unsigned-${{ github.run_number }}
-          path: dist/AnimePlex-unsigned.apk
+          name: AnimePlex-arm64-v8a-unsigned-${{ github.run_number }}
+          path: dist/AnimePlex-arm64-v8a-unsigned.apk
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
