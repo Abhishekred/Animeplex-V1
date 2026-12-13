@@ -46,11 +46,16 @@ bounds.getCenter(center);distance=Math.max(.5,diagonal*1.45);
 if(glb){controls.maxDistance=Math.max(12,distance*4);controls.minDistance=Math.min(.15,distance*.1);camera.far=Math.max(100,distance*10);camera.updateProjectionMatrix();renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);}
 window.resetCamera();mixer=new THREE.AnimationMixer(model);
 if(vrm){armSigns={left:armSign('left'),right:armSign('right')};loadMotions(vrm);}
-else if(gltf.animations.length){mixer.clipAction(gltf.animations[0]).play();}
-status.textContent='';window.YukiStatus?.postMessage(vrm?'ready':'ready-glb');
+else {
+ const clip=gltf.animations.find(c=>Number.isFinite(c.duration)&&c.duration>0&&c.tracks.length);
+ if(clip){mixer.clipAction(clip).reset().setLoop(THREE.LoopRepeat,Infinity).setEffectiveWeight(1).setEffectiveTimeScale(1).play();mixer.update(0);}
+ model.updateMatrixWorld(true);
+ renderer.render(scene,camera);
+}
+status.textContent=glb&&!gltf.animations.some(c=>Number.isFinite(c.duration)&&c.duration>0&&c.tracks.length)?'No embedded animation':'';window.YukiStatus?.postMessage(vrm?'ready':'ready-glb');
 }catch(e){status.textContent=String(e);window.YukiStatus?.postMessage(String(e));}};window.modelParts=[];window.YukiStatus?.postMessage('renderer-ready');
 const clock=new THREE.Clock();let t=0,glbFrameTime=0;
-renderer.setAnimationLoop(()=>{let dt=clock.getDelta();if(glb){glbFrameTime+=dt;if(glbFrameTime<1/30)return;dt=glbFrameTime;glbFrameTime=0;}dt=Math.min(dt,glb ? .1 : .05);t+=dt;
+renderer.setAnimationLoop(()=>{let dt=clock.getDelta();if(glb){glbFrameTime+=Math.max(0,dt);if(glbFrameTime+.0005<1/30)return;dt=glbFrameTime;glbFrameTime=0;}dt=Math.min(dt,glb ? .5 : .05);t+=dt;
 if(vrm){elapsed+=dt;if(action&&elapsed>=nextAt){walking=false;const options=clips.filter(c=>c.name!=='world-walk');if(options.length){const choices=options.filter(c=>c!==action.getClip());const pool=choices.length?choices:options;const clip=pool[Math.floor(Math.random()*pool.length)];play(clip,Math.max(3,clip.duration));}else{action.fadeOut(.3);action=null;}}if(walking){walkOffset=Math.min(0,walkOffset+dt*.5);}else{walkOffset*=Math.exp(-dt*5);}vrm.scene.position.z=walkOffset;if(action){mixer.update(dt);}else{const bone=(n)=>vrm.humanoid.getNormalizedBoneNode(n);
 const spine=bone('spine'),head=bone('head'),left=bone('leftUpperArm'),right=bone('rightUpperArm');
 if(spine)spine.rotation.x=.025*Math.sin(t*1.8);
@@ -58,6 +63,6 @@ if(head){head.rotation.y=.08*Math.sin(t*.65);head.rotation.z=.035*Math.sin(t*.9)
 if(left)left.rotation.z=armSigns.left*1.05+.025*Math.sin(t*1.5);
 if(right)right.rotation.z=armSigns.right*1.05-.025*Math.sin(t*1.5);
 }const phase=t%4.7;vrm.expressionManager?.setValue('blink',phase<.18?Math.sin(phase/.18*Math.PI):0);
-vrm.update(dt);}else if(glb){mixer?.update(dt);}
+vrm.update(dt);}else if(glb){mixer?.update(dt);glb.updateMatrixWorld(true);}
 controls.update();renderer.render(scene,camera);});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});

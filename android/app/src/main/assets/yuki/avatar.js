@@ -42,15 +42,32 @@ try {
     renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));
     new ResizeObserver(fit).observe(document.body);fit();
     const mixer=new THREE.AnimationMixer(model);
-    if(gltf.animations.length)mixer.clipAction(gltf.animations[0]).play();
+    const clip=gltf.animations.find(c=>Number.isFinite(c.duration)&&c.duration>0&&c.tracks.length);
+    if(clip){
+      mixer.clipAction(clip).reset().setLoop(THREE.LoopRepeat,Infinity).setEffectiveWeight(1).setEffectiveTimeScale(1).play();
+      mixer.update(0);
+    }
+    // Use an elapsed clock independent of the WebGL callback timestamp.
+    // Do not cap animation advancement to the render interval: a slow frame
+    // still needs to advance the embedded clip by the time that elapsed.
+    model.updateMatrixWorld(true);
+    renderer.render(scene,camera);
     window.yukiRuntimeReady=true;
-    status.textContent='';
-    let last=performance.now();
-    renderer.setAnimationLoop(now=>{
-      const dt=(now-last)/1000;
-      if(dt<1/30)return;
-      last=now;mixer.update(Math.min(dt,.1));renderer.render(scene,camera);
-    });
+    status.textContent=clip?'':'No embedded animation';
+    let previous=performance.now(),pending=0;
+    function frame(){
+      requestAnimationFrame(frame);
+      const now=performance.now();
+      pending+=Math.max(0,(now-previous)/1000);
+      previous=now;
+      if(pending+0.0005<1/30)return;
+      const dt=pending;pending=0;
+      if(clip)mixer.update(Math.min(dt,.5));
+      model.updateMatrixWorld(true);
+      renderer.render(scene,camera);
+    }
+    document.addEventListener('visibilitychange',()=>{previous=performance.now();pending=0;});
+    requestAnimationFrame(frame);
   } else {
   VRMUtils.rotateVRM0(avatar);
   scene.add(avatar.scene);
