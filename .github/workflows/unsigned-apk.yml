@@ -1,4 +1,5 @@
 name: AnimePlex Unsigned APK
+# ARM64 build after upstream integration f480726.
 
 on:
   push:
