@@ -15,6 +15,8 @@ if(ANDROID_ABI STREQUAL "arm64-v8a" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/hima
   target_include_directories(yuki_hima_native PRIVATE hima_upstream/src)
   target_compile_features(yuki_hima_native PRIVATE cxx_std_17)
   # ARMv8 baseline NEON: no mandatory dot-product or newer CPU instructions.
+  # Android does not provide Apple's Accelerate framework; use the native NEON kernels.
+  target_compile_definitions(yuki_hima_native PRIVATE HIMA_ACCELERATE=0)
   target_compile_options(yuki_hima_native PRIVATE -O3 -fexceptions -frtti)
   target_link_libraries(yuki_hima_native PRIVATE log)
 endif()
