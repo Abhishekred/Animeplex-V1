@@ -133,7 +133,7 @@ jobs:
           set -euo pipefail
           node --check tools/yuki-hima-offline/lab.js
           node --check tools/yuki-hima-offline/auto.js
-          node --test tools/yuki-hima-offline/latency.test.cjs
+          node --test tools/yuki-hima-offline/latency.test.cjs tools/yuki-hima-offline/resume.test.cjs
           python3 -m py_compile tools/yuki-hima-offline/prepare.py
           python3 tools/yuki-hima-offline/prepare.py --runtime-only
           mkdir -p android/app/src/main/assets/yuki_hima

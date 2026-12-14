@@ -66,6 +66,9 @@ def patch_worker(w):
     a = w.index("async function opfs()")
     b = w.index("// ---- download:",a)
     w = w[:a] + (ROOT/"pack-cache.js").read_text()+"\n"+w[b:]
+    a = w.index("async function fetchStreams(")
+    b = w.index("// rebuild the exact model",a)
+    w = w[:a] + (ROOT/"pack-resume.js").read_text()+"\n"+w[b:]
     a = w.index("async function ensure(file)")
     b = w.index("self.onmessage =",a)
     w = w[:a]+(ROOT/"pack-load.js").read_text()+"\n"+w[b:]
@@ -75,7 +78,7 @@ def patch_worker(w):
     w = w.replace(old,'''    if (q.type === "pack-status" || q.type === "download-pack") {
       const f = (await getManifest()).files["hi-voices.bin"];
       if (q.type === "download-pack") await downloadPack("hi-voices.bin");
-      post({type:"pack-status", installed:await hasPack(f)});
+      const installed=await hasPack(f);\n      const progress=installed?{saved:0,total:0}:await savedBytes(f,await getManifest());\n      post({type:"pack-status", installed,...progress});
       return;
     }
     const M = await engine();

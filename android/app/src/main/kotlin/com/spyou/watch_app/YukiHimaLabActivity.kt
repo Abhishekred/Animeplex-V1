@@ -42,10 +42,10 @@ class YukiHimaLabActivity : Activity() {
         }
     }
     override fun onPause() {
-        browser?.evaluateJavascript("document.getElementById('stop')?.click()", null)
+        browser?.evaluateJavascript("window.pauseVoiceLab && window.pauseVoiceLab()", null)
         browser?.onPause(); super.onPause()
     }
-    override fun onResume() { super.onResume(); browser?.onResume() }
+    override fun onResume() { super.onResume(); browser?.onResume(); browser?.evaluateJavascript("window.resumeVoiceLab && window.resumeVoiceLab()", null) }
     override fun onDestroy() {
         browser?.stopLoading(); browser?.destroy(); browser = null
         if (acquired) YukiHimaHost.release()
