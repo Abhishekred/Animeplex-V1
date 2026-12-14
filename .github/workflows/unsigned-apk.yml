@@ -139,6 +139,9 @@ jobs:
           mkdir -p android/app/src/main/assets/yuki_hima
           cp -R tools/yuki-hima-offline/.build/site/. android/app/src/main/assets/yuki_hima/
           test -s android/app/src/main/assets/yuki_hima/hima.wasm
+          mkdir -p android/app/src/main/cpp/hima_upstream
+          git -C tools/yuki-hima-offline/.build/hima-tts-cpp archive HEAD src LICENSE | tar -x -C android/app/src/main/cpp/hima_upstream
+          test -s android/app/src/main/cpp/hima_upstream/src/hima.cpp
 
       - name: Fetch Flutter dependencies
         run: flutter pub get
@@ -182,11 +185,13 @@ jobs:
           fi
           unzip -tqq "$apk"
           python3 - "$apk" <<'PY'
-          import sys, zipfile
+          import os, sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as apk:
               abis = {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")}
               assert abis == {"arm64-v8a"}, f"Unexpected APK ABIs: {abis}"
               assert "lib/arm64-v8a/libapp.so" in apk.namelist(), "Missing ARM64 Flutter app"
+              if os.environ.get("GITHUB_REF_NAME") == "experiment/yuki-hima-offline":
+                  assert "lib/arm64-v8a/libyuki_hima_native.so" in apk.namelist(), "Missing native Hima acceleration"
               print("Verified ARM64-only APK")
           PY
           unzip -p "$apk" AndroidManifest.xml > /dev/null

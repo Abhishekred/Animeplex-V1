@@ -75,7 +75,13 @@ def patch_worker(w):
     old = "    const M = await engine();\n    if (q.type"
     if old not in w:
         raise ValueError("Worker protocol changed")
-    w = w.replace(old,'''    if (q.type === "pack-status" || q.type === "download-pack") {
+    w = w.replace(old,'''    if (q.type === "export-pack") {
+      const f=(await getManifest()).files["hi-voices.bin"];
+      if(!f||f.sha256!==PINNED["hi-voices.bin"])throw Error("Unexpected native pack");
+      const bytes=await readPack(f);if(!bytes)throw Error("Download voice pack first");
+      post({type:"native-pack",bytes},[bytes.buffer]);return;
+    }
+    if (q.type === "pack-status" || q.type === "download-pack") {
       const f = (await getManifest()).files["hi-voices.bin"];
       if (q.type === "download-pack") await downloadPack("hi-voices.bin");
       const installed=await hasPack(f);\n      const progress=installed?{saved:0,total:0}:await savedBytes(f,await getManifest());\n      post({type:"pack-status", installed,...progress});

@@ -93,3 +93,29 @@ window.speakLocal=q=>{
  if(!warming)next();
 };
 YukiAudio.ready();
+
+// One-time, local migration from the existing IndexedDB pack into a native mmap file.
+let exportWorker=null;
+window.exportNativePack=()=>{
+ if(exportWorker)return;
+ const w=new Worker("worker.js");exportWorker=w;
+ const stop=()=>{w.terminate();if(exportWorker===w)exportWorker=null;};
+ const fail=message=>{try{YukiAudio.packError(String(message));}finally{stop();}};
+ w.onerror=e=>fail(e.message||"Native pack export failed");
+ w.onmessage=e=>{
+  const m=e.data;
+  if(m.type==="error"){fail(m.text);return;}
+  if(m.type!=="native-pack")return;
+  try{
+   const a=m.bytes;if(!YukiAudio.packBegin(a.length))throw Error("Cannot reserve native voice storage");
+   for(let i=0;i<a.length;i+=196608){
+    let b="";
+    for(let j=i;j<Math.min(i+196608,a.length);j+=24576)b+=btoa(String.fromCharCode(...a.subarray(j,Math.min(j+24576,a.length))));
+    if(!YukiAudio.packChunk(b))throw Error("Native voice storage write failed");
+   }
+   if(!YukiAudio.packFinish())throw Error("Native pack checksum or storage failed");
+   stop();
+  }catch(err){fail(err.message);}
+ };
+ w.postMessage({type:"export-pack"});
+};

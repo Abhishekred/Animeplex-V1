@@ -21,6 +21,10 @@ internal class YukiHimaSpeech(private val context: Context) {
     private var acquired = false
     private var ready = false
     private var warmRequested = false
+    private var nativeDisabled = false
+    private var exporting = false
+    private var nativeWarmed = false
+    private val installer = YukiHimaNative.Installer(context)
     private var sequence = 0L
     private var request: Request? = null
     private var player: MediaPlayer? = null
@@ -32,9 +36,21 @@ internal class YukiHimaSpeech(private val context: Context) {
         var audio: ByteArrayOutputStream = ByteArrayOutputStream(), var dispatched: Boolean = false,
         val parts: ArrayDeque<ByteArray> = ArrayDeque(), var finalReceived: Boolean = false,
         var started: Boolean = false, var bytes: Int = 0,
+        @Volatile var cancelled: Boolean = false, var native: Boolean = false,
         val startedAt: Long = SystemClock.elapsedRealtime())
 
     inner class Bridge {
+        @JavascriptInterface fun packBegin(size: Long): Boolean = installer.begin(size)
+        @JavascriptInterface fun packChunk(data: String): Boolean = installer.chunk(data)
+        @JavascriptInterface fun packFinish(): Boolean {
+            val ok=installer.finish()
+            ui.post { if(!closed) { exporting=false; if(ok) { destroyWeb(); if(request!=null)dispatch() else warm() } else nativeUnavailable() } }
+            return ok
+        }
+        @JavascriptInterface fun packError(message: String) {
+            installer.abort()
+            ui.post { if(!closed && exporting) { android.util.Log.w("YukiVoice",message.take(120)); exporting=false; nativeUnavailable() } }
+        }
         @JavascriptInterface fun ready() { ui.post { if (!closed) { ready = true; dispatch(); dispatchWarm() } } }
         @JavascriptInterface fun chunk(id: String, data: String) {
             if (data.length > 45000) return
@@ -66,6 +82,7 @@ internal class YukiHimaSpeech(private val context: Context) {
     fun warm() {
         if (closed || request != null) return
         warmRequested = true
+        if (canNative() && YukiHimaNative.installed(context)) { warmNative(); return }
         try { ensureWeb(); dispatchWarm() }
         catch (_: Exception) { destroyWeb() }
     }
@@ -81,6 +98,7 @@ internal class YukiHimaSpeech(private val context: Context) {
     private fun dispatchWarm() {
         if (!ready || !warmRequested || request != null) return
         warmRequested = false
+        if(canNative()) { if(YukiHimaNative.installed(context)) warmNative() else exportPack(); return }
         web?.evaluateJavascript("window.warmLocal()", null)
     }
     fun speak(text: String, voice: String, start: () -> Unit, done: () -> Unit, failure: (String) -> Unit) {
@@ -89,15 +107,76 @@ internal class YukiHimaSpeech(private val context: Context) {
         warmRequested = false
         request = Request((++sequence).toString(), text, voice, start, done, failure)
         refreshTimeout()
-        try { ensureWeb(); dispatch() }
+        try { if(!canNative() || !YukiHimaNative.installed(context))ensureWeb(); dispatch() }
         catch (_: Exception) { fail("Voice runtime unavailable"); destroyWeb() }
     }
     private fun dispatch() {
         val r = request ?: return
-        if (!ready || r.dispatched) return
+        if (r.dispatched) return
+        if(canNative()) {
+            if(YukiHimaNative.installed(context)) { dispatchNative(r); return }
+            if(ready)exportPack();return
+        }
+        if(!ready)return
         r.dispatched = true
         val args = JSONObject().put("id",r.id).put("text",r.text).put("voice",r.voice).toString()
         web?.evaluateJavascript("window.speakLocal($args)", null)
+    }
+    private fun canNative(): Boolean = !nativeDisabled && YukiHimaNative.available
+    private fun exportPack() {
+        if(exporting || !ready)return
+        exporting=true
+        web?.evaluateJavascript("window.exportNativePack()",null)
+    }
+    private fun nativeUnavailable() {
+        nativeDisabled=true; exporting=false
+        installer.abort()
+        try {
+            ensureWeb()
+            if(request!=null)dispatch() else { warmRequested=true; dispatchWarm() }
+        }catch(_:Exception){fail("Voice runtime unavailable");destroyWeb()}
+    }
+    private fun warmNative() {
+        if(nativeWarmed)return
+        nativeWarmed=true;warmRequested=false
+        val path=YukiHimaNative.file(context).absolutePath
+        YukiHimaNative.executor.execute {
+            val ok=runCatching { YukiHimaNative.nativeWarm(path,YukiHimaNative.threads) }.getOrDefault(false)
+            if(!ok)ui.post{if(!closed && request==null)nativeUnavailable()}
+        }
+    }
+    private fun dispatchNative(r:Request) {
+        r.dispatched=true;r.native=true
+        val phrases=YukiHimaNative.split(r.text)
+        if(phrases.isEmpty()){fail("Empty speech");return}
+        val path=YukiHimaNative.file(context).absolutePath
+        YukiHimaNative.executor.execute {
+            for((index,phrase) in phrases.withIndex()){
+                if(r.cancelled)return@execute
+                val count=phrase.codePointCount(0,phrase.length)
+                val frames=kotlin.math.ceil((0.184*count+1.0)*12.5).toInt()
+                val bytes=runCatching{
+                    YukiHimaNative.nativeRender(path,YukiHimaNative.threads,phrase.toByteArray(Charsets.UTF_8),r.voice,
+                        YukiHimaNative.sequence.incrementAndGet(),frames)
+                }.getOrNull()
+                if(r.cancelled)return@execute
+                if(bytes==null || bytes.size<46) {
+                    ui.post {
+                        if(request!==r)return@post
+                        // Only retry before any phrase was produced; avoid repeating speech.
+                        if(index==0){r.dispatched=false;r.native=false;nativeUnavailable()}
+                        else fail("Native voice generation failed")
+                    }
+                    return@execute
+                }
+                val last=index==phrases.lastIndex
+                ui.post {
+                    if(request!==r || r.cancelled)return@post
+                    r.parts.addLast(bytes);r.finalReceived=last
+                    refreshTimeout();playNext()
+                }
+            }
+        }
     }
     private fun playNext() {
         val r = request ?: return
@@ -120,7 +199,7 @@ internal class YukiHimaSpeech(private val context: Context) {
                     p.start()
                     if (!r.started) {
                         r.started = true
-                        android.util.Log.i("YukiVoice", "first audio ms=" + (SystemClock.elapsedRealtime() - r.startedAt))
+                        android.util.Log.i("YukiVoice", (if(r.native) "native" else "wasm") + " first audio ms=" + (SystemClock.elapsedRealtime() - r.startedAt))
                         r.start()
                     }
                 } catch (_: Exception) { fail("Voice playback failed") }
@@ -143,13 +222,14 @@ internal class YukiHimaSpeech(private val context: Context) {
     }
     fun cancel() {
         val old = request
+        old?.cancelled=true
         request = null; ui.removeCallbacks(timeout); releaseAudio()
-        if (old != null && ready) web?.evaluateJavascript("window.cancelLocal()", null)
+        if (old != null && !old.native && ready) web?.evaluateJavascript("window.cancelLocal()", null)
     }
     private fun destroyWeb() {
         ready = false; warmRequested = false
         web?.let { runCatching { it.destroy() } }; web = null
         if (acquired) { acquired = false; YukiHimaHost.release() }
     }
-    fun close() { closed = true; cancel(); destroyWeb() }
+    fun close() { closed = true; cancel(); installer.abort(); destroyWeb() }
 }
