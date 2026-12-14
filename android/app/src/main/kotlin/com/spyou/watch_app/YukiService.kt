@@ -550,6 +550,10 @@ class YukiService : Service() {
         }
         messages.put(org.json.JSONObject().put("role","user").put("content",words))
         chatting=true
+        // Load the selected local speech model while the AI reply is being fetched.
+        if (YukiHimaChoice.get(this, profile.orEmpty()) != YukiHimaChoice.PHONE && !YukiHimaLabActivity.open) {
+            (himaSpeech ?: YukiHimaSpeech(this).also { himaSpeech = it }).warm()
+        }
         network.execute {
             val result=runCatching {
                 org.json.JSONObject(String(cloud("/chat",org.json.JSONObject().put("clientVersion",3).put("messages",messages),access),Charsets.UTF_8))

@@ -1,7 +1,28 @@
 "use strict";
-let worker=null, active=null;
-function clear(kill) { active=null; if(kill&&worker){worker.terminate();worker=null;} }
-window.cancelLocal=()=>clear(true);
+let worker=null, active=null, warming=false;
+function clear(kill) {
+ active=null;
+ if(kill&&worker){worker.terminate();worker=null;warming=false;}
+}
+window.cancelLocal=()=>{if(active)clear(true);};
+function splitText(value) {
+ const text=String(value).trim();
+ if(!text)return [];
+ const words=text.replace(/([।!?])(?=\S)/gu,"$1 ").match(/\S+\s*/gu)||[];
+ const parts=[];let current="";
+ for(const word of words){
+  const limit=parts.length===0?64:120;
+  if(current.trim()&&(current.length+word.trim().length>limit)){
+   parts.push(current.trim());current="";
+  }
+  current+=word;
+  if(/[।.!?…]["'”’)]?\s*$/u.test(current)&&current.trim().length>=16){
+   parts.push(current.trim());current="";
+  }
+ }
+ if(current.trim())parts.push(current.trim());
+ return parts;
+}
 function wav(s) {
  const a=new Uint8Array(44+s.length*2),v=new DataView(a.buffer);
  const str=(o,t)=>{for(let i=0;i<t.length;i++)a[o+i]=t.charCodeAt(i);};
@@ -11,30 +32,64 @@ function wav(s) {
  for(let i=0;i<s.length;i++)v.setInt16(44+i*2,Math.max(-1,Math.min(1,s[i]))*32767,true);
  return a;
 }
-function error(text) {const q=active;if(!q)return;clear(true);YukiAudio.error(q.id,String(text).slice(0,140));}
+function error(text) {
+ const q=active;clear(true);
+ if(q)YukiAudio.error(q.id,String(text).slice(0,140));
+}
+function next(){
+ const q=active;if(!q||warming)return;
+ try {ensureWorker().postMessage({type:"speak",text:q.parts[q.index],voice:q.voice,seed:Math.floor(Math.random()*1e9)});}
+ catch(e){error(e.message);}
+}
+function warmEnded(ok){
+ warming=false;
+ if(!ok&&worker){worker.terminate();worker=null;}
+ if(active)next();
+}
+function ensureWorker(){
+ if(worker)return worker;
+ const w=new Worker("worker.js");worker=w;
+ w.onerror=e=>{
+  if(worker!==w)return;
+  if(warming){warmEnded(false);return;}
+  error(e.message||"Voice worker failed");
+ };
+ w.onmessage=e=>{
+  if(worker!==w)return;
+  const m=e.data;
+  if(warming){
+   if(m.type==="ready")warmEnded(true);
+   else if(m.type==="error")warmEnded(false);
+   return;
+  }
+  const q=active;if(!q)return;
+  if(m.type==="error"){error(m.text);return;}
+  if(m.type!=="audio")return;
+  try {
+   const a=wav(m.samples);
+   q.bytes+=a.length;
+   if(q.bytes>12*1024*1024)throw Error("Voice reply too long");
+   for(let i=0;i<a.length;i+=24576){
+    YukiAudio.chunk(q.id,btoa(String.fromCharCode(...a.subarray(i,i+24576))));
+   }
+   const last=q.index+1===q.parts.length;
+   YukiAudio.partReady(q.id,last);
+   if(last){active=null;return;}
+   q.index++;next();
+  }catch(e){error(e.message);}
+ };
+ return w;
+}
+window.warmLocal=()=>{
+ if(worker||active||warming)return;
+ try {warming=true;ensureWorker().postMessage({type:"warm",file:"hi-voices.bin"});}
+ catch(e){warmEnded(false);}
+};
 window.speakLocal=q=>{
  if(active)clear(true);
- active=q;
- try {
-  if(!worker) {
-   worker=new Worker("worker.js");
-   worker.onerror=e=>error(e.message||"Voice worker failed");
-   worker.onmessage=e=>{
-    const m=e.data,r=active;if(!r)return;
-    if(m.type==="error"){error(m.text);return;}
-    if(m.type!=="audio")return;
-    try {
-     const a=wav(m.samples);
-     if(a.length>12*1024*1024)throw Error("Voice reply too long");
-     for(let i=0;i<a.length;i+=24576){
-      const part=a.subarray(i,i+24576);
-      YukiAudio.chunk(r.id,btoa(String.fromCharCode(...part)));
-     }
-     clear(false);YukiAudio.complete(r.id);
-    }catch(e){error(e.message);}
-   };
-  }
-  worker.postMessage({type:"speak",text:q.text,voice:q.voice,seed:Math.floor(Math.random()*1e9)});
- }catch(e){error(e.message);}
+ const parts=splitText(q.text);
+ if(!parts.length){YukiAudio.error(q.id,"Empty speech");return;}
+ active={...q,parts,index:0,bytes:0};
+ if(!warming)next();
 };
 YukiAudio.ready();
