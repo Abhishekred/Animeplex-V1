@@ -19,6 +19,11 @@ internal object YukiHimaNative {
     fun file(context: Context): File = File(context.filesDir, "yuki-hima-$HASH.bin")
     fun installed(context: Context): Boolean = file(context).let { it.isFile && it.length() == SIZE }
     external fun nativeWarm(path: String, threads: Int): Boolean
+    interface PcmSink {
+        fun isActive(): Boolean
+        fun onPcm(samples: ShortArray): Boolean
+    }
+    external fun nativeStream(path: String, threads: Int, text: ByteArray, voice: String, seed: Long, maxFrames: Int, sink: PcmSink): Boolean
     external fun nativeRender(path: String, threads: Int, text: ByteArray, voice: String, seed: Long, maxFrames: Int): ByteArray?
 
     fun split(text: String): List<String> {

@@ -146,6 +146,10 @@ class YukiService : Service() {
         ui.post(runtimeCheck)
         idleWakeAvailable = onDeviceAvailable()
         schedule(300)
+        // Prewarm installed native pack before the first reply, without a new download.
+        if (YukiHimaNative.installed(this) && YukiHimaChoice.get(this,profile.orEmpty()) != YukiHimaChoice.PHONE) {
+            (himaSpeech ?: YukiHimaSpeech(this).also { himaSpeech=it }).warm()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY

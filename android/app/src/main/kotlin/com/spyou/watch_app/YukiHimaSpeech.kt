@@ -3,6 +3,9 @@ package com.spyou.watch_app
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.AudioTrack
+import android.media.AudioFormat
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -37,6 +40,7 @@ internal class YukiHimaSpeech(private val context: Context) {
         val parts: ArrayDeque<ByteArray> = ArrayDeque(), var finalReceived: Boolean = false,
         var started: Boolean = false, var bytes: Int = 0,
         @Volatile var cancelled: Boolean = false, var native: Boolean = false,
+        @Volatile var streamTrack: AudioTrack? = null,
         val startedAt: Long = SystemClock.elapsedRealtime())
 
     inner class Bridge {
@@ -151,30 +155,83 @@ internal class YukiHimaSpeech(private val context: Context) {
         if(phrases.isEmpty()){fail("Empty speech");return}
         val path=YukiHimaNative.file(context).absolutePath
         YukiHimaNative.executor.execute {
-            for((index,phrase) in phrases.withIndex()){
+            var track: AudioTrack?=null
+            var written=0L
+            var started=false
+            var ok=false
+            try {
                 if(r.cancelled)return@execute
-                val count=phrase.codePointCount(0,phrase.length)
-                val frames=kotlin.math.ceil((0.184*count+1.0)*12.5).toInt()
-                val bytes=runCatching{
-                    YukiHimaNative.nativeRender(path,YukiHimaNative.threads,phrase.toByteArray(Charsets.UTF_8),r.voice,
-                        YukiHimaNative.sequence.incrementAndGet(),frames)
-                }.getOrNull()
-                if(r.cancelled)return@execute
-                if(bytes==null || bytes.size<46) {
-                    ui.post {
-                        if(request!==r)return@post
-                        // Only retry before any phrase was produced; avoid repeating speech.
-                        if(index==0){r.dispatched=false;r.native=false;nativeUnavailable()}
-                        else fail("Native voice generation failed")
+                val min=AudioTrack.getMinBufferSize(24000,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT)
+                require(min>0)
+                val t=AudioTrack.Builder()
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(24000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setBufferSizeInBytes(maxOf(min,7680*2))
+                    .build()
+                track=t; r.streamTrack=t
+                require(t.state==AudioTrack.STATE_INITIALIZED)
+                if(Build.VERSION.SDK_INT>=31)runCatching { t.setStartThresholdInFrames(minOf(t.bufferSizeInFrames,1920)) }
+                val sink=object:YukiHimaNative.PcmSink {
+                    override fun isActive()= !r.cancelled
+                    override fun onPcm(samples:ShortArray):Boolean {
+                        if(r.cancelled || samples.isEmpty())return false
+                        if(!started) {
+                            t.play();started=true
+                        }
+                        var offset=0
+                        var deadline=SystemClock.elapsedRealtime()+10000
+                        while(offset<samples.size && !r.cancelled) {
+                            val n=t.write(samples,offset,samples.size-offset,AudioTrack.WRITE_NON_BLOCKING)
+                            if(n<0)return false
+                            if(n==0) {
+                                if(SystemClock.elapsedRealtime()>deadline)return false
+                                Thread.sleep(5)
+                            }else {
+                                offset+=n;written+=n
+                                deadline=SystemClock.elapsedRealtime()+10000
+                                if(written==n.toLong())ui.post {
+                                    if(request===r&&!r.cancelled) {
+                                        r.started=true
+                                        android.util.Log.i("YukiVoice","native PCM first audio queued ms="+(SystemClock.elapsedRealtime()-r.startedAt))
+                                        refreshTimeout();r.start()
+                                    }
+                                }
+                            }
+                        }
+                        ui.post { if(request===r&&!r.cancelled)refreshTimeout() }
+                        return offset==samples.size && !r.cancelled
                     }
-                    return@execute
                 }
-                val last=index==phrases.lastIndex
-                ui.post {
-                    if(request!==r || r.cancelled)return@post
-                    r.parts.addLast(bytes);r.finalReceived=last
-                    refreshTimeout();playNext()
+                ok=true
+                for(phrase in phrases) {
+                    if(r.cancelled){ok=false;break}
+                    val count=phrase.codePointCount(0,phrase.length)
+                    val frames=kotlin.math.ceil((0.184*count+1.0)*12.5).toInt()
+                    if(!YukiHimaNative.nativeStream(path,YukiHimaNative.threads,phrase.toByteArray(Charsets.UTF_8),r.voice,
+                        YukiHimaNative.sequence.incrementAndGet(),frames,sink)){ok=false;break}
                 }
+                // Drain hardware buffer before declaring the reply finished.
+                if(ok&&written>0&&!r.cancelled) {
+                    val deadline=SystemClock.elapsedRealtime()+10000
+                    while(!r.cancelled && (t.playbackHeadPosition.toLong() and 0xffffffffL)<written) {
+                        if(SystemClock.elapsedRealtime()>deadline){ok=false;break}
+                        Thread.sleep(10)
+                    }
+                    android.util.Log.i("YukiVoice","native PCM underruns="+t.underrunCount)
+                }
+            }catch(_:Exception){ok=false}
+            finally {
+                r.streamTrack=null
+                track?.let { t -> runCatching{t.pause()};runCatching{t.flush()};runCatching{t.release()} }
+            }
+            ui.post {
+                if(request!==r||r.cancelled)return@post
+                if(ok&&written>0) {
+                    request=null;ui.removeCallbacks(timeout);r.done()
+                }else if(written==0L) {
+                    r.dispatched=false;r.native=false;nativeUnavailable()
+                }else fail("Native streaming interrupted")
             }
         }
     }
@@ -223,6 +280,7 @@ internal class YukiHimaSpeech(private val context: Context) {
     fun cancel() {
         val old = request
         old?.cancelled=true
+        old?.streamTrack?.let { t -> runCatching { t.pause() }; runCatching { t.flush() } }
         request = null; ui.removeCallbacks(timeout); releaseAudio()
         if (old != null && !old.native && ready) web?.evaluateJavascript("window.cancelLocal()", null)
     }

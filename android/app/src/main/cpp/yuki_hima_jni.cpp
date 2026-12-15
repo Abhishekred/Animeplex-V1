@@ -62,3 +62,62 @@ Java_com_spyou_watch_1app_YukiHimaNative_nativeRender(JNIEnv* env,jobject,jstrin
     return wav(env,m.decode(frames[0]));
   }catch(...){return nullptr;}
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_spyou_watch_1app_YukiHimaNative_nativeStream(JNIEnv* env,jobject,jstring path,jint threads,jbyteArray bytes,jstring voice,jlong seed,jint maxFrames,jobject sink){
+  try {
+    if(!bytes||!sink)return JNI_FALSE;
+    jsize size=env->GetArrayLength(bytes);if(size<=0||size>8192)return JNI_FALSE;
+    std::string text((size_t)size,'\0');
+    env->GetByteArrayRegion(bytes,0,size,reinterpret_cast<jbyte*>(&text[0]));
+    if(env->ExceptionCheck())return JNI_FALSE;
+    std::string name=fromString(env,voice);
+    if(name!="Meera"&&name!="Sneha"&&name!="Nandini")return JNI_FALSE;
+    jclass cls=env->GetObjectClass(sink);if(!cls)return JNI_FALSE;
+    jmethodID active=env->GetMethodID(cls,"isActive","()Z");
+    jmethodID pcm=env->GetMethodID(cls,"onPcm","([S)Z");
+    env->DeleteLocalRef(cls);
+    if(!active||!pcm||env->ExceptionCheck())return JNI_FALSE;
+    auto alive=[&](){return env->CallBooleanMethod(sink,active)==JNI_TRUE&&!env->ExceptionCheck();};
+    std::lock_guard<std::mutex> g(lock);
+    if(!alive())return JNI_FALSE;
+    auto& m=get(fromString(env,path),threads);
+    auto ids=m.encode(hima::normalize_text(text,"hi"));if(ids.empty()||ids.size()>512)return JNI_FALSE;
+    auto v=m.voice(name);
+    auto cleanup=[&m](hima::CodecState* st){m.codec_end(st);};
+    std::unique_ptr<hima::CodecState,decltype(cleanup)> st(m.codec_begin(),cleanup);
+    std::vector<float> pending;
+    const int latent=m.config().latent;
+    if(latent!=32)return JNI_FALSE;
+    const int cap=std::max(12,std::min((int)maxFrames,m.config().max_frames));
+    bool emitted=false,ok=true;
+    auto flush=[&](){
+      if(pending.empty())return true;
+      if(!alive())return false;
+      auto samples=m.decode_chunk(st.get(),pending.data(),(int)pending.size()/latent);
+      pending.clear();
+      if(samples.empty()||samples.size()>24000u)return false;
+      std::vector<jshort> out(samples.size());
+      for(size_t i=0;i<samples.size();i++){
+        float x=std::isfinite(samples[i])?samples[i]:0.f;
+        out[i]=(jshort)(std::clamp(x,-1.f,1.f)*32767.f);
+      }
+      jshortArray arr=env->NewShortArray((jsize)out.size());
+      if(!arr)return false;
+      env->SetShortArrayRegion(arr,0,(jsize)out.size(),out.data());
+      bool accepted=!env->ExceptionCheck() && env->CallBooleanMethod(sink,pcm,arr)==JNI_TRUE && !env->ExceptionCheck();
+      env->DeleteLocalRef(arr);
+      emitted=emitted||accepted;
+      return accepted;
+    };
+    m.generate(ids,&v,(uint64_t)seed,nullptr,[&](int index,const float* frame){
+      if(!alive()){ok=false;return false;}
+      pending.insert(pending.end(),frame,frame+latent);
+      // First 160 ms of PCM, then 320 ms batches; state persists throughout the sentence.
+      if((int)pending.size()/latent >= (emitted?4:2))ok=flush();
+      return ok && index+1<cap;
+    });
+    if(ok&&alive())ok=flush();
+    return ok&&emitted&&alive()?JNI_TRUE:JNI_FALSE;
+  }catch(...){return JNI_FALSE;}
+}
