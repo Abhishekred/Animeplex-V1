@@ -32,10 +32,10 @@ internal object YukiHimaNative {
         val current = StringBuilder()
         fun flush() { if(current.isNotBlank()) out.add(current.toString().trim()); current.setLength(0) }
         for(word in words) {
-            val limit = if(out.isEmpty()) 42 else 100
+            val limit = 150
             if(current.isNotBlank() && current.length+word.trim().length>limit) flush()
             current.append(word)
-            if(current.trim().length>=12 && current.trim().last() in "।.!?…") flush()
+            if(current.trim().length>=100 && current.trim().last() in "।.!?…") flush()
         }
         flush()
         return out

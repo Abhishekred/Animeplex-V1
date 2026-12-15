@@ -449,7 +449,9 @@ class YukiService : Service() {
             if(moodName in moods&&spoken.isNotBlank()) pieces.add(moodName to spoken)
         }
         fun plain(text:String)=text.replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"),"").replace(Regex("\\s+")," ").trim()
-        speechSegments=if(pieces.isNotEmpty()&&plain(pieces.joinToString(" "){it.second})==plain(message))pieces else listOf(selectedMood to message)
+        // One model speech session, not one request per emotional sentence.
+        val modelSelected=YukiHimaChoice.get(this,profile.orEmpty()) in YukiHimaChoice.voices
+        speechSegments=if(!modelSelected&&pieces.isNotEmpty()&&plain(pieces.joinToString(" "){it.second})==plain(message))pieces else listOf(selectedMood to message)
         activeSegment=0
         modelFailedForUtterance=false
         speakSegment(id,0)

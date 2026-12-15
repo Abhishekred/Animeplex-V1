@@ -113,8 +113,8 @@ Java_com_spyou_watch_1app_YukiHimaNative_nativeStream(JNIEnv* env,jobject,jstrin
     m.generate(ids,&v,(uint64_t)seed,nullptr,[&](int index,const float* frame){
       if(!alive()){ok=false;return false;}
       pending.insert(pending.end(),frame,frame+latent);
-      // First 160 ms of PCM, then 320 ms batches; state persists throughout the sentence.
-      if((int)pending.size()/latent >= (emitted?4:2))ok=flush();
+      // First 320 ms, then 640 ms batches to reduce decoder overhead.
+      if((int)pending.size()/latent >= (emitted?8:4))ok=flush();
       return ok && index+1<cap;
     });
     if(ok&&alive())ok=flush();
