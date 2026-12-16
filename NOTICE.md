@@ -190,6 +190,11 @@ Lucide dock icons
   Licenses: ISC (Lucide) and MIT (Feather-derived icons).
   Full notices: assets/icons/lucide/LICENSE
 
+socks_socket
+  https://pub.dev/packages/socks_socket
+  MIT license. Used for optional SOCKS5 connections for Dart source requests.
+  Full license: assets/licenses/socks_socket.txt
+
 Local Authentication (Flutter)
   https://pub.dev/packages/local_auth
   License: BSD-3-Clause
@@ -201,3 +206,9 @@ Connected services logos
   MangaBaka site icon: https://mangabaka.org/images/maomao/96x96.png
   Discord symbol: https://discord.com/branding
   The marks belong to their respective owners and identify integrations.
+
+TorBox Instant architecture reference
+------------------------------------
+The separation of availability checks, file selection, link preparation, and
+playback resolution was modeled on NuvioMobile's debrid feature
+(https://github.com/NuvioMedia/NuvioMobile). The Dart implementation is original.

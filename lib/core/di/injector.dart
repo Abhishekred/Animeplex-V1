@@ -7,6 +7,7 @@ import 'package:watch_app/core/notify/episode_alert_log.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:watch_app/core/profiles/profile_sources.dart';
 import 'package:watch_app/core/hive/safe_box.dart';
 import 'package:watch_app/core/hive/source_icon_store.dart';
@@ -20,6 +21,8 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestClient;
 import 'package:zangetsu_source_bridge/zangetsu_source_bridge.dart';
 
+import '../debrid/torbox_instant_service.dart';
+import '../debrid/torbox_prefs.dart';
 import '../announce/announcement.dart';
 import '../backup/backup_cloud.dart';
 import '../logging/log_report_service.dart';
@@ -74,6 +77,7 @@ import '../provider/cf_clearance_store.dart';
 import '../provider/cloudstream_provider.dart';
 import '../provider/provider_downloader.dart';
 import '../provider/js_engine.dart' show jsPoolSize;
+import '../network/source_proxy.dart';
 import '../provider/provider_manager.dart';
 import '../share/open_link_service.dart';
 import '../provider/provider_registry.dart';
@@ -694,8 +698,21 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   // AuthCubit is global so widgets can gate on login.
   sl.registerSingleton<AuthCubit>(AuthCubit(sl<SupabaseService>()));
 
+  final sourceProxy = SourceProxy();
+  await sourceProxy.load();
+  sl.registerSingleton<SourceProxy>(sourceProxy);
+  final sourceNetwork = dio.clone(
+    httpClientAdapter: sourceProxy.createAdapter(),
+  );
+  // Keep source retries on the same client as the original fetch.
+  final fallbackIndex = sourceNetwork.interceptors.indexWhere(
+    (interceptor) => interceptor is TmdbFallbackInterceptor,
+  );
+  sourceNetwork.interceptors[fallbackIndex] = TmdbFallbackInterceptor(
+    sourceNetwork,
+  );
   final manager = ProviderManager(
-    dio: dio,
+    dio: sourceNetwork,
     jsPoolSize: jsPoolSize(isTv: isTv),
   );
   sl.registerSingleton<ProviderManager>(manager);
@@ -890,7 +907,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     connectTimeout: const Duration(seconds: 8),
     receiveTimeout: const Duration(seconds: 8),
     sendTimeout: const Duration(seconds: 8),
-  ));
+  ))..httpClientAdapter = sourceProxy.createAdapter();
   final nuvioManager = NuvioManager(
     dio: nuvioNetwork,
     profiles: profileSources,
@@ -1129,9 +1146,21 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     await ContentModeCubit.create(sl<ActiveSourceCubit>()),
   );
 
+  final torboxPrefs = TorboxPrefs(
+    await openBoxSafely<dynamic>(TorboxPrefs.boxName),
+  );
+  await torboxPrefs.load();
+  sl.registerLazySingleton<TorboxInstantService>(
+    () => TorboxInstantService(torboxPrefs),
+  );
+
   // Configured addon URLs stay in secure storage on this device.
   // Plain-http addons (home server, LAN) are allowed, same as http streams.
   final stremioManager = StremioManager(
+    client: StremioClient(
+      httpClient: sourceProxy.createHttpClient(),
+      allowHttp: true,
+    ),
     profiles: sl.isRegistered<ProfileSources>() ? sl<ProfileSources>() : null,
     allowHttp: true,
   );
@@ -1169,7 +1198,9 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
         .map((state) => state.isLoggedIn ? state.user?.id : null),
   );
   sl.registerSingleton<StremioHomeCache>(StremioHomeCache());
-  sl.registerSingleton<StremioProvider>(StremioProvider(stremioManager));
+  sl.registerSingleton<StremioProvider>(
+    StremioProvider(stremioManager, torbox: () => sl<TorboxInstantService>()),
+  );
 
   sl.registerSingleton<SourceRepository>(
     SourceRepository(

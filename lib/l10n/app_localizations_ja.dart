@@ -1565,6 +1565,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get animationStyle => 'アニメーションのスタイル';
 
   @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       '自分で色を選ぶには Material You をオフ';
 
@@ -2923,9 +2929,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
-  String get openInBrowser => 'ブラウザで開く';
-
-  @override
   String get markAsRead => 'Mark as read';
 
   @override
@@ -3214,6 +3217,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return '視聴済みとして $count エピソードをマークしました';
   }
+
+  @override
+  String get openInBrowser => 'ブラウザで開く';
 
   @override
   String get openInBrowserSubtitle =>
@@ -6211,6 +6217,22 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settingsPosterLabels => 'ポスターのラベル';
 
   @override
+  String get settingsPosterBadgeStyle => 'バッジのスタイル';
+
+  @override
+  String get settingsPosterBadgeTinted => 'ポスターの色調';
+
+  @override
+  String get settingsPosterBadgeClassic => 'クラシック';
+
+  @override
+  String get settingsPosterBadgeTintedDescription =>
+      '「続きから見る」と同様に、各ポスターの色でバッジとその背景を彩ります';
+
+  @override
+  String get settingsPosterBadgeClassicDescription => '落ち着いた暗色のバッジ';
+
+  @override
   String get settingsPosterAudioLabel => '字幕・吹替ラベル';
 
   @override
@@ -6525,6 +6547,27 @@ class AppLocalizationsJa extends AppLocalizations {
   String get playerGlassBlur => 'ガラスのぼかし';
 
   @override
+  String get playerRespectNotch => '画面の切り欠きを避ける';
+
+  @override
+  String get playerRespectNotchHelp => '横向き表示でプレーヤーの操作ボタンがカメラの切り欠きに重ならないようにします';
+
+  @override
+  String get playerSheetSide => 'メニューの位置';
+
+  @override
+  String get playerSheetSideHelp => '横向き表示でプレーヤーのメニューが開く位置。縦向きでは常に下に表示されます。';
+
+  @override
+  String get sheetSideBottom => '下';
+
+  @override
+  String get sheetSideLeft => '左';
+
+  @override
+  String get sheetSideRight => '右';
+
+  @override
   String get playerGlassBlurHelp => 'Nuvio Larp に適用されます。';
 
   @override
@@ -6549,4 +6592,156 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get downloadLiveUpdatesSettings => 'システムのライブ更新設定';
+
+  @override
+  String get playerTorrentFindingPeers => 'ピアを検索中…';
+
+  @override
+  String playerTorrentBuffering(String percent) {
+    return 'バッファリング中 $percent%';
+  }
+
+  @override
+  String get playerTorrentStarting => '開始中…';
+
+  @override
+  String get playerTorrentWifiOnly =>
+      'トレントは Wi-Fi のみで動作します。設定 › トレントでモバイルデータを有効にしてください。';
+
+  @override
+  String get playerTorrentFailed =>
+      'このトレントを再生できませんでした。ピアがいないか、タイムアウトしました。別のソースをお試しください。';
+
+  @override
+  String get torboxInstant => 'TorBox Instant';
+
+  @override
+  String get torboxInstantBadge => 'INSTANT';
+
+  @override
+  String get torboxConnectedInstant => '接続済み · 即時再生';
+
+  @override
+  String get torboxAccount => 'アカウント';
+
+  @override
+  String get torboxSignIn => 'TorBox でサインイン';
+
+  @override
+  String get torboxEnterKey => 'API キーを入力';
+
+  @override
+  String get torboxTestConnection => '接続をテスト';
+
+  @override
+  String get torboxInstantPlayback => '即時再生';
+
+  @override
+  String get torboxEnable => 'TorBox Instant を有効にする';
+
+  @override
+  String get torboxExcludeP2p => 'キャッシュされていない P2P ストリームを除外';
+
+  @override
+  String get torboxExcludeP2pDescription =>
+      'TorBox がキャッシュを確認できたトレントだけを表示します。直接リンクは引き続き利用できます。';
+
+  @override
+  String get torboxPrepareLinks => '上位リンクを事前に準備';
+
+  @override
+  String get torboxPlanFree => '無料';
+
+  @override
+  String get torboxInvalidKey => 'TorBox が API キーを拒否しました。キーを確認するか、再接続してください。';
+
+  @override
+  String get torboxConnectionFailed => 'TorBox に接続できませんでした。もう一度お試しください。';
+
+  @override
+  String get torboxDeviceInstructions => 'この端末または別の端末でリンクを開き、下のコードを入力してください。';
+
+  @override
+  String get torboxCopyLink => 'リンクをコピー';
+
+  @override
+  String get torboxLinkCopied => 'リンクをコピーしました';
+
+  @override
+  String get torboxDeviceWaiting => 'TorBox の承認を待っています…';
+
+  @override
+  String get torboxDeviceExpired => 'コードの有効期限が切れました。もう一度サインインを開始してください。';
+
+  @override
+  String get torboxChecking => 'TorBox のキャッシュを確認中…';
+
+  @override
+  String get torboxCached => 'キャッシュ済み';
+
+  @override
+  String get torboxUncached => '未キャッシュ';
+
+  @override
+  String get torboxUnknown => '不明';
+
+  @override
+  String get torboxLinkNotCached => 'このストリームは TorBox のキャッシュから削除されました。';
+
+  @override
+  String get torboxStreamFilters => 'ストリームフィルター';
+
+  @override
+  String get torboxMinQuality => '最低画質';
+
+  @override
+  String get torboxMaxResults => 'アドオンごとの最大結果数';
+
+  @override
+  String get torboxUnlimited => '無制限';
+
+  @override
+  String get torboxLargestFirst => 'サイズが大きい順';
+
+  @override
+  String get torboxSmallestFirst => 'サイズが小さい順';
+
+  @override
+  String get torboxCodec => '動画コーデック';
+
+  @override
+  String get torboxFilterExclude => '除外';
+
+  @override
+  String get torboxFilterPrefer => '優先';
+
+  @override
+  String get torboxFilterOnly => 'のみ';
+
+  @override
+  String get torboxFormatting => '表示形式';
+
+  @override
+  String get torboxNameTemplate => '名前のテンプレート';
+
+  @override
+  String get torboxDescriptionTemplate => '説明のテンプレート';
+
+  @override
+  String get torboxResetFormatting => '表示形式をリセット';
+
+  @override
+  String get torboxFormattingReset => '表示形式をリセットしました';
+
+  @override
+  String get torboxLivePreview => 'ライブプレビュー';
+
+  @override
+  String get torboxCompactPreset => '簡潔';
+
+  @override
+  String get torboxDetailedPreset => '詳細';
+
+  @override
+  String get torboxDefaultPreview => 'アドオンの元のテキストを使用します';
 }

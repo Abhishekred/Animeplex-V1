@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.3.8+23804
+version: 2.3.9-beta.1+23901
 
 environment:
   sdk: ^3.11.5
@@ -58,6 +58,7 @@ dependencies:
 
   # Network
   dio: ^5.8.0+1
+  socks_socket: ^2.1.0
 
   # Local storage
   hive: ^2.2.3
@@ -98,7 +99,7 @@ dependencies:
   spyou_mpv:
     git:
       url: https://github.com/Spyou/Spyou-MPV.git
-      ref: 71d24b9efc2108e126ef9c3060005209020b5df9
+      ref: dbfb861dec95fd73fd649bf84b9f2e004eb7e02f
 
   file_picker: ^12.1.2
 
@@ -154,6 +155,8 @@ dependencies:
   background_downloader: 9.5.5
   permission_handler: ^11.3.1
   flutter_background_service: ^5.1.0
+  zangetsu_ios_hls:
+    path: packages/zangetsu_ios_hls
   # Local notifications for "new episode" alerts on subscribed shows.
   flutter_local_notifications: ^17.2.4
   # Discord Rich Presence: gateway WebSocket + secure storage for the
@@ -229,6 +232,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/licenses/adaptive_palette.txt
+    - assets/licenses/socks_socket.txt
     - assets/licenses/discord_social_sdk.txt
     - assets/icons/lucide/
     # Shared with Android's native network security configuration.

@@ -217,6 +217,8 @@ enum PosterTitlePlacement { adaptive, inside, below }
 
 enum PosterTitleStyle { text, artwork }
 
+enum PosterBadgeStyle { tinted, classic }
+
 /// How the built-in mobile player opens an episode:
 /// [PlayerPresentation.watchPage] is the portrait page (video on top, episode
 /// info below); [PlayerPresentation.fullscreen] is the fullscreen player, in
@@ -930,6 +932,16 @@ class PlaybackPrefs {
 
   static final ValueNotifier<int> posterRevision = ValueNotifier<int>(0);
 
+  PosterBadgeStyle get posterBadgeStyle =>
+      _box.get('posterBadgeStyle') == PosterBadgeStyle.classic.name
+      ? PosterBadgeStyle.classic
+      : PosterBadgeStyle.tinted;
+
+  Future<void> setPosterBadgeStyle(PosterBadgeStyle value) async {
+    await _box.put('posterBadgeStyle', value.name);
+    posterRevision.value++;
+  }
+
   Future<void> setPosterCardLayout(PosterCardLayout value) async {
     await _box.put('posterCardLayout', value.name);
     posterRevision.value++;
@@ -1371,6 +1383,30 @@ class PlaybackPrefs {
       Hive.isBoxOpen(boxName) && !PerformancePrefs.enabled
       ? normalizePlayerUiStyle(_box.get('playerUiStyle'))
       : playerUiClassic;
+
+  bool get playerRespectNotch =>
+      Hive.isBoxOpen(boxName) && _box.get('playerRespectNotch') == true;
+
+  Future<void> setPlayerRespectNotch(bool value) =>
+      _box.put('playerRespectNotch', value);
+
+  // Where the player menus open in landscape. Portrait always uses the bottom.
+  static const playerSheetBottom = 'bottom';
+  static const playerSheetLeft = 'left';
+  static const playerSheetRight = 'right';
+
+  static String normalizePlayerSheetSide(Object? value) => switch (value) {
+    playerSheetLeft => playerSheetLeft,
+    playerSheetRight => playerSheetRight,
+    _ => playerSheetBottom,
+  };
+
+  String get playerSheetSide => Hive.isBoxOpen(boxName)
+      ? normalizePlayerSheetSide(_box.get('playerSheetSide'))
+      : playerSheetBottom;
+
+  Future<void> setPlayerSheetSide(String value) =>
+      _box.put('playerSheetSide', normalizePlayerSheetSide(value));
 
   String get playerGlassBlur => PerformancePrefs.enabled
       ? playerGlassOff

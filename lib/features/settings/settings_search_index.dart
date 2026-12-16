@@ -28,6 +28,7 @@ import 'settings_provider_search.dart';
 /// Category rows that own a sub-page with searchable settings inside.
 abstract final class LeafParent {
   static const playback = 'playback';
+  static const torboxInstant = 'torboxInstant';
   static const reader = 'reader';
   static const appearance = 'appearance';
   static const privacy = 'privacy';
@@ -59,6 +60,13 @@ class SettingsLeaf {
 
 /// Every setting reachable one level below the category rows.
 final settingsLeaves = <SettingsLeaf>[
+  SettingsLeaf(LeafParent.torboxInstant, (l) => l.torboxSignIn),
+  SettingsLeaf(LeafParent.torboxInstant, (l) => l.torboxEnterKey),
+  SettingsLeaf(LeafParent.torboxInstant, (l) => l.torboxTestConnection),
+  SettingsLeaf(LeafParent.torboxInstant, (l) => l.torboxEnable),
+  SettingsLeaf(LeafParent.torboxInstant, (l) => l.torboxExcludeP2p),
+  SettingsLeaf(LeafParent.torboxInstant, (l) => l.torboxPrepareLinks),
+
   // Playback → PlaybackSettingsScreen
   SettingsLeaf(
     LeafParent.playback,
@@ -253,6 +261,11 @@ final settingsLeaves = <SettingsLeaf>[
   ),
   SettingsLeaf(
     LeafParent.playback,
+    (l) => l.playerSheetSide,
+    keywords: 'menu sheet left right bottom position side player',
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
     (l) => l.playerUiStyle,
     keywords: 'classic nuvio larp glass dock player UI',
   ),
@@ -344,6 +357,11 @@ final settingsLeaves = <SettingsLeaf>[
     LeafParent.playback,
     (l) => l.portraitVideoEdgeToEdge,
     keywords: 'portrait video full width mini player',
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
+    (l) => l.playerRespectNotch,
+    keywords: 'notch cutout camera safe area margins landscape',
   ),
   SettingsLeaf(
     LeafParent.playback,
@@ -484,6 +502,12 @@ final settingsLeaves = <SettingsLeaf>[
     LeafParent.appearance,
     (l) => l.animationStyle,
     keywords: 'transition motion',
+  ),
+
+  SettingsLeaf(
+    LeafParent.appearance,
+    (l) => l.listRemovalAnimation,
+    keywords: 'fade delete disintegrate thanos',
   ),
 
   // Advanced → PrivacySettingsScreen
@@ -809,9 +833,23 @@ List<_MobileLeafGroup> _mobileLeafGroups(AppLocalizations l) => [
         l.portraitVideoEdgeToEdge,
         'portrait video full width mini player',
       ),
+      (
+        'playerRespectNotch',
+        l.playerRespectNotch,
+        'notch cutout camera safe area margins landscape',
+      ),
+      (
+        'playerSheetSide',
+        l.playerSheetSide,
+        'menu sheet left right bottom position side',
+      ),
       ('ambientPlayer', l.ambientPlayer, 'glow portrait'),
       ('ambientLandscape', 'Ambient in landscape', 'glow fullscreen'),
-      ('defaultAspect', 'Default aspect ratio', 'fit zoom stretch fill video size'),
+      (
+        'defaultAspect',
+        'Default aspect ratio',
+        'fit zoom stretch fill video size',
+      ),
       ('orientationLock', l.orientationLock, 'rotate portrait landscape'),
     ],
     'display',
@@ -1045,6 +1083,11 @@ List<_MobileLeafGroup> _mobileLeafGroups(AppLocalizations l) => [
       ('reverseEpisodes', l.settingsReverseEpisodes, ''),
       ('listAnimations', l.animateLists, 'fade scroll animation'),
       ('animationStyle', l.animationStyle, 'transition motion'),
+      (
+        'listRemovalAnimation',
+        l.listRemovalAnimation,
+        'fade delete disintegrate thanos',
+      ),
     ],
     null,
   ),
@@ -1302,6 +1345,11 @@ List<_MobileLeafGroup> _mobileLeafGroups(AppLocalizations l) => [
       ('settingsLandscapeSize', l.settingsLandscapeSize, ''),
       ('settingsTitlePlacement', l.settingsTitlePlacement, 'overlay title'),
       ('settingsTitleArtwork', l.settingsTitleArtwork, 'poster logo'),
+      (
+        'settingsPosterBadgeStyle',
+        l.settingsPosterBadgeStyle,
+        '${l.settingsPosterBadgeTinted} ${l.settingsPosterBadgeClassic}',
+      ),
       ('quality', l.quality, 'badge'),
       ('settingsPosterAudioLabel', l.settingsPosterAudioLabel, 'badge sub dub'),
       ('score', l.score, 'rating'),

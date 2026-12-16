@@ -26,7 +26,12 @@ import '../../core/models/provider_info.dart';
 import '../../core/models/episode.dart';
 import '../../core/models/episode_title.dart' show episodeNumberInt;
 import '../../core/models/video_source.dart';
+import '../../core/playback/mpv_renderer.dart';
 import '../../core/playback/playback_prefs.dart';
+import 'player_controller.dart' show PlayerCubit;
+import '../../core/torrent/torrent_prefs.dart';
+import '../../core/torrent/torrent_service.dart';
+import 'shader_presets.dart';
 import '../../core/playback/title_prefs.dart';
 import '../../core/playback/resume_store.dart';
 import '../../core/playback/source_selection.dart';
@@ -39,7 +44,6 @@ import '../../core/playback/subtitle_translate_service.dart';
 import '../../core/playback/subtitle_encode_skew.dart';
 import '../../core/playback/subtitle_font_stage.dart';
 import '../../core/playback/tv_track_helpers.dart';
-import '../../core/ui/subtitle_language_picker.dart';
 import '../../core/playback/watch_history.dart';
 import '../../core/playback/tv_playback_helpers.dart' show shouldScrobble;
 import '../../core/theme/app_colors.dart';
@@ -55,6 +59,7 @@ import 'player_screen.dart'
     show
         openSubtitleStyleSheet,
         showOnlineSubtitleSheet,
+        showPlayerSubtitleLanguagePicker,
         showTranslateLanguageSheet;
 import 'subtitle_style.dart';
 import 'watch_page_info.dart';
@@ -158,6 +163,11 @@ int? phoneWatchActionIndex(
 /// explicit MIME ExoPlayer builds the wrong MediaSource and never starts.
 String? phoneMimeFor(VideoSource source) {
   final u = source.url.toLowerCase();
+  // Lets the mpv screen know to stream this through the torrent engine even when the
+  // link is a plain web URL.
+  if (source.container == SourceContainer.torrent) {
+    return 'application/x-bittorrent';
+  }
   if (source.container == SourceContainer.hls || u.contains('.m3u8')) {
     return 'application/x-mpegURL';
   }
@@ -319,6 +329,7 @@ Map<String, dynamic> phonePlayerArgs({
   String seekbarStyle = PlaybackPrefs.seekbarStyleNormal,
   String playerUiStyle = PlaybackPrefs.playerUiClassic,
   String playerGlassBlur = PlaybackPrefs.playerGlassAuto,
+  String playerSheetSide = PlaybackPrefs.playerSheetBottom,
   bool glassTitleLogo = false,
   List<String>? glassEpisodeLabels,
   Map<String, String>? glassStrings,
@@ -331,6 +342,7 @@ Map<String, dynamic> phonePlayerArgs({
   String? loadingLogo,
   String playerOrientation = 'landscape',
   bool portraitVideoEdgeToEdge = false,
+  bool playerRespectNotch = false,
   Map<String, List<String>>? controlLayout,
   Map<String, dynamic>? watchData,
   String? showDescription,
@@ -348,6 +360,7 @@ Map<String, dynamic> phonePlayerArgs({
   return <String, dynamic>{
     'playerUiStyle': uiStyle,
     'playerGlassBlur': PlaybackPrefs.normalizePlayerGlassBlur(playerGlassBlur),
+    'playerSheetSide': PlaybackPrefs.normalizePlayerSheetSide(playerSheetSide),
     if (uiStyle == PlaybackPrefs.playerUiGlassDock) ...{
       'glassTitleLogo': glassTitleLogo,
       'glassLogoHeaders': ?(glassTitleLogo
@@ -424,6 +437,7 @@ Map<String, dynamic> phonePlayerArgs({
     'coverHeaders': coverHeaders ?? const <String, String>{},
     'playerOrientation': playerOrientation,
     'portraitVideoEdgeToEdge': portraitVideoEdgeToEdge,
+    'playerRespectNotch': playerRespectNotch,
     'controlLayout': ?controlLayout,
     'watchData': ?watchData,
     'showDescription': ?showDescription,
@@ -548,10 +562,12 @@ Future<bool> launchPhonePlayback({
   PlayerEngineFallback? engineFallback,
   void Function(PhonePlaybackFailure)? onEngineFallback,
   bool forceInitialResume = false,
+  bool mpvEngine = false,
   ({Widget content, VoidCallback restore})? Function()? onDocked,
   void Function(bool reveal)? onMinimizing,
 }) async {
   return PhoneNativePlayer.play(
+    mpvEngine: mpvEngine,
     sourceId: sourceId,
     episodes: episodes,
     startIndex: startIndex,
@@ -596,9 +612,14 @@ Future<bool> launchPhonePlayback({
 /// Resolution and persistence stay in Dart; the Activity is only a player.
 /// Only one player is on screen at a time, so plain statics hold the session.
 class PhoneNativePlayer {
-  static String _glassEpisodeLabel(AppLocalizations l10n, Episode episode, int index) {
+  static String _glassEpisodeLabel(
+    AppLocalizations l10n,
+    Episode episode,
+    int index,
+  ) {
     final season = episode.season;
-    final number = seasonEpisodeOf(_episodes, episode) ?? episodeNumberInt(episode);
+    final number =
+        seasonEpisodeOf(_episodes, episode) ?? episodeNumberInt(episode);
     final ordinal = number == null
         ? ''
         : season == null
@@ -613,6 +634,47 @@ class PhoneNativePlayer {
   }
 
   static const _ch = MethodChannel('zangetsu/phone_player');
+  // Which engine the native screen uses: libmpv (the "mpv" choice) or ExoPlayer.
+  static bool _mpvEngine = false;
+
+  /// The same mpv setup the Flutter mpv player applies: renderer, decoder, Anime4K shaders.
+  static Future<Map<String, String>> _mpvOptions(PlaybackPrefs prefs) async {
+    final on = prefs.videoShaderStyle != 'off';
+    final fontsDir = await PlayerCubit.subtitleFontsDir();
+    return {
+      'vo': await mpvRenderer(),
+      'hwdec': prefs.hwdecValue,
+      // Same buffering the Flutter mpv player uses (Settings → Buffer and cache).
+      'cache': 'yes',
+      'cache-secs': '${prefs.bufferSecs}',
+      'demuxer-readahead-secs': '${prefs.bufferSecs}',
+      'demuxer-max-bytes': prefs.bufferMaxBytes,
+      'demuxer-max-back-bytes': prefs.bufferMaxBackBytes,
+      // Scraped HLS often has fake segment extensions; keep the whitelist the plugin sets.
+      'demuxer-lavf-o':
+          'protocol_whitelist=[file,crypto,data,http,https,tcp,tls],'
+          'extension_picky=0,allowed_extensions=ALL,http_persistent=0,'
+          'analyzeduration=2000000',
+      // Fonts libass can use (bundled, downloaded, user-added) and the saved subtitle style.
+      if (fontsDir != null) 'sub-fonts-dir': fontsDir,
+      if (fontsDir != null) 'sub-font-provider': 'auto',
+      ...PlayerCubit.mpvSubtitleStyle(prefs),
+      // Not an mpv option: the native screen reads it (libass draws the subtitles).
+      'styledSubtitles': prefs.styledSubtitles ? 'yes' : 'no',
+      'glsl-shaders': await ShaderPresets.mpvValue(
+        prefs.videoShaderTier,
+        prefs.videoShaderStyle,
+      ),
+      'deband': on ? 'yes' : 'no',
+      ...mpvScalerOptions(
+        enhancementEnabled: on,
+        highQuality: prefs.videoShaderTier == 'high',
+      ),
+      'volume-max': '200',
+      'cache-pause': 'yes',
+      'cache-pause-wait': '2',
+    };
+  }
 
   static Future<bool> supportsGlassBlur() async {
     if (!Platform.isAndroid) return false;
@@ -624,6 +686,7 @@ class PhoneNativePlayer {
       return false;
     }
   }
+
   static ({Widget content, VoidCallback restore})? Function()? _onDocked;
 
   /// The player started (true) or gave up (false) shrinking into the mini
@@ -633,6 +696,80 @@ class PhoneNativePlayer {
   static int? _dockedSession;
   static Completer<void>? _dockFrame;
   static final _dockPlaying = StreamController<bool>.broadcast();
+
+  static String? _nativeTorrentId;
+  static StreamSubscription<TorrentProgress>? _nativeTorrentSub;
+
+  static Future<Map<String, String>> _startNativeTorrent(
+    String url,
+    int? fileIndex,
+    int session,
+  ) async {
+    await _stopNativeTorrent();
+    void say(String text) => _ch.invokeMethod<bool>('torrentStatus', {
+      'sessionId': session,
+      'text': text,
+    });
+    // Looked up per message, so a language change mid-stream still shows.
+    final l10n = rootNavigatorKey.currentContext?.l10n;
+    say(l10n?.playerTorrentFindingPeers ?? 'Finding peers…');
+    final sub = sl<TorrentService>().events().listen((p) {
+      final t = rootNavigatorKey.currentContext?.l10n ?? l10n;
+      if (t == null) return;
+      say(switch (p.state) {
+        TorrentState.finding => t.playerTorrentFindingPeers,
+        TorrentState.buffering =>
+          t.playerTorrentBuffering(
+                (p.bufferPct * 100).clamp(0, 100).toStringAsFixed(0),
+              ) +
+              (p.peers > 0 ? ' · ${t.peerCount(p.peers)}' : ''),
+        TorrentState.ready => t.playerTorrentStarting,
+        TorrentState.error => t.playerTorrentFindingPeers,
+      });
+    });
+    _nativeTorrentSub = sub;
+    try {
+      final t = await sl<TorrentService>().startStream(
+        url,
+        allowMobileData: sl<TorrentPrefs>().allowMobileData,
+        fileIndex: fileIndex,
+      );
+      await sub.cancel();
+      // The player was closed (or another torrent took over) while peers were still being
+      // found: stop this one now, or it keeps downloading in the background.
+      if (!identical(_nativeTorrentSub, sub)) {
+        unawaited(sl<TorrentService>().stop(t.id));
+        throw PlatformException(code: 'torrent_cancelled');
+      }
+      _nativeTorrentSub = null;
+      _nativeTorrentId = t.id;
+      return {'url': t.localUrl};
+    } catch (e) {
+      await sub.cancel();
+      if (identical(_nativeTorrentSub, sub)) _nativeTorrentSub = null;
+      throw PlatformException(
+        code: 'torrent_failed',
+        message: (e is PlatformException && e.code == 'wifi_only')
+            ? (rootNavigatorKey.currentContext?.l10n.playerTorrentWifiOnly ??
+                  'Torrents are set to Wi-Fi only.')
+            : (rootNavigatorKey.currentContext?.l10n.playerTorrentFailed ??
+                  "Couldn't stream this torrent."),
+      );
+    }
+  }
+
+  static Future<void> _stopNativeTorrent() async {
+    final id = _nativeTorrentId;
+    final sub = _nativeTorrentSub;
+    _nativeTorrentId = null;
+    _nativeTorrentSub = null;
+    try {
+      await Future.wait<void>([
+        if (id != null) sl<TorrentService>().stop(id),
+        if (sub != null) sub.cancel(),
+      ]);
+    } catch (_) {}
+  }
 
   static Future<void> _dockCommand(String method, int session) async {
     await _ch.invokeMethod<bool>(method, {'sessionId': session});
@@ -759,6 +896,7 @@ class PhoneNativePlayer {
   /// Returns false when the Activity cannot be started; stream errors are
   /// shown inside the native player so the user can retry or leave.
   static Future<bool> play({
+    bool mpvEngine = false,
     required String sourceId,
     required List<Episode> episodes,
     required int startIndex,
@@ -851,6 +989,7 @@ class PhoneNativePlayer {
     final prefs = sl<PlaybackPrefs>();
     _autoResume = prefs.autoResume;
     _seedSource = initialSource;
+    _mpvEngine = mpvEngine;
     _stremioSources.clear();
     _startIndex = startIndex;
     _resumeOverride = resumePosition;
@@ -877,20 +1016,26 @@ class PhoneNativePlayer {
       seekbarStyle: prefs.seekbarStyle,
       playerUiStyle: prefs.playerUiStyle,
       playerGlassBlur: prefs.playerGlassBlur,
-      glassTitleLogo: prefs.playerUiStyle == PlaybackPrefs.playerUiGlassDock &&
+      playerSheetSide: prefs.playerSheetSide,
+      glassTitleLogo:
+          prefs.playerUiStyle == PlaybackPrefs.playerUiGlassDock &&
           ThemeController.titleLogo,
-      glassEpisodeLabels: prefs.playerUiStyle == PlaybackPrefs.playerUiGlassDock &&
-              !_isMovie && glassL10n != null
+      glassEpisodeLabels:
+          prefs.playerUiStyle == PlaybackPrefs.playerUiGlassDock &&
+              !_isMovie &&
+              glassL10n != null
           ? [
               for (var i = 0; i < _episodes.length; i++)
                 _glassEpisodeLabel(glassL10n, _episodes[i], i),
             ]
           : null,
-      glassStrings: glassL10n == null ? null : {
-        'endsAt': glassL10n.playerGlassEndsAt('%1\$s'),
-        'rewind': glassL10n.rewind10Seconds,
-        'forward': glassL10n.forward10Seconds,
-      },
+      glassStrings: glassL10n == null
+          ? null
+          : {
+              'endsAt': glassL10n.playerGlassEndsAt('%1\$s'),
+              'rewind': glassL10n.rewind10Seconds,
+              'forward': glassL10n.forward10Seconds,
+            },
       startIndex: startIndex,
       accentColor: AppColors.accent.toARGB32(),
       softwareDecoding: prefs.videoDecoder == 'sw',
@@ -940,6 +1085,7 @@ class PhoneNativePlayer {
       loadingLogo: loadingLogo,
       playerOrientation: prefs.playerOrientation,
       portraitVideoEdgeToEdge: prefs.portraitVideoEdgeToEdge,
+      playerRespectNotch: prefs.playerRespectNotch,
       controlLayout: {
         'top': prefs.playerBarTop ?? PlayerControlsConfig.defaultTop,
         'left': prefs.playerBarLeft ?? PlayerControlsConfig.defaultLeft,
@@ -1008,6 +1154,8 @@ class PhoneNativePlayer {
     phoneNativeStarted.value = false;
     phoneNativeInFront.value = false;
     _closed = Completer<Map<String, dynamic>?>();
+    args['engine'] = _mpvEngine ? 'mpv' : 'exo';
+    if (_mpvEngine) args['mpvOptions'] = await _mpvOptions(prefs);
     final launched = await _ch.invokeMethod<bool>('launch', args) ?? false;
     if (!launched) {
       _closed = null;
@@ -1122,7 +1270,7 @@ class PhoneNativePlayer {
     unawaited(navigator.push(cover));
     try {
       final prefs = sl<PlaybackPrefs>();
-      final picked = await showSubtitleLanguagePicker(
+      final picked = await showPlayerSubtitleLanguagePicker(
         navigator.context,
         prefs.subtitlePreference,
         onRoute: (route) => _subtitleStyleRoute = route,
@@ -1496,6 +1644,16 @@ class PhoneNativePlayer {
             mode is String &&
             const {'copy', 'direct', 'sw', 'auto'}.contains(mode)) {
           await sl<PlaybackPrefs>().setVideoDecoder(mode);
+        }
+        return null;
+      case 'setStyledSubtitles':
+        final styledArgs = _callArgs(call);
+        if (_closed?.isCompleted == false &&
+            styledArgs?['sessionId'] == _sessionId &&
+            styledArgs?['value'] is bool) {
+          await sl<PlaybackPrefs>().setStyledSubtitles(
+            styledArgs!['value'] as bool,
+          );
         }
         return null;
       case 'rememberSubtitle':
@@ -1938,6 +2096,25 @@ class PhoneNativePlayer {
           category: _category,
         );
         return true;
+      case 'stopTorrent':
+        await _stopNativeTorrent();
+        return true;
+      case 'resolveTorrent':
+        // The native mpv screen can't open a magnet: start the torrent here and hand back
+        // the local stream. Progress goes down as short status lines.
+        final args = _callArgs(call);
+        final session = args?['sessionId'];
+        final url = args?['url'] as String?;
+        if (url == null || (session != null && session != _sessionId)) {
+          throw PlatformException(code: 'bad_request');
+        }
+        int? fileIndex;
+        for (final list in _engineSources.values) {
+          for (final candidate in list) {
+            if (candidate.url == url) fileIndex = candidate.torrentFileIndex;
+          }
+        }
+        return _startNativeTorrent(url, fileIndex, _sessionId);
       case 'sourcesFor':
         final args = _callArgs(call);
         final index = (args?['index'] as num?)?.toInt() ?? -1;
@@ -2126,6 +2303,9 @@ class PhoneNativePlayer {
         }
         _pendingEngineFailure = null;
         _engineSources.clear();
+        unawaited(
+          _stopNativeTorrent(),
+        ); // don't hold the close result on a slow stop
         _onEngineFallback = null;
         _engineFallback = null;
         if (_closed?.isCompleted == false) _closed!.complete(args);

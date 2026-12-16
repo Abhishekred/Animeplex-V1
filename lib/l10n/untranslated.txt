@@ -63,6 +63,8 @@
     "tvDecoderSoftwareFirst",
     "inAppMiniPlayer",
     "inAppMiniPlayerSubtitle",
+    "listRemovalAnimation",
+    "animDisintegrate",
     "newEpisodeBadges",
     "comingSoonShort",
     "voiceSearchListening",
@@ -258,7 +260,8 @@
     "performanceModeSubtitle",
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
-    "performanceModeTurnOn"
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "de": [
@@ -339,6 +342,8 @@
     "tvDecoderSoftwareFirst",
     "inAppMiniPlayer",
     "inAppMiniPlayerSubtitle",
+    "listRemovalAnimation",
+    "animDisintegrate",
     "newEpisodeBadges",
     "comingSoonShort",
     "voiceSearchListening",
@@ -634,7 +639,8 @@
     "performanceModeSubtitle",
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
-    "performanceModeTurnOn"
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "es": [
@@ -715,6 +721,8 @@
     "tvDecoderSoftwareFirst",
     "inAppMiniPlayer",
     "inAppMiniPlayerSubtitle",
+    "listRemovalAnimation",
+    "animDisintegrate",
     "newEpisodeBadges",
     "comingSoonShort",
     "voiceSearchListening",
@@ -1010,7 +1018,8 @@
     "performanceModeSubtitle",
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
-    "performanceModeTurnOn"
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "fr": [
@@ -1091,6 +1100,8 @@
     "tvDecoderSoftwareFirst",
     "inAppMiniPlayer",
     "inAppMiniPlayerSubtitle",
+    "listRemovalAnimation",
+    "animDisintegrate",
     "newEpisodeBadges",
     "comingSoonShort",
     "voiceSearchListening",
@@ -1386,7 +1397,8 @@
     "performanceModeSubtitle",
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
-    "performanceModeTurnOn"
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "id": [
@@ -1453,6 +1465,8 @@
     "tvDecoderSoftwareFirst",
     "inAppMiniPlayer",
     "inAppMiniPlayerSubtitle",
+    "listRemovalAnimation",
+    "animDisintegrate",
     "newEpisodeBadges",
     "comingSoonShort",
     "voiceSearchListening",
@@ -1648,7 +1662,8 @@
     "performanceModeSubtitle",
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
-    "performanceModeTurnOn"
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "it": [
@@ -1729,6 +1744,8 @@
     "tvDecoderSoftwareFirst",
     "inAppMiniPlayer",
     "inAppMiniPlayerSubtitle",
+    "listRemovalAnimation",
+    "animDisintegrate",
     "newEpisodeBadges",
     "comingSoonShort",
     "voiceSearchListening",
@@ -2024,7 +2041,8 @@
     "performanceModeSubtitle",
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
-    "performanceModeTurnOn"
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "ja": [
@@ -2105,6 +2123,8 @@
     "tvDecoderSoftwareFirst",
     "inAppMiniPlayer",
     "inAppMiniPlayerSubtitle",
+    "listRemovalAnimation",
+    "animDisintegrate",
     "newEpisodeBadges",
     "comingSoonShort",
     "voiceSearchListening",
@@ -2400,7 +2420,8 @@
     "performanceModeSubtitle",
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
-    "performanceModeTurnOn"
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "pt": [
@@ -2467,6 +2488,8 @@
     "tvDecoderSoftwareFirst",
     "inAppMiniPlayer",
     "inAppMiniPlayerSubtitle",
+    "listRemovalAnimation",
+    "animDisintegrate",
     "newEpisodeBadges",
     "comingSoonShort",
     "voiceSearchListening",
@@ -2662,7 +2685,8 @@
     "performanceModeSubtitle",
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
-    "performanceModeTurnOn"
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "tr": [
@@ -2729,6 +2753,8 @@
     "tvDecoderSoftwareFirst",
     "inAppMiniPlayer",
     "inAppMiniPlayerSubtitle",
+    "listRemovalAnimation",
+    "animDisintegrate",
     "newEpisodeBadges",
     "comingSoonShort",
     "voiceSearchListening",
@@ -2924,7 +2950,8 @@
     "performanceModeSubtitle",
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
-    "performanceModeTurnOn"
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "zh": [
@@ -3005,6 +3032,8 @@
     "tvDecoderSoftwareFirst",
     "inAppMiniPlayer",
     "inAppMiniPlayerSubtitle",
+    "listRemovalAnimation",
+    "animDisintegrate",
     "newEpisodeBadges",
     "comingSoonShort",
     "voiceSearchListening",
@@ -3300,7 +3329,8 @@
     "performanceModeSubtitle",
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
-    "performanceModeTurnOn"
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "zh_TW": [
@@ -3381,6 +3411,8 @@
     "tvDecoderSoftwareFirst",
     "inAppMiniPlayer",
     "inAppMiniPlayerSubtitle",
+    "listRemovalAnimation",
+    "animDisintegrate",
     "newEpisodeBadges",
     "comingSoonShort",
     "voiceSearchListening",
@@ -3676,6 +3708,7 @@
     "performanceModeSubtitle",
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
-    "performanceModeTurnOn"
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ]
 }

@@ -1622,6 +1622,12 @@ class AppLocalizationsPt extends AppLocalizations {
   String get animationStyle => 'Estilo de animação';
 
   @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       'Desligue o Material You para escolher uma cor manualmente';
 
@@ -3023,9 +3029,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
-  String get openInBrowser => 'Abrir no navegador';
-
-  @override
   String get markAsRead => 'Marcar como lido';
 
   @override
@@ -3317,6 +3320,9 @@ class AppLocalizationsPt extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return '$count episódios marcados como assistidos';
   }
+
+  @override
+  String get openInBrowser => 'Abrir no navegador';
 
   @override
   String get openInBrowserSubtitle =>
@@ -6358,6 +6364,22 @@ class AppLocalizationsPt extends AppLocalizations {
   String get settingsPosterLabels => 'Rótulos do pôster';
 
   @override
+  String get settingsPosterBadgeStyle => 'Estilo dos selos';
+
+  @override
+  String get settingsPosterBadgeTinted => 'Cores do pôster';
+
+  @override
+  String get settingsPosterBadgeClassic => 'Clássico';
+
+  @override
+  String get settingsPosterBadgeTintedDescription =>
+      'Como em “Continuar assistindo”: colore os selos e seu fundo com os tons de cada pôster';
+
+  @override
+  String get settingsPosterBadgeClassicDescription => 'Selos escuros neutros';
+
+  @override
   String get settingsPosterAudioLabel => 'Rótulo de legendas e dublagem';
 
   @override
@@ -6678,6 +6700,29 @@ class AppLocalizationsPt extends AppLocalizations {
   String get playerGlassBlur => 'Desfoque do vidro';
 
   @override
+  String get playerRespectNotch => 'Respeitar o recorte da tela';
+
+  @override
+  String get playerRespectNotchHelp =>
+      'Mantenha os controles do player longe do entalhe da câmera no modo paisagem';
+
+  @override
+  String get playerSheetSide => 'Posição do menu';
+
+  @override
+  String get playerSheetSideHelp =>
+      'Onde os menus do player abrem na horizontal. Na vertical, sempre embaixo.';
+
+  @override
+  String get sheetSideBottom => 'Inferior';
+
+  @override
+  String get sheetSideLeft => 'Esquerda';
+
+  @override
+  String get sheetSideRight => 'Direita';
+
+  @override
   String get playerGlassBlurHelp => 'Aplica-se a Nuvio Larp.';
 
   @override
@@ -6703,4 +6748,161 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get downloadLiveUpdatesSettings =>
       'Configurações de atualizações ao vivo do sistema';
+
+  @override
+  String get playerTorrentFindingPeers => 'Procurando pares…';
+
+  @override
+  String playerTorrentBuffering(String percent) {
+    return 'Carregando $percent%';
+  }
+
+  @override
+  String get playerTorrentStarting => 'Iniciando…';
+
+  @override
+  String get playerTorrentWifiOnly =>
+      'Os torrents só funcionam no Wi-Fi. Ative os dados móveis para torrents em Configurações › Torrents.';
+
+  @override
+  String get playerTorrentFailed =>
+      'Não foi possível reproduzir este torrent: sem pares ou tempo esgotado. Tente outra fonte.';
+
+  @override
+  String get torboxInstant => 'TorBox Instant';
+
+  @override
+  String get torboxInstantBadge => 'INSTANT';
+
+  @override
+  String get torboxConnectedInstant => 'Conectado · Instantâneo';
+
+  @override
+  String get torboxAccount => 'Conta';
+
+  @override
+  String get torboxSignIn => 'Entrar com TorBox';
+
+  @override
+  String get torboxEnterKey => 'Inserir chave de API';
+
+  @override
+  String get torboxTestConnection => 'Testar conexão';
+
+  @override
+  String get torboxInstantPlayback => 'Reprodução instantânea';
+
+  @override
+  String get torboxEnable => 'Ativar TorBox Instant';
+
+  @override
+  String get torboxExcludeP2p => 'Excluir transmissões P2P fora do cache';
+
+  @override
+  String get torboxExcludeP2pDescription =>
+      'Oculta torrents até o TorBox confirmar que estão no cache. Os links diretos continuam disponíveis.';
+
+  @override
+  String get torboxPrepareLinks => 'Preparar os melhores links';
+
+  @override
+  String get torboxPlanFree => 'Grátis';
+
+  @override
+  String get torboxInvalidKey =>
+      'O TorBox rejeitou a chave de API. Verifique-a ou reconecte.';
+
+  @override
+  String get torboxConnectionFailed =>
+      'Não foi possível conectar ao TorBox. Tente novamente.';
+
+  @override
+  String get torboxDeviceInstructions =>
+      'Abra este link neste ou em outro dispositivo e insira o código abaixo.';
+
+  @override
+  String get torboxCopyLink => 'Copiar link';
+
+  @override
+  String get torboxLinkCopied => 'Link copiado';
+
+  @override
+  String get torboxDeviceWaiting => 'Aguardando a aprovação do TorBox…';
+
+  @override
+  String get torboxDeviceExpired =>
+      'O código expirou. Inicie a sessão novamente.';
+
+  @override
+  String get torboxChecking => 'Verificando o cache do TorBox…';
+
+  @override
+  String get torboxCached => 'EM CACHE';
+
+  @override
+  String get torboxUncached => 'FORA DO CACHE';
+
+  @override
+  String get torboxUnknown => 'DESCONHECIDO';
+
+  @override
+  String get torboxLinkNotCached =>
+      'Esta transmissão não está mais no cache do TorBox.';
+
+  @override
+  String get torboxStreamFilters => 'Filtros de transmissão';
+
+  @override
+  String get torboxMinQuality => 'Qualidade mínima';
+
+  @override
+  String get torboxMaxResults => 'Máximo de resultados por complemento';
+
+  @override
+  String get torboxUnlimited => 'Ilimitado';
+
+  @override
+  String get torboxLargestFirst => 'Maiores primeiro';
+
+  @override
+  String get torboxSmallestFirst => 'Menores primeiro';
+
+  @override
+  String get torboxCodec => 'Codec de vídeo';
+
+  @override
+  String get torboxFilterExclude => 'Excluir';
+
+  @override
+  String get torboxFilterPrefer => 'Priorizar';
+
+  @override
+  String get torboxFilterOnly => 'Somente';
+
+  @override
+  String get torboxFormatting => 'Formatação';
+
+  @override
+  String get torboxNameTemplate => 'Modelo de nome';
+
+  @override
+  String get torboxDescriptionTemplate => 'Modelo de descrição';
+
+  @override
+  String get torboxResetFormatting => 'Redefinir formatação';
+
+  @override
+  String get torboxFormattingReset => 'Formatação redefinida';
+
+  @override
+  String get torboxLivePreview => 'Prévia em tempo real';
+
+  @override
+  String get torboxCompactPreset => 'Compacto';
+
+  @override
+  String get torboxDetailedPreset => 'Detalhado';
+
+  @override
+  String get torboxDefaultPreview => 'Usa o texto original do complemento';
 }

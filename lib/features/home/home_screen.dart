@@ -83,6 +83,7 @@ import '../../core/ui/list_status_sheet.dart';
 import '../../core/ui/media_info_sheet.dart';
 import '../../core/ui/poster_card.dart';
 import '../../core/poster_source/custom_poster_prefs.dart';
+import '../../core/poster_source/custom_poster_source.dart';
 import '../../core/ui/row_skeleton.dart';
 import '../../core/ui/source_switcher.dart';
 import '../../core/ui/states.dart';
@@ -90,6 +91,7 @@ import '../auth/auth_cubit.dart';
 import '../auth/reconnect.dart';
 import '../detail/detail_screen.dart';
 import '../history/history_screen.dart';
+import '../player/native_mpv_route.dart';
 import '../player/episode_player_route.dart';
 import '../player/player_screen.dart';
 import '../../core/ui/floating_glass_header.dart';
@@ -817,7 +819,7 @@ class _HomeViewState extends State<_HomeView>
   /// or override here, so the choice is exactly [PlaybackPrefs]'s package.
   bool get _nativePlayerHandoff =>
       Platform.isAndroid &&
-      sl<PlaybackPrefs>().externalPlayerPackage ==
+      routedPlayer(sl<PlaybackPrefs>().externalPlayerPackage) ==
           PlaybackPrefs.androidPlayerId;
 
   // The Continue Watching widget opens zangetsu://resume?s=<source>&id=<show>.
@@ -1141,14 +1143,27 @@ class _HomeViewState extends State<_HomeView>
   /// already guaranteed non-empty by [SourceRepository.home].
   Widget _sectionRow(HomeSection section, {bool sourceCatalogue = false}) {
     final items = section.items;
+    final landscapeMode = posterLayout(context) == PosterCardLayout.wide;
     final aspects = items
-        .map(
-          (item) => stremioPosterAspect(
-            item,
-            landscape: posterLayout(context) == PosterCardLayout.wide,
-          ),
-        )
+        .map((item) => stremioPosterAspect(item, landscape: landscapeMode))
         .toList();
+
+    String? artworkUrl(int index) {
+      final item = items[index];
+      final aspect = aspects[index];
+      final wide = aspect == null ? landscapeMode : aspect > 1;
+      return CustomPosterSource.urlForItem(
+            item,
+            surface: CustomPosterSurface.home,
+            shape: wide ? 'landscape' : 'poster',
+          ) ??
+          (item.sourceId == 'stremio'
+              ? stremioPosterImage(item, landscape: landscapeMode)
+              : landscapeMode && item.banner?.isNotEmpty == true
+              ? item.banner
+              : item.cover);
+    }
+
     final widths = [
       for (final aspect in aspects)
         aspect == null
@@ -1178,12 +1193,14 @@ class _HomeViewState extends State<_HomeView>
     return _animated(
       ContentRow(
         title: section.title,
+        titleStyle: AppText.homeShelfTitle,
         itemWidth: posterRowWidth(context),
         itemWidthForIndex: (i) => widths[i],
         itemHeight: heights.fold<double>(0, (a, b) => a > b ? a : b),
         itemCount: items.length,
-        prefetchUrl: (i) => items[i].cover,
-        prefetchHeaders: (i) => items[i].coverHeaders,
+        prefetchUrl: artworkUrl,
+        prefetchHeaders: (i) =>
+            artworkUrl(i) == items[i].cover ? items[i].coverHeaders : null,
         onSeeAll: () => _openSeeAll(section, sourceCatalogue: sourceCatalogue),
         itemBuilder: (c, i) => Align(
           alignment: Alignment.topLeft,

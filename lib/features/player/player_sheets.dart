@@ -306,7 +306,7 @@ class _AudioSubsSheetState extends State<_AudioSubsSheet> {
                 icon: Icons.language_rounded,
                 active: false,
                 onTap: () async {
-                  final picked = await showSubtitleLanguagePicker(
+                  final picked = await showPlayerSubtitleLanguagePicker(
                     context,
                     sl<PlaybackPrefs>().subtitlePreference,
                   );
@@ -545,20 +545,11 @@ class _OnlineSubtitleSheetState extends State<_OnlineSubtitleSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            margin: const EdgeInsets.symmetric(vertical: 10),
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: AppColors.surface2,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            padding: const EdgeInsets.fromLTRB(8, 12, 8, 10),
             child: Text(
               context.l10n.searchSubtitlesOnline,
-              style: AppText.headline,
+              style: _sheetHeading,
             ),
           ),
           // Language picker — defaults to the user's preferred subtitle
@@ -723,6 +714,7 @@ Future<String?> showTranslateLanguageSheet(
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
+    constraints: const BoxConstraints(maxWidth: double.infinity),
     builder: (sheetContext) {
       onRoute?.call(ModalRoute.of(sheetContext));
       return _SheetSurface(
@@ -763,6 +755,7 @@ Future<void> showOnlineSubtitleSheet(
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
+    constraints: const BoxConstraints(maxWidth: double.infinity),
     builder: (sheetContext) {
       onRoute?.call(ModalRoute.of(sheetContext));
       return _SheetSurface(
@@ -800,6 +793,7 @@ Future<void> openSubtitleStyleSheet(
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
+    constraints: const BoxConstraints(maxWidth: double.infinity),
     builder: (sheetContext) {
       onRoute?.call(ModalRoute.of(sheetContext));
       return _SheetSurface(
@@ -813,6 +807,39 @@ Future<void> openSubtitleStyleSheet(
             onInteract: onInteract,
             onStyleChanged: onStyleChanged,
           ),
+        ),
+      );
+    },
+  );
+}
+
+/// Subtitle-language picker in the player sheet look (Settings and TV keep the shared one).
+/// Returns '' (Auto), 'off', a language iso1, or null when dismissed.
+Future<String?> showPlayerSubtitleLanguagePicker(
+  BuildContext context,
+  String current, {
+  ValueChanged<ModalRoute<dynamic>?>? onRoute,
+}) {
+  return showModalBottomSheet<String>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    constraints: const BoxConstraints(maxWidth: double.infinity),
+    builder: (sheetContext) {
+      onRoute?.call(ModalRoute.of(sheetContext));
+      _SheetRow row(String label, String value) => _SheetRow(
+        label: label,
+        active: current == value,
+        onTap: () => Navigator.pop(sheetContext, value),
+      );
+      return _SheetSurface(
+        child: _SheetColumn(
+          header: sheetContext.l10n.subtitleLanguage,
+          children: [
+            row(sheetContext.l10n.auto, ''),
+            row(sheetContext.l10n.off, 'off'),
+            for (final lang in kSubtitleLanguages) row(lang.name, lang.iso1),
+          ],
         ),
       );
     },
@@ -1428,38 +1455,49 @@ class _SheetSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final r = BorderRadius.circular(24);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        10,
-        0,
-        10,
-        MediaQuery.of(context).padding.bottom + 12,
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Flexible(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: r,
-                  border: Border.all(color: AppColors.hairline),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x66000000),
-                      blurRadius: 40,
-                      offset: Offset(0, 14),
-                    ),
-                  ],
-                ),
-                child: ClipRRect(borderRadius: r, child: child),
+    // Material 3 sheet: a tonal card with rounded corners (a floating card in landscape).
+    final media = MediaQuery.of(context);
+    final landscape = media.size.width > media.size.height;
+    const radius = Radius.circular(28);
+    // Landscape only: the menu can dock to the left or right edge as a tall card.
+    final dock = landscape
+        ? sl<PlaybackPrefs>().playerSheetSide
+        : PlaybackPrefs.playerSheetBottom;
+    final side = dock != PlaybackPrefs.playerSheetBottom;
+    return Align(
+      alignment: !side
+          ? Alignment.bottomCenter
+          : dock == PlaybackPrefs.playerSheetLeft
+          ? Alignment.centerLeft
+          : Alignment.centerRight,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: side ? 360 : 560,
+          maxHeight: side ? media.size.height * 0.92 : double.infinity,
+        ),
+        child: Padding(
+          padding: side
+              ? const EdgeInsets.symmetric(horizontal: 16, vertical: 8)
+              : EdgeInsets.only(bottom: landscape ? 16 : 0),
+          child: Material(
+            color: _m3Surface,
+            elevation: 6,
+            shadowColor: Colors.black,
+            borderRadius: landscape
+                ? const BorderRadius.all(radius)
+                : const BorderRadius.vertical(top: radius),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                12,
+                16,
+                12,
+                landscape ? 12 : media.padding.bottom + 20,
               ),
+              child: child,
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1689,36 +1727,24 @@ class _SheetChips extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Center(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: AppColors.surface2,
-                borderRadius: BorderRadius.circular(2),
-              ),
-              child: const SizedBox(width: 36, height: 4),
-            ),
-          ),
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+          child: Text(header, style: _sheetHeading),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-          child: Text(header, style: AppText.headline),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          padding: const EdgeInsets.fromLTRB(0, 0, 0, 4),
           child: Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
               for (var i = 0; i < labels.length; i++)
                 Material(
-                  color: i == selected ? AppColors.accent : Colors.transparent,
+                  color: Colors.white.withValues(
+                    alpha: i == selected ? 0.14 : 0.09,
+                  ),
                   shape: StadiumBorder(
                     side: i == selected
-                        ? BorderSide.none
-                        : BorderSide(
-                            color: Colors.white.withValues(alpha: 0.16),
-                          ),
+                        ? BorderSide(color: AppColors.accent, width: 2)
+                        : BorderSide.none,
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
@@ -1731,9 +1757,7 @@ class _SheetChips extends StatelessWidget {
                       child: Text(
                         labels[i],
                         style: AppText.body.copyWith(
-                          color: i == selected
-                              ? Colors.white
-                              : AppColors.textSecondary,
+                          color: Colors.white,
                           fontWeight: i == selected
                               ? FontWeight.w700
                               : FontWeight.w600,
@@ -1751,6 +1775,52 @@ class _SheetChips extends StatelessWidget {
   }
 }
 
+/// The big, bold heading of a sheet.
+TextStyle get _sheetHeading => const TextStyle(
+  color: Colors.white,
+  fontSize: 24,
+  fontWeight: FontWeight.w400,
+);
+
+/// Material 3 tonal colours for the player sheets: the app accent (which follows Material You)
+/// at different tones. The native Android sheets derive theirs the same way.
+Color _m3Tone(double lightness, [double? saturation]) {
+  final hsl = HSLColor.fromColor(AppColors.accent);
+  return hsl
+      .withSaturation(saturation ?? hsl.saturation.clamp(0.0, 0.7))
+      .withLightness(lightness)
+      .toColor();
+}
+
+Color get _m3Surface => _m3Tone(0.115, 0.12);
+Color get _m3Container => _m3Tone(0.22);
+Color get _m3OnContainer => _m3Tone(0.92, 0.9);
+Color get _m3Ring => _m3Tone(0.80);
+
+/// The picked-row mark: a ring with a dot inside, in the accent colour.
+class _PickedRing extends StatelessWidget {
+  const _PickedRing();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 20,
+      height: 20,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: _m3Ring, width: 2),
+      ),
+      child: Center(
+        child: Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: _m3Ring),
+        ),
+      ),
+    );
+  }
+}
+
 class _SheetColumn extends StatelessWidget {
   const _SheetColumn({required this.header, required this.children});
   final String header;
@@ -1763,20 +1833,8 @@ class _SheetColumn extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Center(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: AppColors.surface2,
-                borderRadius: BorderRadius.circular(2),
-              ),
-              child: const SizedBox(width: 36, height: 4),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-          child: Text(header, style: AppText.headline),
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          child: Text(header, style: _sheetHeading),
         ),
         // Cap the list height so a long sheet (e.g. the ~25-language translate
         // list) scrolls instead of overflowing and clipping at whatever fits.
@@ -1845,21 +1903,20 @@ class _SheetRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Netflix-style: the selected row is tinted + accent-bold with a trailing
-    // check; others are plain.
+    // The picked row is a soft white tint with a ring on the right; others are plain.
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Material(
         color: toggleValue == null && active
-            ? AppColors.accentSoft
+            ? _m3Container
             : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
             child: Row(
               children: [
                 Expanded(
@@ -1871,11 +1928,10 @@ class _SheetRow extends StatelessWidget {
                         label,
                         style: AppText.body.copyWith(
                           color: toggleValue == null && active
-                              ? AppColors.accent
-                              : AppColors.textPrimary,
-                          fontWeight: toggleValue == null && active
-                              ? FontWeight.w700
-                              : FontWeight.w500,
+                              ? _m3OnContainer
+                              : Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
                         ),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
@@ -1885,7 +1941,8 @@ class _SheetRow extends StatelessWidget {
                         Text(
                           subtitle!,
                           style: AppText.caption.copyWith(
-                            color: AppColors.textSecondary,
+                            color: Colors.white.withValues(alpha: 0.72),
+                            fontSize: 12.5,
                           ),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
@@ -1914,12 +1971,7 @@ class _SheetRow extends StatelessWidget {
                 else if (icon != null)
                   Icon(icon, color: AppColors.textSecondary, size: 20)
                 else ...[
-                  if (active)
-                    Icon(
-                      Icons.check_circle_rounded,
-                      color: AppColors.accent,
-                      size: 20,
-                    ),
+                  if (active) const _PickedRing(),
                   if (onRemove != null)
                     IconButton(
                       icon: const Icon(Icons.close_rounded, size: 18),
@@ -2223,7 +2275,7 @@ class _SheetSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 2),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
       child: Text(
         label.toUpperCase(),
         style: AppText.caption.copyWith(

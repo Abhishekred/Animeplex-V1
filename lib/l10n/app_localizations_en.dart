@@ -1596,6 +1596,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get animationStyle => 'Animation style';
 
   @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       'Turn off Material You to pick a colour yourself';
 
@@ -2989,9 +2995,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
-  String get openInBrowser => 'Open in browser';
-
-  @override
   String get markAsRead => 'Mark as read';
 
   @override
@@ -3281,6 +3284,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return 'Marked $count episodes as watched';
   }
+
+  @override
+  String get openInBrowser => 'Open in browser';
 
   @override
   String get openInBrowserSubtitle =>
@@ -6305,6 +6311,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsPosterLabels => 'Poster labels';
 
   @override
+  String get settingsPosterBadgeStyle => 'Badge style';
+
+  @override
+  String get settingsPosterBadgeTinted => 'Poster-tinted';
+
+  @override
+  String get settingsPosterBadgeClassic => 'Classic';
+
+  @override
+  String get settingsPosterBadgeTintedDescription =>
+      'Match Continue Watching: tint badge areas and pills from each poster';
+
+  @override
+  String get settingsPosterBadgeClassicDescription => 'Neutral dark pills';
+
+  @override
   String get settingsPosterAudioLabel => 'Sub / dub label';
 
   @override
@@ -6623,6 +6645,29 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playerGlassBlur => 'Glass blur';
 
   @override
+  String get playerRespectNotch => 'Respect display cutout';
+
+  @override
+  String get playerRespectNotchHelp =>
+      'Keep player controls clear of the camera notch in landscape';
+
+  @override
+  String get playerSheetSide => 'Menu position';
+
+  @override
+  String get playerSheetSideHelp =>
+      'Where player menus open in landscape. Portrait always uses the bottom.';
+
+  @override
+  String get sheetSideBottom => 'Bottom';
+
+  @override
+  String get sheetSideLeft => 'Left';
+
+  @override
+  String get sheetSideRight => 'Right';
+
+  @override
   String get playerGlassBlurHelp => 'Applies to Nuvio Larp.';
 
   @override
@@ -6647,4 +6692,159 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get downloadLiveUpdatesSettings => 'System Live Update settings';
+
+  @override
+  String get playerTorrentFindingPeers => 'Finding peers…';
+
+  @override
+  String playerTorrentBuffering(String percent) {
+    return 'Buffering $percent%';
+  }
+
+  @override
+  String get playerTorrentStarting => 'Starting…';
+
+  @override
+  String get playerTorrentWifiOnly =>
+      'Torrents are set to Wi-Fi only. Turn on mobile data for torrents in Settings › Torrents.';
+
+  @override
+  String get playerTorrentFailed =>
+      'Couldn\'t stream this torrent — no peers or it timed out. Try another source.';
+
+  @override
+  String get torboxInstant => 'TorBox Instant';
+
+  @override
+  String get torboxInstantBadge => 'INSTANT';
+
+  @override
+  String get torboxConnectedInstant => 'Connected · Instant';
+
+  @override
+  String get torboxAccount => 'Account';
+
+  @override
+  String get torboxSignIn => 'Sign in with TorBox';
+
+  @override
+  String get torboxEnterKey => 'Enter API key';
+
+  @override
+  String get torboxTestConnection => 'Test connection';
+
+  @override
+  String get torboxInstantPlayback => 'Instant playback';
+
+  @override
+  String get torboxEnable => 'Enable TorBox Instant';
+
+  @override
+  String get torboxExcludeP2p => 'Exclude uncached P2P streams';
+
+  @override
+  String get torboxExcludeP2pDescription =>
+      'Hide torrents unless TorBox confirms they are cached. Direct links remain available.';
+
+  @override
+  String get torboxPrepareLinks => 'Pre-prepare top links';
+
+  @override
+  String get torboxPlanFree => 'Free';
+
+  @override
+  String get torboxInvalidKey =>
+      'TorBox rejected the API key. Check it or reconnect.';
+
+  @override
+  String get torboxConnectionFailed => 'Could not reach TorBox. Try again.';
+
+  @override
+  String get torboxDeviceInstructions =>
+      'Open this link on this or another device and enter the code shown below.';
+
+  @override
+  String get torboxCopyLink => 'Copy link';
+
+  @override
+  String get torboxLinkCopied => 'Link copied';
+
+  @override
+  String get torboxDeviceWaiting => 'Waiting for TorBox approval…';
+
+  @override
+  String get torboxDeviceExpired => 'The code expired. Start sign-in again.';
+
+  @override
+  String get torboxChecking => 'Checking TorBox cache…';
+
+  @override
+  String get torboxCached => 'CACHED';
+
+  @override
+  String get torboxUncached => 'UNCACHED';
+
+  @override
+  String get torboxUnknown => 'UNKNOWN';
+
+  @override
+  String get torboxLinkNotCached =>
+      'This stream is no longer cached on TorBox.';
+
+  @override
+  String get torboxStreamFilters => 'Stream filters';
+
+  @override
+  String get torboxMinQuality => 'Minimum quality';
+
+  @override
+  String get torboxMaxResults => 'Maximum results per addon';
+
+  @override
+  String get torboxUnlimited => 'Unlimited';
+
+  @override
+  String get torboxLargestFirst => 'Largest first';
+
+  @override
+  String get torboxSmallestFirst => 'Smallest first';
+
+  @override
+  String get torboxCodec => 'Video codec';
+
+  @override
+  String get torboxFilterExclude => 'Exclude';
+
+  @override
+  String get torboxFilterPrefer => 'Prefer';
+
+  @override
+  String get torboxFilterOnly => 'Only';
+
+  @override
+  String get torboxFormatting => 'Formatting';
+
+  @override
+  String get torboxNameTemplate => 'Name template';
+
+  @override
+  String get torboxDescriptionTemplate => 'Description template';
+
+  @override
+  String get torboxResetFormatting => 'Reset formatting';
+
+  @override
+  String get torboxFormattingReset => 'Formatting reset';
+
+  @override
+  String get torboxLivePreview => 'Live preview';
+
+  @override
+  String get torboxCompactPreset => 'Compact';
+
+  @override
+  String get torboxDetailedPreset => 'Detailed';
+
+  @override
+  String get torboxDefaultPreview => 'Uses the original addon text';
 }

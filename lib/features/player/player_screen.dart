@@ -33,6 +33,7 @@ import '../../core/zmode/playback_resolver.dart';
 import '../../core/tracker/tracker_hub.dart';
 import '../../core/playback/external_player.dart';
 import '../../core/logging/app_logger.dart';
+import 'native_mpv_route.dart';
 import 'phone_playback_launch.dart';
 import 'episode_player_route.dart';
 import 'in_app_mini_player.dart';
@@ -73,7 +74,6 @@ import '../../core/ui/episode_unavailable_dialog.dart';
 import '../../core/ui/badge.dart';
 import 'playback_loading_title.dart';
 import '../../core/ui/frosted_surface.dart';
-import '../../core/ui/subtitle_language_picker.dart';
 import '../detail/cubit/detail_cubit.dart' show seasonOf, seasonsOf;
 import '../../core/cast/cast_controller.dart';
 import '../../core/cast/cast_proxy.dart';
@@ -407,10 +407,12 @@ class PlayerScreen extends StatefulWidget {
   // Recovery keeps a stable host while replacing only the player session.
   // ignore: no_logic_in_create_state
   State<PlayerScreen> createState() {
-    final preferred = stremioPlayerPackage(
-      sourceId,
-      initialSource,
-      playerOverride ?? sl<PlaybackPrefs>().externalPlayerPackage,
+    final preferred = routedPlayer(
+      stremioPlayerPackage(
+        sourceId,
+        initialSource,
+        playerOverride ?? sl<PlaybackPrefs>().externalPlayerPackage,
+      ),
     );
     // Not gated on autoPlayerFallback: a torrent must yield native→mpv even
     // with the toggle off (see tryOtherPlayer), and only this host actually
@@ -535,11 +537,15 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// the initState hand-off, the header-gated proxy path, and the launch call.
   /// Reading prefs directly in each is how an override gets honoured by two of
   /// them and silently dropped by the third.
-  String get _chosenPlayer => stremioPlayerPackage(
+  String get _rawPlayer => stremioPlayerPackage(
     widget.sourceId,
     widget.initialSource,
     widget.playerOverride ?? sl<PlaybackPrefs>().externalPlayerPackage,
   );
+  String get _chosenPlayer => routedPlayer(_rawPlayer);
+
+  /// The "mpv" choice on an Android phone: the native screen, with mpv inside.
+  bool get _nativeMpv => isNativeMpvChoice(_rawPlayer);
 
   late final PlayerEngineFallback _engineFallback =
       widget.engineFallback ?? PlayerEngineFallback();
@@ -825,6 +831,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       isAndroid: Platform.isAndroid,
       chosenPlayer: _chosenPlayer,
       initialSource: widget.initialSource,
+      nativeMpv: _nativeMpv,
     )) {
       case PhonePlayerRoute.exo:
         _launchExoThenPop();
@@ -1840,6 +1847,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         // auto-switch toggle off (native can never play them); everything
         // else still needs the toggle. See tryOtherPlayer.
         engineFallback: _engineFallback,
+        mpvEngine: _nativeMpv,
         forceInitialResume: widget.engineRecovery,
         onEngineFallback: (failure) => _nativeEngineFailure = failure,
         onDocked: () {
@@ -1856,7 +1864,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       final failure = _nativeEngineFailure;
       if (mounted && failure != null) {
         await _replacePlayerEngine(
-          engine: PlaybackEngine.mpv,
+          // From the mpv screen the "other player" is ExoPlayer, and the reverse.
+          engine: _nativeMpv ? PlaybackEngine.nativePlayer : PlaybackEngine.mpv,
           episodes: failure.episodes,
           index: failure.index,
           source: failure.source,
@@ -1886,7 +1895,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<bool> _recoverUnavailableNative() async {
     final source = widget.initialSource;
     final index = widget.startIndex;
+    // The native mpv screen failing to open must not recover into itself.
     if (!mounted ||
+        _nativeMpv ||
         !widget.engineRecovery ||
         !_canTryOtherPlayer ||
         source == null ||
@@ -4227,6 +4238,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
+      // Lifts the route's 640 limit so a side-docked menu can reach the screen edge.
+      constraints: const BoxConstraints(maxWidth: double.infinity),
       sheetAnimationStyle:
           portraitMotion && MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
@@ -4314,6 +4327,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
+      // Lifts the route's 640 limit so a side-docked menu can reach the screen edge.
+      constraints: const BoxConstraints(maxWidth: double.infinity),
       sheetAnimationStyle:
           portraitMotion && MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation

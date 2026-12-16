@@ -1609,6 +1609,12 @@ class AppLocalizationsId extends AppLocalizations {
   String get animationStyle => 'Gaya animasi';
 
   @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       'Matikan Material You untuk memilih warna sendiri';
 
@@ -3006,9 +3012,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
-  String get openInBrowser => 'Buka di browser';
-
-  @override
   String get markAsRead => 'Tandai sudah dibaca';
 
   @override
@@ -3300,6 +3303,9 @@ class AppLocalizationsId extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return '$count episode ditandai sudah ditonton';
   }
+
+  @override
+  String get openInBrowser => 'Buka di browser';
 
   @override
   String get openInBrowserSubtitle => 'Baca bab ini di situs milik sumber';
@@ -6331,6 +6337,22 @@ class AppLocalizationsId extends AppLocalizations {
   String get settingsPosterLabels => 'Label poster';
 
   @override
+  String get settingsPosterBadgeStyle => 'Gaya lencana';
+
+  @override
+  String get settingsPosterBadgeTinted => 'Warna poster';
+
+  @override
+  String get settingsPosterBadgeClassic => 'Klasik';
+
+  @override
+  String get settingsPosterBadgeTintedDescription =>
+      'Seperti Lanjutkan Menonton: gunakan warna setiap poster untuk lencana dan area di belakangnya';
+
+  @override
+  String get settingsPosterBadgeClassicDescription => 'Lencana gelap netral';
+
+  @override
   String get settingsPosterAudioLabel => 'Label subtitel dan sulih suara';
 
   @override
@@ -6649,6 +6671,29 @@ class AppLocalizationsId extends AppLocalizations {
   String get playerGlassBlur => 'Buram kaca';
 
   @override
+  String get playerRespectNotch => 'Hindari takik layar';
+
+  @override
+  String get playerRespectNotchHelp =>
+      'Jauhkan kontrol pemutar dari takik kamera dalam orientasi lanskap';
+
+  @override
+  String get playerSheetSide => 'Posisi menu';
+
+  @override
+  String get playerSheetSideHelp =>
+      'Tempat menu pemutar terbuka dalam lanskap. Potret selalu di bawah.';
+
+  @override
+  String get sheetSideBottom => 'Bawah';
+
+  @override
+  String get sheetSideLeft => 'Kiri';
+
+  @override
+  String get sheetSideRight => 'Kanan';
+
+  @override
   String get playerGlassBlurHelp => 'Berlaku untuk Nuvio Larp.';
 
   @override
@@ -6674,4 +6719,162 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get downloadLiveUpdatesSettings =>
       'Pengaturan Pembaruan Langsung sistem';
+
+  @override
+  String get playerTorrentFindingPeers => 'Mencari peer…';
+
+  @override
+  String playerTorrentBuffering(String percent) {
+    return 'Buffering $percent%';
+  }
+
+  @override
+  String get playerTorrentStarting => 'Memulai…';
+
+  @override
+  String get playerTorrentWifiOnly =>
+      'Torrent hanya berjalan lewat Wi-Fi. Aktifkan data seluler untuk torrent di Pengaturan › Torrent.';
+
+  @override
+  String get playerTorrentFailed =>
+      'Torrent ini tidak dapat diputar: tidak ada peer atau waktu habis. Coba sumber lain.';
+
+  @override
+  String get torboxInstant => 'TorBox Instant';
+
+  @override
+  String get torboxInstantBadge => 'INSTANT';
+
+  @override
+  String get torboxConnectedInstant => 'Terhubung · Instan';
+
+  @override
+  String get torboxAccount => 'Akun';
+
+  @override
+  String get torboxSignIn => 'Masuk dengan TorBox';
+
+  @override
+  String get torboxEnterKey => 'Masukkan kunci API';
+
+  @override
+  String get torboxTestConnection => 'Uji koneksi';
+
+  @override
+  String get torboxInstantPlayback => 'Pemutaran instan';
+
+  @override
+  String get torboxEnable => 'Aktifkan TorBox Instant';
+
+  @override
+  String get torboxExcludeP2p =>
+      'Kecualikan stream P2P yang tidak ada di cache';
+
+  @override
+  String get torboxExcludeP2pDescription =>
+      'Sembunyikan torrent kecuali TorBox mengonfirmasi bahwa torrent ada di cache. Tautan langsung tetap tersedia.';
+
+  @override
+  String get torboxPrepareLinks => 'Siapkan tautan teratas';
+
+  @override
+  String get torboxPlanFree => 'Gratis';
+
+  @override
+  String get torboxInvalidKey =>
+      'TorBox menolak kunci API. Periksa kunci atau sambungkan kembali.';
+
+  @override
+  String get torboxConnectionFailed =>
+      'Tidak dapat menghubungi TorBox. Coba lagi.';
+
+  @override
+  String get torboxDeviceInstructions =>
+      'Buka tautan ini di perangkat ini atau perangkat lain dan masukkan kode di bawah.';
+
+  @override
+  String get torboxCopyLink => 'Salin tautan';
+
+  @override
+  String get torboxLinkCopied => 'Tautan disalin';
+
+  @override
+  String get torboxDeviceWaiting => 'Menunggu persetujuan TorBox…';
+
+  @override
+  String get torboxDeviceExpired =>
+      'Kode kedaluwarsa. Mulai proses masuk lagi.';
+
+  @override
+  String get torboxChecking => 'Memeriksa cache TorBox…';
+
+  @override
+  String get torboxCached => 'ADA DI CACHE';
+
+  @override
+  String get torboxUncached => 'TIDAK ADA DI CACHE';
+
+  @override
+  String get torboxUnknown => 'TIDAK DIKETAHUI';
+
+  @override
+  String get torboxLinkNotCached =>
+      'Stream ini tidak lagi ada di cache TorBox.';
+
+  @override
+  String get torboxStreamFilters => 'Filter stream';
+
+  @override
+  String get torboxMinQuality => 'Kualitas minimum';
+
+  @override
+  String get torboxMaxResults => 'Jumlah hasil maksimum per add-on';
+
+  @override
+  String get torboxUnlimited => 'Tanpa batas';
+
+  @override
+  String get torboxLargestFirst => 'Terbesar dahulu';
+
+  @override
+  String get torboxSmallestFirst => 'Terkecil dahulu';
+
+  @override
+  String get torboxCodec => 'Kodek video';
+
+  @override
+  String get torboxFilterExclude => 'Kecualikan';
+
+  @override
+  String get torboxFilterPrefer => 'Utamakan';
+
+  @override
+  String get torboxFilterOnly => 'Hanya';
+
+  @override
+  String get torboxFormatting => 'Pemformatan';
+
+  @override
+  String get torboxNameTemplate => 'Templat nama';
+
+  @override
+  String get torboxDescriptionTemplate => 'Templat deskripsi';
+
+  @override
+  String get torboxResetFormatting => 'Setel ulang format';
+
+  @override
+  String get torboxFormattingReset => 'Format disetel ulang';
+
+  @override
+  String get torboxLivePreview => 'Pratinjau langsung';
+
+  @override
+  String get torboxCompactPreset => 'Ringkas';
+
+  @override
+  String get torboxDetailedPreset => 'Terperinci';
+
+  @override
+  String get torboxDefaultPreview => 'Menggunakan teks asli add-on';
 }

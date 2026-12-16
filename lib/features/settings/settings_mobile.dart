@@ -2,7 +2,10 @@ part of 'settings_screen.dart';
 
 const _mobileSections = <SettingsPageId, List<(String, List<String>)>>{
   SettingsPageId.sources: [
-    ('sources', ['providers', 'sourcePriority', 'sourceHealth']),
+    (
+      'sources',
+      ['providers', 'torboxInstant', 'sourcePriority', 'sourceHealth'],
+    ),
     ('settingsNetwork', ['streamingRegion']),
     ('sourceUpdates', ['sourceUpdates', 'autoUpdateExtensions']),
   ],
@@ -29,7 +32,7 @@ const _mobileSections = <SettingsPageId, List<(String, List<String>)>>{
   SettingsPageId.privacy: [
     ('settingsPerformance', ['performanceMode']),
     ('privacy', ['privacy']),
-    ('settingsNetwork', ['dns', 'chooseLinkFirst']),
+    ('settingsNetwork', ['dns', 'sourceProxy', 'chooseLinkFirst']),
     ('backupAndRestore', ['backup']),
     ('settingsDiagnostics', ['shareLogs', 'storage']),
   ],
@@ -45,6 +48,7 @@ String _mobileSectionLabel(AppLocalizations l, String id) => switch (id) {
   'display' => l.display,
   'languages' => l.languages,
   'animationStyle' => l.animationStyle,
+  'listRemovalAnimation' => l.listRemovalAnimation,
   'privacy' => l.privacy,
   'backupAndRestore' => l.backupAndRestore,
   'settingsDiagnostics' => l.settingsDiagnostics,
@@ -102,18 +106,36 @@ extension _MobileSettings on _SettingsScreenState {
                           ? _mobileSearchFocus.unfocus
                           : _clearMobileSearch)
                     : null,
-                glassActions: searchActive
+                floatingActions: searchActive
                     ? null
-                    : [
-                        FloatingGlassClusterAction(
-                          buttonKey: const ValueKey('settings-search-button'),
-                          icon: Icons.search_rounded,
-                          iconSize: 21,
-                          tooltip: l.settingsSearchHint,
-                          iconColor: accent,
-                          onPressed: _openMobileSearch,
-                        ),
-                      ],
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ValueListenableBuilder<bool>(
+                            valueListenable: IncognitoMode.notifier,
+                            builder: (_, enabled, _) => FloatingGlassCircleButton(
+                              key: const ValueKey('settings-incognito-button'),
+                              tooltip:
+                                  '${l.incognitoMode} · ${enabled ? l.on : l.off}',
+                              onPressed: () =>
+                                  IncognitoMode.set(!IncognitoMode.on),
+                              icon: enabled
+                                  ? Icons.visibility_off_rounded
+                                  : Icons.visibility_off_outlined,
+                              iconColor: enabled ? accent : null,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FloatingGlassCircleButton(
+                            key: const ValueKey('settings-search-button'),
+                            icon: Icons.search_rounded,
+                            iconSize: 21,
+                            tooltip: l.settingsSearchHint,
+                            iconColor: accent,
+                            onPressed: _openMobileSearch,
+                          ),
+                        ],
+                      ),
                 topOverlay: searchActive || _searchExiting
                     ? _buildMobileSearchTopBar(
                         context,
@@ -854,6 +876,7 @@ extension _MobileSettings on _SettingsScreenState {
           'titleArtwork' => l.settingsTitleArtwork,
           'reverseEpisodes' => l.settingsReverseEpisodes,
           'listAnimations' => l.animateLists,
+          'listRemovalAnimation' => l.listRemovalAnimation,
           'animationStyle' when AnimationPrefs.listAnimations =>
             l.animationStyle,
           _ => entry?.title,
