@@ -28,6 +28,9 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -2607,23 +2610,20 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
 
     internal val ambientRunnable = object : Runnable {
         override fun run() {
-            if (!uiAlive() || watchInfo == null) return
+            if (!shouldRunAmbient()) return
+            val intervalMs = ambientIntervalMs()
+            val forced = forceNextAmbientSample
+            forceNextAmbientSample = false
             // A paused picture never changes — resampling it only burns
             // battery for identical colors (mpv's sampler does the same).
-            if (player?.isPlaying != true && ambientReady) {
-                ambientHandler?.postDelayed(this, 6_000L)
+            if (player?.isPlaying != true && ambientReady && !forced) {
+                ambientHandler?.postDelayed(this, intervalMs)
                 return
             }
             val view = ambientView()
             val vw = view?.width ?: 0
             val vh = view?.height ?: 0
-            val frame = if (view != null && vw > 0 && vh > 0) {
-                runCatching { view.getBitmap(32, (32 * vh / vw).coerceAtLeast(1)) }.getOrNull()
-            } else null
-            if (frame != null) {
-                // Letterbox bars only exist in FIT mode — in FILL/ZOOM the
-                // video already covers the view, so cropping as if there
-                // were bars would sample the wrong sub-rect.
+            if (view != null && vw > 0 && vh > 0) {
                 val vs = if (playerView.resizeMode == AspectRatioFrameLayout.RESIZE_MODE_FIT) {
                     player?.videoSize
                 } else null
@@ -2673,7 +2673,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
                     }
                 }
             }
-            ambientHandler?.postDelayed(this, 6_000L)
+            ambientHandler?.postDelayed(this, intervalMs)
         }
     }
 
