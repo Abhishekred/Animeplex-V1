@@ -23,6 +23,7 @@ class ContentRow extends StatefulWidget {
   const ContentRow({
     super.key,
     required this.title,
+    this.titleStyle,
     this.overline,
     required this.itemCount,
     required this.itemBuilder,
@@ -38,6 +39,7 @@ class ContentRow extends StatefulWidget {
   });
 
   final String title;
+  final TextStyle? titleStyle;
   final String? overline;
   final int itemCount;
   final Widget Function(BuildContext context, int index) itemBuilder;
@@ -128,6 +130,7 @@ class _ContentRowState extends State<ContentRow> {
       children: [
         _Header(
           title: widget.title,
+          titleStyle: widget.titleStyle,
           overline: widget.overline,
           onSeeAll: widget.onSeeAll,
         ),
@@ -208,9 +211,10 @@ class _ContentRowState extends State<ContentRow> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.title, this.overline, this.onSeeAll});
+  const _Header({required this.title, this.titleStyle, this.overline, this.onSeeAll});
 
   final String title;
+  final TextStyle? titleStyle;
   final String? overline;
   final VoidCallback? onSeeAll;
 
@@ -244,7 +248,7 @@ class _Header extends StatelessWidget {
           if (onSeeAll != null)
             Row(
               children: [
-                Expanded(child: Text(title, style: AppText.headline)),
+                Expanded(child: Text(title, style: titleStyle ?? AppText.headline)),
                 // A 48dp target instead of the bare ~17dp text: the label
                 // stays where it was, but the whole button is comfortably
                 // tappable. TextButton also gives it the normal ripple.
@@ -262,7 +266,7 @@ class _Header extends StatelessWidget {
               ],
             )
           else
-            Text(title, style: AppText.headline),
+            Text(title, style: titleStyle ?? AppText.headline),
         ],
       ),
     );

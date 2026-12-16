@@ -2,6 +2,7 @@ import '../../core/cache/playback_memory.dart';
 import 'dart:async';
 import '../assistant/yuki_audio.dart';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';

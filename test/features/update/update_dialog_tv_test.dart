@@ -22,6 +22,7 @@ class _FakeUpdateService extends UpdateService {
   Future<File> downloadApk(
     String url, {
     int expectedSize = 0,
+    List<UpdatePart> parts = const [],
     void Function(double progress)? onProgress,
   }) => download.future;
 }

@@ -108,7 +108,9 @@ object SourceHttpProxy {
     fun answerProxyAuth(handler: HttpAuthHandler, host: String?): Boolean {
         val c = current ?: return false
         val a = c.proxy.address() as InetSocketAddress
-        if (c.socks || c.username.isEmpty() || host == null || !host.startsWith(a.hostString)) return false
+        if (c.socks || c.username.isEmpty() || host == null ||
+            !(host.equals(a.hostString, ignoreCase = true) ||
+              host.equals("${a.hostString}:${a.port}", ignoreCase = true))) return false
         handler.proceed(c.username, c.password)
         return true
     }
@@ -141,7 +143,9 @@ object SourceHttpProxy {
         Authenticator.setDefault(object : Authenticator() {
             override fun getPasswordAuthentication(): PasswordAuthentication? {
                 val c = current ?: return null
-                return if (requestorType == RequestorType.PROXY && c.socks && c.username.isNotEmpty())
+                val address = c.proxy.address() as InetSocketAddress
+                return if (requestorType == RequestorType.PROXY && c.socks && c.username.isNotEmpty() &&
+                    requestingHost.equals(address.hostString, ignoreCase = true) && requestingPort == address.port)
                     PasswordAuthentication(c.username, c.password.toCharArray())
                 else null
             }
@@ -150,10 +154,10 @@ object SourceHttpProxy {
 
     fun apply(builder: OkHttpClient.Builder): OkHttpClient.Builder = builder
         .proxySelector(selector)
-        .proxyAuthenticator { _, response ->
+        .proxyAuthenticator { route, response ->
             val c = current
             val request = response.request
-            if (c == null || c.socks || c.username.isEmpty() ||
+            if (c == null || route?.proxy != c.proxy || c.socks || c.username.isEmpty() ||
                 request.header("Proxy-Authorization") != null ||
                 response.challenges().none { it.scheme.equals("Basic", ignoreCase = true) }
             ) null

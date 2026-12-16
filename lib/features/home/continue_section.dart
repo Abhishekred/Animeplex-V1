@@ -13,7 +13,6 @@ import '../../core/playback/watch_history.dart';
 import '../../core/poster_source/custom_poster_prefs.dart';
 import '../../core/poster_source/custom_poster_source.dart';
 import '../../core/reading/read_history.dart';
-import '../../core/theme/app_text.dart';
 import '../../core/ui/animation_prefs.dart';
 import '../../core/ui/content_row.dart';
 import '../../core/ui/continue_card.dart';
