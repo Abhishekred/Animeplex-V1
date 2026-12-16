@@ -94,6 +94,7 @@ class _PosterCardSettingsScreenState extends State<PosterCardSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final wide = prefs.posterCardLayout == PosterCardLayout.wide;
     return Scaffold(
       backgroundColor: AppColors.bg,
@@ -267,6 +268,45 @@ class _PosterCardSettingsScreenState extends State<PosterCardSettingsScreen> {
                 ),
               ),
             ],
+          ),
+          SettingsSectionLabel(
+            l.settingsPosterBadgeStyle,
+          ),
+          SettingsCard(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<PosterBadgeStyle>(
+                    segments: [
+                      ButtonSegment(
+                        value: PosterBadgeStyle.tinted,
+                        label: Text(l.settingsPosterBadgeTinted),
+                      ),
+                      ButtonSegment(
+                        value: PosterBadgeStyle.classic,
+                        label: Text(l.settingsPosterBadgeClassic),
+                      ),
+                    ],
+                    selected: {prefs.posterBadgeStyle},
+                    onSelectionChanged: (value) =>
+                        _change(prefs.setPosterBadgeStyle(value.first)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: Text(
+              prefs.posterBadgeStyle == PosterBadgeStyle.tinted
+                  ? l.settingsPosterBadgeTintedDescription
+                  : l.settingsPosterBadgeClassicDescription,
+              style: AppText.caption.copyWith(
+                color: AppColors.textTertiary,
+              ),
+            ),
           ),
           const SettingsSectionLabel('Labels'),
           SettingsCard(

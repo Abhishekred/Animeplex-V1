@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:video_player/video_player.dart' as preview;
+import '../player/native_mpv_route.dart';
 import '../player/engine/z_types.dart' show Media;
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -775,6 +776,8 @@ class _DetailViewState extends State<_DetailView>
       }
       final prefs = sl<PlaybackPrefs>();
       if (prefs.externalPlayerPackage.isNotEmpty) return;
+      // Android phones play on the native mpv screen; only iOS still uses this Flutter core.
+      if (!Platform.isIOS) return;
       _playerWarmupPool = sl<MpvPlayerPool>();
       _playerWarmupPool!.warmUp(libass: prefs.styledSubtitles);
     });
@@ -1941,11 +1944,13 @@ class _DetailViewState extends State<_DetailView>
           episodePlayerRoute(
             nativeHandoff:
                 Platform.isAndroid &&
-                stremioPlayerPackage(
-                      widget.item.sourceId,
-                      initialSource,
-                      playerOverride?.package ??
-                          sl<PlaybackPrefs>().externalPlayerPackage,
+                routedPlayer(
+                      stremioPlayerPackage(
+                        widget.item.sourceId,
+                        initialSource,
+                        playerOverride?.package ??
+                            sl<PlaybackPrefs>().externalPlayerPackage,
+                      ),
                     ) ==
                     PlaybackPrefs.androidPlayerId,
             builder: (_) => PlayerScreen(

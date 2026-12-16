@@ -36,6 +36,7 @@ import 'tracker_switch_popup.dart';
 import '../../core/ui/buttons.dart';
 import '../../core/ui/list_status_sheet.dart';
 import '../../core/ui/placement_slide.dart';
+import '../../core/ui/animation_prefs.dart';
 import 'animated_library_grid.dart';
 import '../../core/ui/disintegrating_poster.dart';
 import '../../core/ui/poster_card.dart';
@@ -1522,6 +1523,7 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
       onDone: slide.unplace,
       child: DisintegratingPoster(
         disintegrating: exiting,
+        fade: AnimationPrefs.fadeListRemovals,
         onDisintegrated: () => _commitExiting(exitingKey),
         child: visual,
       ),

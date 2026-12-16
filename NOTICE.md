@@ -182,6 +182,11 @@ Lucide dock icons
   Licenses: ISC (Lucide) and MIT (Feather-derived icons).
   Full notices: assets/icons/lucide/LICENSE
 
+socks_socket
+  https://pub.dev/packages/socks_socket
+  MIT license. Used for optional SOCKS5 connections for Dart source requests.
+  Full license: assets/licenses/socks_socket.txt
+
 Local Authentication (Flutter)
   https://pub.dev/packages/local_auth
   License: BSD-3-Clause
@@ -199,3 +204,9 @@ Connected services logos
 AnimePlex adapts GPL-3.0 pet artwork, simulation and local pack components from
 AntiGem via the [CodePlex snapshot](https://github.com/Abhishekred/Codeplex/tree/0490de2e9761bccd97d94af470a1d5d83099b7ed).
 See [the pet notice](android/app/src/main/assets/yuki/PET-NOTICE.txt) for source and scope.
+
+TorBox Instant architecture reference
+------------------------------------
+The separation of availability checks, file selection, link preparation, and
+playback resolution was modeled on NuvioMobile's debrid feature
+(https://github.com/NuvioMedia/NuvioMobile). The Dart implementation is original.

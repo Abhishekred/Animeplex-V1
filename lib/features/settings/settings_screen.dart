@@ -1,3 +1,4 @@
+import '../../core/debrid/torbox_instant_service.dart';
 import 'buffer_cache_screen.dart';
 import 'dart:async';
 import '../../core/theme/theme_controller.dart';
@@ -31,6 +32,7 @@ import '../../core/playback/external_player.dart';
 import '../../core/playback/playback_prefs.dart';
 import '../home/home_catalogue_prefs.dart';
 import '../../core/privacy/incognito_mode.dart';
+import '../../core/network/source_proxy.dart';
 import '../../core/profiles/viewer_profile.dart';
 import '../../core/profiles/viewer_profile_avatar.dart';
 import '../../core/playback/search_prefs.dart';
@@ -92,10 +94,14 @@ import 'settings_search_index.dart';
 import 'cubit/settings_cubit.dart';
 import '../../core/tv/tv_focusable.dart';
 
+import 'torbox_settings_screen.dart';
+import 'settings_option_sheet.dart';
+
 part 'settings_playback.dart';
 part 'settings_storage.dart';
 part 'settings_about.dart';
 part 'settings_privacy.dart';
+part 'settings_source_proxy.dart';
 part 'settings_tv_pickers.dart';
 
 /// Top-level Settings screen — a grouped list of cards mirroring the
@@ -919,8 +925,20 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       padding: const EdgeInsetsDirectional.only(start: 14, end: 4),
       child: Row(
         children: [
+          if (!_isTv)
+            ValueListenableBuilder<bool>(
+              valueListenable: IncognitoMode.notifier,
+              builder: (context, enabled, _) => IconButton(
+                key: const ValueKey('settings-incognito-button'),
+                tooltip: context.l10n.incognitoMode,
+                icon: Icon(enabled ? Icons.visibility_off_rounded : Icons.visibility_off_outlined),
+                onPressed: () => IncognitoMode.set(!enabled),
+              ),
+            ),
+          const SizedBox(width: 8),
           const Icon(
             Icons.search_rounded,
+            key: ValueKey('settings-search-button'),
             color: AppColors.textTertiary,
             size: 20,
           ),
@@ -1036,6 +1054,27 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
           'providers sources extensions plugins cloudstream aniyomi repository',
       onTapContext: (rowContext) async {
         await _push(const SourcesScreen(), originRect: _originFor(rowContext));
+        if (mounted) setState(() {});
+      },
+    ),
+    _SettingsEntry(
+      id: LeafParent.torboxInstant,
+      section: SettingsSection.sources,
+      icon: Icons.bolt_rounded,
+      title: l10n.torboxInstant,
+      subtitle: switch (sl.isRegistered<TorboxInstantService>()
+          ? sl<TorboxInstantService>()
+          : null) {
+        TorboxInstantService(isReady: true) => l10n.torboxConnectedInstant,
+        TorboxInstantService(isConnected: true) => l10n.connected,
+        _ => l10n.notConnected,
+      },
+      keywords: 'torbox debrid instant cached p2p api key',
+      onTapContext: (rowContext) async {
+        await _push(
+          const TorboxSettingsScreen(),
+          originRect: _originFor(rowContext),
+        );
         if (mounted) setState(() {});
       },
     ),
@@ -1391,6 +1430,15 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         ),
       ),
     // Advanced
+    if (!_isTv && sl.isRegistered<SourceProxy>())
+      _SettingsEntry(
+        section: SettingsSection.advanced,
+        icon: Icons.alt_route_rounded,
+        title: 'Source proxy',
+        subtitle: sl<SourceProxy>().config?.endpoint ?? l10n.off,
+        keywords: 'network http socks5 proxy',
+        onTap: _editSourceProxy,
+      ),
     if (Platform.isAndroid)
       _SettingsEntry(
         section: SettingsSection.advanced,

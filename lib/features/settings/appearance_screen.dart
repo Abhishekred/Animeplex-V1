@@ -533,6 +533,13 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
           SettingsCard(
             children: [
               _switchTile(
+                icon: Icons.animation_outlined,
+                title: context.l10n.listRemovalAnimation,
+                subtitle: context.l10n.animFade,
+                value: AnimationPrefs.fadeListRemovals,
+                onChanged: AnimationPrefs.setFadeListRemovals,
+              ),
+              _switchTile(
                 icon: Icons.auto_awesome_motion_outlined,
                 title: context.l10n.animateLists,
                 subtitle: context.l10n.cardsFadeInAsYouScroll,

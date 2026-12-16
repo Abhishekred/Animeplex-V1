@@ -32,6 +32,7 @@ import com.spyou.watch_app.cloudstream.CsPluginLoaderActivity
 import com.spyou.watch_app.cloudstream.PluginHost
 import com.spyou.watch_app.cloudstream.ExtensionDonationDialogs
 import com.spyou.watch_app.cloudstream.RepoManager
+import com.spyou.watch_app.cloudstream.SourceHttpProxy
 import com.spyou.watch_app.cloudstream.SubscriptionWorker
 import com.spyou.watch_app.mihon.MihonBridge
 import com.spyou.watch_app.tiles.TileBridge
@@ -313,7 +314,7 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
         // returns a real Activity instead of null; otherwise those prefs are never
         // read back and the selection reverts on restart.
         com.lagradost.cloudstream3.CommonActivity.setActivityInstance(this)
-        if (!openingExplicitDestination) PhonePlayerActivity.active?.reopenPausedPip()
+        if (!openingExplicitDestination) PhonePlayers.active()?.reopenPausedPip()
         openingExplicitDestination = false
     }
 
@@ -335,7 +336,7 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
         if (pip.consumeDismissal()) {
             pip.onControl?.invoke(PipController.DISMISSED)
         } else if (!isInPictureInPictureMode) {
-            PhonePlayerActivity.active?.pauseDock()
+            PhonePlayers.active()?.pauseDock()
         }
     }
 
@@ -483,6 +484,7 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
     private var hlsServiceChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        SourceHttpProxy.load(applicationContext)
         if (intent?.action == com.spyou.watch_app.download.DownloadNotifications.OPEN) {
             com.spyou.watch_app.download.DownloadNotifications.from(this).requestOpen()
             intent.action = null
@@ -945,7 +947,7 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
         // Same channel both ways now: Dart arms auto-PiP and pushes playback
         // state down it, and a tapped window button comes back up it.
         pip.onControl = { control ->
-            val dock = PhonePlayerActivity.active?.takeIf { it.docked }
+            val dock = PhonePlayers.active()?.takeIf { it.docked }
             if (dock == null) pipChannel.invokeMethod(control, null)
             else dock.onDockPipControl(control)
         }
@@ -1172,6 +1174,22 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                             runCatching { host.setDns(choice) }
                             runOnUiThread { result.success(true) }
                         }
+                    }
+                    // User "Source proxy": one setting for every native source client.
+                    "setSourceProxy" -> {
+                        val ok = runCatching {
+                            SourceHttpProxy.save(
+                                applicationContext,
+                                call.argument<String>("host"),
+                                call.argument<Boolean>("socks") ?: false,
+                                call.argument<Int>("port") ?: 0,
+                                call.argument<String>("username") ?: "",
+                                call.argument<String>("password") ?: "",
+                            )
+                        }.isSuccess
+                        // Drop pooled connections opened under the old setting.
+                        runCatching { com.lagradost.cloudstream3.app.baseClient.connectionPool.evictAll() }
+                        result.success(ok)
                     }
                     // Mirror CS subscriptions to native + (re)schedule the periodic
                     // background "new episode" worker. Merges so the worker's

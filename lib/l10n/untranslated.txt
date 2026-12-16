@@ -252,7 +252,16 @@
     "ttsDownloadingPercent",
     "cacheNextEpisodeEarly",
     "cacheNextEpisodeEarlyDescription",
-    "showNextEpisodePopupDescription"
+    "showNextEpisodePopupDescription",
+    "listRemovalAnimation",
+    "animDisintegrate",
+    "settingsPerformance",
+    "performanceMode",
+    "performanceModeSubtitle",
+    "performanceModeDialogTitle",
+    "performanceModeDialogBody",
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "de": [
@@ -622,7 +631,16 @@
     "ttsDownloadingPercent",
     "cacheNextEpisodeEarly",
     "cacheNextEpisodeEarlyDescription",
-    "showNextEpisodePopupDescription"
+    "showNextEpisodePopupDescription",
+    "listRemovalAnimation",
+    "animDisintegrate",
+    "settingsPerformance",
+    "performanceMode",
+    "performanceModeSubtitle",
+    "performanceModeDialogTitle",
+    "performanceModeDialogBody",
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "es": [
@@ -992,7 +1010,16 @@
     "ttsDownloadingPercent",
     "cacheNextEpisodeEarly",
     "cacheNextEpisodeEarlyDescription",
-    "showNextEpisodePopupDescription"
+    "showNextEpisodePopupDescription",
+    "listRemovalAnimation",
+    "animDisintegrate",
+    "settingsPerformance",
+    "performanceMode",
+    "performanceModeSubtitle",
+    "performanceModeDialogTitle",
+    "performanceModeDialogBody",
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "fr": [
@@ -1362,7 +1389,16 @@
     "ttsDownloadingPercent",
     "cacheNextEpisodeEarly",
     "cacheNextEpisodeEarlyDescription",
-    "showNextEpisodePopupDescription"
+    "showNextEpisodePopupDescription",
+    "listRemovalAnimation",
+    "animDisintegrate",
+    "settingsPerformance",
+    "performanceMode",
+    "performanceModeSubtitle",
+    "performanceModeDialogTitle",
+    "performanceModeDialogBody",
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "id": [
@@ -1618,7 +1654,16 @@
     "ttsDownloadingPercent",
     "cacheNextEpisodeEarly",
     "cacheNextEpisodeEarlyDescription",
-    "showNextEpisodePopupDescription"
+    "showNextEpisodePopupDescription",
+    "listRemovalAnimation",
+    "animDisintegrate",
+    "settingsPerformance",
+    "performanceMode",
+    "performanceModeSubtitle",
+    "performanceModeDialogTitle",
+    "performanceModeDialogBody",
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "it": [
@@ -1988,7 +2033,16 @@
     "ttsDownloadingPercent",
     "cacheNextEpisodeEarly",
     "cacheNextEpisodeEarlyDescription",
-    "showNextEpisodePopupDescription"
+    "showNextEpisodePopupDescription",
+    "listRemovalAnimation",
+    "animDisintegrate",
+    "settingsPerformance",
+    "performanceMode",
+    "performanceModeSubtitle",
+    "performanceModeDialogTitle",
+    "performanceModeDialogBody",
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "ja": [
@@ -2358,7 +2412,16 @@
     "ttsDownloadingPercent",
     "cacheNextEpisodeEarly",
     "cacheNextEpisodeEarlyDescription",
-    "showNextEpisodePopupDescription"
+    "showNextEpisodePopupDescription",
+    "listRemovalAnimation",
+    "animDisintegrate",
+    "settingsPerformance",
+    "performanceMode",
+    "performanceModeSubtitle",
+    "performanceModeDialogTitle",
+    "performanceModeDialogBody",
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "pt": [
@@ -2614,7 +2677,16 @@
     "ttsDownloadingPercent",
     "cacheNextEpisodeEarly",
     "cacheNextEpisodeEarlyDescription",
-    "showNextEpisodePopupDescription"
+    "showNextEpisodePopupDescription",
+    "listRemovalAnimation",
+    "animDisintegrate",
+    "settingsPerformance",
+    "performanceMode",
+    "performanceModeSubtitle",
+    "performanceModeDialogTitle",
+    "performanceModeDialogBody",
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "tr": [
@@ -2870,7 +2942,16 @@
     "ttsDownloadingPercent",
     "cacheNextEpisodeEarly",
     "cacheNextEpisodeEarlyDescription",
-    "showNextEpisodePopupDescription"
+    "showNextEpisodePopupDescription",
+    "listRemovalAnimation",
+    "animDisintegrate",
+    "settingsPerformance",
+    "performanceMode",
+    "performanceModeSubtitle",
+    "performanceModeDialogTitle",
+    "performanceModeDialogBody",
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "zh": [
@@ -3240,7 +3321,16 @@
     "ttsDownloadingPercent",
     "cacheNextEpisodeEarly",
     "cacheNextEpisodeEarlyDescription",
-    "showNextEpisodePopupDescription"
+    "showNextEpisodePopupDescription",
+    "listRemovalAnimation",
+    "animDisintegrate",
+    "settingsPerformance",
+    "performanceMode",
+    "performanceModeSubtitle",
+    "performanceModeDialogTitle",
+    "performanceModeDialogBody",
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ],
 
   "zh_TW": [
@@ -3610,6 +3700,15 @@
     "ttsDownloadingPercent",
     "cacheNextEpisodeEarly",
     "cacheNextEpisodeEarlyDescription",
-    "showNextEpisodePopupDescription"
+    "showNextEpisodePopupDescription",
+    "listRemovalAnimation",
+    "animDisintegrate",
+    "settingsPerformance",
+    "performanceMode",
+    "performanceModeSubtitle",
+    "performanceModeDialogTitle",
+    "performanceModeDialogBody",
+    "performanceModeTurnOn",
+    "torboxInstantBadge"
   ]
 }

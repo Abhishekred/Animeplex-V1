@@ -58,7 +58,9 @@ class PhonePlayerEngineFallbackTest {
     }
 
     private fun fail(activity: PhonePlayerActivity) {
-        PhonePlayerActivity::class.java.getDeclaredMethod("failover").apply { isAccessible = true }.invoke(activity)
+        PhonePlayerActivity::class.java.declaredMethods.first { it.name == "failover" || it.name.startsWith("failover$") }.apply {
+            isAccessible = true
+        }.invoke(activity, false)
     }
 
     @Test fun `off uses the existing next-mirror flow directly`() = check(false) { activity, messenger ->

@@ -1208,6 +1208,48 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                     if (mounted) setState(() {});
                   },
                 ),
+              if (!sl<AppMode>().isTv) ...[
+                _toggleRow(
+                  icon: Icons.stay_current_landscape_outlined,
+                  title: context.l10n.playerRespectNotch,
+                  subtitle: context.l10n.playerRespectNotchHelp,
+                  value: _prefs.playerRespectNotch,
+                  onChanged: (v) async {
+                    await _prefs.setPlayerRespectNotch(v);
+                    if (mounted) setState(() {});
+                  },
+                ),
+                for (final (label, value, choices, save) in [
+                  (context.l10n.playerSheetSide, _prefs.playerSheetSide, {
+                    PlaybackPrefs.playerSheetBottom: context.l10n.sheetSideBottom,
+                    PlaybackPrefs.playerSheetLeft: context.l10n.sheetSideLeft,
+                    PlaybackPrefs.playerSheetRight: context.l10n.sheetSideRight,
+                  }, _prefs.setPlayerSheetSide),
+                  (context.l10n.playerUiStyle, _prefs.playerUiStyle, {
+                    PlaybackPrefs.playerUiClassic: context.l10n.playerUiClassic,
+                    PlaybackPrefs.playerUiGlassDock: context.l10n.playerUiGlassDock,
+                  }, _prefs.setPlayerUiStyle),
+                  (context.l10n.playerGlassBlur, _prefs.playerGlassBlur, {
+                    PlaybackPrefs.playerGlassOff: context.l10n.off,
+                    PlaybackPrefs.playerGlassAuto: context.l10n.auto,
+                    PlaybackPrefs.playerGlassLive: context.l10n.playerGlassLive,
+                  }, _prefs.setPlayerGlassBlur),
+                ])
+                  SettingsTile(
+                    icon: Icons.tune_rounded,
+                    title: label,
+                    subtitle: choices[value],
+                    onTap: () async {
+                      final picked = await showSettingsOptionSheet<String>(
+                        context, title: label, current: value,
+                        options: [for (final e in choices.entries) SettingsSheetOption(value: e.key, title: e.value)],
+                      );
+                      if (picked == null) return;
+                      await save(picked);
+                      if (mounted) setState(() {});
+                    },
+                  ),
+              ],
               if (!sl<AppMode>().isTv)
                 SeekbarStylePicker(
                   title: context.l10n.seekbarStyle,

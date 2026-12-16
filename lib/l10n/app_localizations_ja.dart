@@ -6073,4 +6073,675 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get downloadLiveUpdatesSettings => 'システムのライブ更新設定';
+
+  @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
+  String get settingsAccountConnectivity => 'アカウントと接続';
+
+  @override
+  String get settingsContentMedia => 'コンテンツとメディア';
+
+  @override
+  String get settingsPlaybackPlayer => '再生とプレーヤー';
+
+  @override
+  String get settingsPersonalisation => 'カスタマイズ';
+
+  @override
+  String get settingsGeneral => '一般';
+
+  @override
+  String get settingsProfiles => 'プロフィール';
+
+  @override
+  String get settingsAccountName => 'AnimePlex アカウント';
+
+  @override
+  String get settingsConnectedServices => '連携サービス';
+
+  @override
+  String get settingsTvRemote => 'テレビリモコン';
+
+  @override
+  String get settingsPlayerAppearance => 'プレーヤーの外観';
+
+  @override
+  String get settingsGesturesControls => 'ジェスチャーと操作';
+
+  @override
+  String get settingsPlayerEngine => '再生エンジン';
+
+  @override
+  String get settingsMangaReader => 'マンガリーダー';
+
+  @override
+  String get settingsNovelReader => '小説リーダー';
+
+  @override
+  String get settingsAppearance => '外観';
+
+  @override
+  String get settingsPosterAppearance => 'ポスターの外観';
+
+  @override
+  String get settingsPrivacyAdvanced => 'プライバシーと詳細設定';
+
+  @override
+  String get settingsPerformance => 'Performance';
+
+  @override
+  String get performanceMode => 'Performance mode';
+
+  @override
+  String get performanceModeSubtitle =>
+      'Turns off glass blur, animations and screen transitions so the app runs smoother on slower phones.';
+
+  @override
+  String get performanceModeDialogTitle => 'Turn on Performance mode?';
+
+  @override
+  String get performanceModeDialogBody =>
+      'This makes the app lighter on slower phones.\n\nTurned off:\n• Glass and blur effects (buttons, search, dock)\n• Animations and screen transitions\n• The Liquid dock (the plain dock is used)\n• Trailer autoplay on the detail page\n• Nuvio Larp player style, glass blur, wavy seekbar and the ambient player glow (Classic player is used)\n\nStays the same:\n• All your sources, downloads, history and settings\n• Playback, subtitles and everything else\n\nYour earlier choices are kept and come back when you turn it off.';
+
+  @override
+  String get performanceModeTurnOn => 'Turn on';
+
+  @override
+  String get settingsAutoSkip => '自動スキップ';
+
+  @override
+  String get settingsEpisodeTransitions => 'エピソードの切り替え';
+
+  @override
+  String get settingsContentWarnings => 'コンテンツの注意事項';
+
+  @override
+  String get settingsNetwork => 'ネットワーク';
+
+  @override
+  String get settingsDiagnostics => '診断';
+
+  @override
+  String get settingsSourcePriority => 'ソースの優先順位';
+
+  @override
+  String get settingsAppFace => 'アイコン・起動画面・バナー';
+
+  @override
+  String get settingsBackgroundColour => '背景色';
+
+  @override
+  String get settingsAdaptiveColour => '自動配色';
+
+  @override
+  String get settingsTitleArtwork => 'タイトルロゴ';
+
+  @override
+  String get settingsAppFont => 'アプリのフォント';
+
+  @override
+  String get settingsReverseEpisodes => '最新のエピソードを先に表示';
+
+  @override
+  String get settingsManageDownloads => 'ダウンロードを管理';
+
+  @override
+  String get settingsManageSources => 'ソースを管理';
+
+  @override
+  String get settingsSignInToSync => '同期するにはログイン';
+
+  @override
+  String get settingsProfileCurrent => '現在のプロフィール';
+
+  @override
+  String get settingsSearchKeywords => '設定 オプション 環境設定';
+
+  @override
+  String get settingsPreview => 'プレビュー';
+
+  @override
+  String get settingsPosterShape => 'ポスターの形';
+
+  @override
+  String get settingsPortraitSize => '縦長カードのサイズ';
+
+  @override
+  String get settingsLandscapeSize => '横長カードのサイズ';
+
+  @override
+  String get settingsTitlePlacement => 'タイトルの位置';
+
+  @override
+  String get settingsInsideImage => '画像の内側';
+
+  @override
+  String get settingsBelowImage => '画像の下';
+
+  @override
+  String get settingsPosterLabels => 'ポスターのラベル';
+
+  @override
+  String get settingsPosterBadgeStyle => 'バッジのスタイル';
+
+  @override
+  String get settingsPosterBadgeTinted => 'ポスターの色調';
+
+  @override
+  String get settingsPosterBadgeClassic => 'クラシック';
+
+  @override
+  String get settingsPosterBadgeTintedDescription =>
+      '「続きから見る」と同様に、各ポスターの色でバッジとその背景を彩ります';
+
+  @override
+  String get settingsPosterBadgeClassicDescription => '落ち着いた暗色のバッジ';
+
+  @override
+  String get settingsPosterAudioLabel => '字幕・吹替ラベル';
+
+  @override
+  String get settingsPosterAdultLabel => '18歳以上の表示';
+
+  @override
+  String get settingsPosterProgress => '視聴の進み具合';
+
+  @override
+  String get settingsHomeBanner => 'ホームバナー';
+
+  @override
+  String get settingsNavigationStyle => 'ナビゲーションのスタイル';
+
+  @override
+  String get settingsGlassQuality => 'ガラス効果の品質';
+
+  @override
+  String get settingsGlassBlur => '背景をぼかす';
+
+  @override
+  String get settingsNavVisibility => 'ナビゲーションバーの不透明度';
+
+  @override
+  String get settingsGlassTint => 'ガラスの色合い';
+
+  @override
+  String get settingsSourceLimit => '試すソース';
+
+  @override
+  String get settingsUnpinSources => 'すべてのソースの固定を解除';
+
+  @override
+  String get settingsWatchTracking => '視聴履歴の連携';
+
+  @override
+  String get settingsContentWarningsDescription =>
+      '映画やエピソードの開始時に利用可能な注意事項を表示します。';
+
+  @override
+  String get settingsCreateBackup => 'バックアップを作成';
+
+  @override
+  String get settingsRestoreBackup => 'バックアップを復元';
+
+  @override
+  String get settingsProfileAskOnLaunch => '起動時に確認';
+
+  @override
+  String get settingsAddProfile => 'プロフィールを追加';
+
+  @override
+  String get settingsEditProfile => 'プロフィールを編集';
+
+  @override
+  String get nuvioPluginsTitle => 'Nuvio Plugins';
+
+  @override
+  String get nuvioBeta => 'ベータ';
+
+  @override
+  String get nuvioEnable => 'Nuvio Plugins を有効にする';
+
+  @override
+  String get nuvioAddRepoHint => 'https://…/manifest.json';
+
+  @override
+  String get nuvioBetaBadge => 'BETA';
+
+  @override
+  String get nuvioCollapseRepo => 'リポジトリを折りたたむ';
+
+  @override
+  String get nuvioConcurrencyDecrease => '最大同時実行数を減らす';
+
+  @override
+  String get nuvioConcurrencyIncrease => '最大同時実行数を増やす';
+
+  @override
+  String get nuvioConcurrencySubtitle => '同時に実行するNuvioプラグイン数を制限します';
+
+  @override
+  String get nuvioConcurrencyToggle => '最大同時実行プラグイン数';
+
+  @override
+  String nuvioConfirmRemoveRepo(String name) {
+    return '「$name」とすべてのスクレイパーを削除しますか？';
+  }
+
+  @override
+  String nuvioConsoleLogs(int count) {
+    return 'コンソールログ ($count)';
+  }
+
+  @override
+  String get nuvioEpisodeLabel => 'エピソード';
+
+  @override
+  String get nuvioExpandRepo => 'リポジトリを展開';
+
+  @override
+  String get nuvioGlobalToggle => 'Nuvio プラグインを有効にする';
+
+  @override
+  String get nuvioGlobalToggleSubtitle => 'ストリーム検索時に有効な JS スクレイパーを使用';
+
+  @override
+  String get nuvioGroupByRepoSubtitle => 'Stremioモードでプラグインをリポジトリごとにまとめます';
+
+  @override
+  String get nuvioGroupByRepoToggle => 'リポジトリごとにプラグインをまとめる';
+
+  @override
+  String nuvioHeadersLabel(String headers) {
+    return 'ヘッダー: $headers';
+  }
+
+  @override
+  String get nuvioManifestUrlLabel => 'マニフェスト URL';
+
+  @override
+  String get nuvioMediaTypeTv => 'TV 番組';
+
+  @override
+  String get nuvioNoConsoleLogs => 'コンソール出力はありません';
+
+  @override
+  String get nuvioNoStreamsReturned => 'ストリームが見つかりませんでした';
+
+  @override
+  String get nuvioPluginSettings => 'プラグイン設定';
+
+  @override
+  String get nuvioPlugins => 'Nuvio プラグイン';
+
+  @override
+  String get nuvioQualityUnknown => '自動';
+
+  @override
+  String get nuvioRepoAdded => 'リポジトリを追加しました';
+
+  @override
+  String get nuvioRepoEmpty => 'Nuvio リポジトリはまだ追加されていません。';
+
+  @override
+  String nuvioRepoEnabledCount(int enabled, int total) {
+    return '$total 件中 $enabled 件が有効';
+  }
+
+  @override
+  String nuvioRepoRefreshFailed(String error) {
+    return '更新に失敗しました: $error';
+  }
+
+  @override
+  String get nuvioRepoRefreshed => 'リポジトリを更新しました';
+
+  @override
+  String get nuvioReposLabel => 'リポジトリ';
+
+  @override
+  String get nuvioRunTest => 'テスト実行';
+
+  @override
+  String get nuvioRunningTest => '実行中…';
+
+  @override
+  String get nuvioScriptUrlLabel => 'スクリプト URL (.js)';
+
+  @override
+  String get nuvioSelectScraper => 'スクレイパーを選択';
+
+  @override
+  String get nuvioSettingsLabel => 'プラグイン設定';
+
+  @override
+  String get nuvioSourceModeDirectUrl => '直接 .js URL';
+
+  @override
+  String get nuvioSourceModeInstalled => 'インストール済み';
+
+  @override
+  String get nuvioStatActive => '有効';
+
+  @override
+  String get nuvioStatPlugins => 'プラグイン';
+
+  @override
+  String get nuvioStatRepos => 'リポジトリ';
+
+  @override
+  String nuvioStreamsSummary(int count, int ms) {
+    return '$count 件のストリーム · $ms ms';
+  }
+
+  @override
+  String get nuvioStremioModeSubtitle =>
+      'Stremio モードのリンク取得時に有効な Nuvio プラグインを含めます';
+
+  @override
+  String get nuvioStremioModeToggle => 'Stremio モードで有効化';
+
+  @override
+  String get nuvioTestPlugin => 'プラグインをテスト';
+
+  @override
+  String get nuvioTimedOut => 'タイムアウト';
+
+  @override
+  String get nuvioTmdbIdLabel => 'TMDB ID';
+
+  @override
+  String get nuvioGroupByRepo => 'スクレイパーをリポジトリごとにまとめる';
+
+  @override
+  String get nuvioStremioMode => 'StremioリンクにNuvioを表示';
+
+  @override
+  String get nuvioMaxConcurrent => '同時実行プラグインの最大数';
+
+  @override
+  String get nuvioRepoInstructions => 'リポジトリの URL を貼り付けてスクレイパーをインストールします。';
+
+  @override
+  String get nuvioRepositoryUrl => 'リポジトリの URL';
+
+  @override
+  String get nuvioAddRepository => 'リポジトリを追加';
+
+  @override
+  String get nuvioRemoveRepository => 'リポジトリを削除しますか？';
+
+  @override
+  String nuvioRemoveMessage(String name) {
+    return '$name とそのスクレイパーを削除しますか？';
+  }
+
+  @override
+  String get nuvioActionFailed => '操作を完了できませんでした。';
+
+  @override
+  String get nuvioNoSettings => 'このスクレイパーから設定が返されませんでした。';
+
+  @override
+  String get nuvioTestScraper => 'テスト';
+
+  @override
+  String get nuvioNoStreams => 'ストリームが見つかりませんでした。';
+
+  @override
+  String nuvioTestResults(int count, String quality) {
+    return 'ストリーム: $count 件 · 最高画質: $quality';
+  }
+
+  @override
+  String nuvioScraperCount(int count) {
+    return 'スクレイパー: $count 件';
+  }
+
+  @override
+  String nuvioDaysAgo(int count) {
+    return '$count 日前';
+  }
+
+  @override
+  String nuvioHoursAgo(int count) {
+    return '$count 時間前';
+  }
+
+  @override
+  String nuvioMinutesAgo(int count) {
+    return '$count 分前';
+  }
+
+  @override
+  String get nuvioJustNow => 'たった今';
+
+  @override
+  String get nuvioScraperSettings => '設定';
+
+  @override
+  String get nuvioInvalidNumber => '有効な数値を入力してください。';
+
+  @override
+  String get nuvioTesterTitle => 'プラグインテスター';
+
+  @override
+  String get nuvioTesterLimit => '制限時間は15秒';
+
+  @override
+  String nuvioTesterHeaders(int count) {
+    return 'ヘッダー: $count';
+  }
+
+  @override
+  String get nuvioTvPlaybackHint =>
+      'Nuvio Plugins で別のスクレイパーを試すか、リポジトリが最新か確認してください。';
+
+  @override
+  String get sectionPlayerAppearance => 'プレーヤーの外観';
+
+  @override
+  String get playerUiStyle => 'プレーヤーの表示';
+
+  @override
+  String get playerUiClassic => 'クラシック';
+
+  @override
+  String get playerUiGlassDock => 'Nuvio Larp';
+
+  @override
+  String get playerGlassBlur => 'ガラスのぼかし';
+
+  @override
+  String get playerRespectNotch => '画面の切り欠きを避ける';
+
+  @override
+  String get playerRespectNotchHelp => '横向き表示でプレーヤーの操作ボタンがカメラの切り欠きに重ならないようにします';
+
+  @override
+  String get playerSheetSide => 'メニューの位置';
+
+  @override
+  String get playerSheetSideHelp => '横向き表示でプレーヤーのメニューが開く位置。縦向きでは常に下に表示されます。';
+
+  @override
+  String get sheetSideBottom => '下';
+
+  @override
+  String get sheetSideLeft => '左';
+
+  @override
+  String get sheetSideRight => '右';
+
+  @override
+  String get playerGlassBlurHelp => 'Nuvio Larp に適用されます。';
+
+  @override
+  String get playerGlassLive => 'ライブ';
+
+  @override
+  String playerGlassEndsAt(String time) {
+    return '終了時刻 $time';
+  }
+
+  @override
+  String playerGlassEpisode(String episode) {
+    return '第$episode話';
+  }
+
+  @override
+  String get playerTorrentFindingPeers => 'ピアを検索中…';
+
+  @override
+  String playerTorrentBuffering(String percent) {
+    return 'バッファリング中 $percent%';
+  }
+
+  @override
+  String get playerTorrentStarting => '開始中…';
+
+  @override
+  String get playerTorrentWifiOnly =>
+      'トレントは Wi-Fi のみで動作します。設定 › トレントでモバイルデータを有効にしてください。';
+
+  @override
+  String get playerTorrentFailed =>
+      'このトレントを再生できませんでした。ピアがいないか、タイムアウトしました。別のソースをお試しください。';
+
+  @override
+  String get torboxInstant => 'TorBox Instant';
+
+  @override
+  String get torboxInstantBadge => 'INSTANT';
+
+  @override
+  String get torboxConnectedInstant => '接続済み · 即時再生';
+
+  @override
+  String get torboxAccount => 'アカウント';
+
+  @override
+  String get torboxSignIn => 'TorBox でサインイン';
+
+  @override
+  String get torboxEnterKey => 'API キーを入力';
+
+  @override
+  String get torboxTestConnection => '接続をテスト';
+
+  @override
+  String get torboxInstantPlayback => '即時再生';
+
+  @override
+  String get torboxEnable => 'TorBox Instant を有効にする';
+
+  @override
+  String get torboxExcludeP2p => 'キャッシュされていない P2P ストリームを除外';
+
+  @override
+  String get torboxExcludeP2pDescription =>
+      'TorBox がキャッシュを確認できたトレントだけを表示します。直接リンクは引き続き利用できます。';
+
+  @override
+  String get torboxPrepareLinks => '上位リンクを事前に準備';
+
+  @override
+  String get torboxPlanFree => '無料';
+
+  @override
+  String get torboxInvalidKey => 'TorBox が API キーを拒否しました。キーを確認するか、再接続してください。';
+
+  @override
+  String get torboxConnectionFailed => 'TorBox に接続できませんでした。もう一度お試しください。';
+
+  @override
+  String get torboxDeviceInstructions => 'この端末または別の端末でリンクを開き、下のコードを入力してください。';
+
+  @override
+  String get torboxCopyLink => 'リンクをコピー';
+
+  @override
+  String get torboxLinkCopied => 'リンクをコピーしました';
+
+  @override
+  String get torboxDeviceWaiting => 'TorBox の承認を待っています…';
+
+  @override
+  String get torboxDeviceExpired => 'コードの有効期限が切れました。もう一度サインインを開始してください。';
+
+  @override
+  String get torboxChecking => 'TorBox のキャッシュを確認中…';
+
+  @override
+  String get torboxCached => 'キャッシュ済み';
+
+  @override
+  String get torboxUncached => '未キャッシュ';
+
+  @override
+  String get torboxUnknown => '不明';
+
+  @override
+  String get torboxLinkNotCached => 'このストリームは TorBox のキャッシュから削除されました。';
+
+  @override
+  String get torboxStreamFilters => 'ストリームフィルター';
+
+  @override
+  String get torboxMinQuality => '最低画質';
+
+  @override
+  String get torboxMaxResults => 'アドオンごとの最大結果数';
+
+  @override
+  String get torboxUnlimited => '無制限';
+
+  @override
+  String get torboxLargestFirst => 'サイズが大きい順';
+
+  @override
+  String get torboxSmallestFirst => 'サイズが小さい順';
+
+  @override
+  String get torboxCodec => '動画コーデック';
+
+  @override
+  String get torboxFilterExclude => '除外';
+
+  @override
+  String get torboxFilterPrefer => '優先';
+
+  @override
+  String get torboxFilterOnly => 'のみ';
+
+  @override
+  String get torboxFormatting => '表示形式';
+
+  @override
+  String get torboxNameTemplate => '名前のテンプレート';
+
+  @override
+  String get torboxDescriptionTemplate => '説明のテンプレート';
+
+  @override
+  String get torboxResetFormatting => '表示形式をリセット';
+
+  @override
+  String get torboxFormattingReset => '表示形式をリセットしました';
+
+  @override
+  String get torboxLivePreview => 'ライブプレビュー';
+
+  @override
+  String get torboxCompactPreset => '簡潔';
+
+  @override
+  String get torboxDetailedPreset => '詳細';
+
+  @override
+  String get torboxDefaultPreview => 'アドオンの元のテキストを使用します';
 }
