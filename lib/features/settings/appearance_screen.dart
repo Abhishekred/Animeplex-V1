@@ -14,6 +14,7 @@ import '../../core/profiles/viewer_profile.dart';
 import '../../l10n/l10n.dart';
 import '../../core/ui/animation_prefs.dart';
 import '../../core/ui/detail_prefs.dart';
+import 'settings_option_sheet.dart';
 
 /// Theme and colour: accent as preview cards (+ a Custom colour picker), the
 /// pure-black AMOLED toggle, the adaptive poster tint, the app font and how
@@ -46,6 +47,21 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
   bool get _accentIsCustom => !ThemeController.accentPresets.any(
     (p) => p.$2.toARGB32() == AppColors.accent.toARGB32(),
   );
+
+  Future<void> _pickListRemovalAnimation() async {
+    final picked = await showSettingsOptionSheet<bool>(
+      context,
+      title: context.l10n.listRemovalAnimation,
+      options: [
+        SettingsSheetOption(value: false, title: context.l10n.animDisintegrate),
+        SettingsSheetOption(value: true, title: context.l10n.animFade),
+      ],
+      current: AnimationPrefs.fadeListRemovals,
+    );
+    if (picked == null) return;
+    await AnimationPrefs.setFadeListRemovals(picked);
+    if (mounted) setState(() {});
+  }
 
   Future<void> _pickCustom() async {
     final result = await _showColourPicker(
@@ -532,12 +548,13 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
           SettingsSectionLabel(context.l10n.display),
           SettingsCard(
             children: [
-              _switchTile(
+              SettingsTile(
                 icon: Icons.animation_outlined,
                 title: context.l10n.listRemovalAnimation,
-                subtitle: context.l10n.animFade,
-                value: AnimationPrefs.fadeListRemovals,
-                onChanged: AnimationPrefs.setFadeListRemovals,
+                subtitle: AnimationPrefs.fadeListRemovals
+                    ? context.l10n.animFade
+                    : context.l10n.animDisintegrate,
+                onTap: _pickListRemovalAnimation,
               ),
               _switchTile(
                 icon: Icons.auto_awesome_motion_outlined,
