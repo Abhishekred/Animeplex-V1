@@ -31,7 +31,6 @@ import '../../core/platform/apple_tv.dart';
 import '../../core/playback/external_player.dart';
 import '../../core/playback/playback_prefs.dart';
 import '../home/home_catalogue_prefs.dart';
-import '../../core/privacy/incognito_mode.dart';
 import '../../core/network/source_proxy.dart';
 import '../../core/profiles/viewer_profile.dart';
 import '../../core/profiles/viewer_profile_avatar.dart';
@@ -91,6 +90,7 @@ import 'player_controls_screen.dart';
 import 'connected_services_screen.dart';
 import 'settings_route.dart';
 import 'settings_search_index.dart';
+import 'settings_mobile.dart';
 import 'cubit/settings_cubit.dart';
 import '../../core/tv/tv_focusable.dart';
 
@@ -178,6 +178,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   int _dnsChoice = CsDns.off;
 
   final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _settingsSearchFocus = FocusNode();
   // Search text + which section's sub-page is open. Held in a Cubit so the
   // drill-down/search state is testable; the async prefs mirror below
   // (_dnsChoice) and subtitle refreshes stay local setState.
@@ -221,6 +222,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     WidgetsBinding.instance.removeObserver(this);
     MetadataProviderPrefs.revision.removeListener(_onProviderChanged);
     _searchCtrl.dispose();
+    _settingsSearchFocus.dispose();
     _settingsCubit.close();
     for (final leaf in _tvLeaves) {
       if (!leaf.done.isCompleted) leaf.done.complete();
@@ -926,26 +928,18 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       child: Row(
         children: [
           if (!_isTv)
-            ValueListenableBuilder<bool>(
-              valueListenable: IncognitoMode.notifier,
-              builder: (context, enabled, _) => IconButton(
-                key: const ValueKey('settings-incognito-button'),
-                tooltip: context.l10n.incognitoMode,
-                icon: Icon(enabled ? Icons.visibility_off_rounded : Icons.visibility_off_outlined),
-                onPressed: () => IncognitoMode.set(!enabled),
-              ),
+            SettingsMobileIncognitoAction(
+              label: context.l10n.incognitoMode,
+              onLabel: context.l10n.on,
+              offLabel: context.l10n.off,
             ),
           const SizedBox(width: 8),
-          const Icon(
-            Icons.search_rounded,
-            key: ValueKey('settings-search-button'),
-            color: AppColors.textTertiary,
-            size: 20,
-          ),
+          SettingsMobileSearchAction(onPressed: () => _settingsSearchFocus.requestFocus(), label: context.l10n.settingsSearchHint),
           const SizedBox(width: 11),
           Expanded(
             child: TextField(
               controller: _searchCtrl,
+              focusNode: _settingsSearchFocus,
               onChanged: (v) => _settingsCubit.setQuery(v.trim()),
               style: AppText.body.copyWith(color: AppColors.textPrimary),
               cursorColor: AppColors.accent,

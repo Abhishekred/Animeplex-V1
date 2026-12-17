@@ -101,6 +101,7 @@ import 'package:watch_app/core/cache/playback_memory.dart';
 part 'player_cast_panel.dart';
 part 'player_overlays.dart';
 part 'player_controls_overlay.dart';
+part 'player_glass_dock.dart';
 part 'player_seek_bar.dart';
 part 'player_controls_widgets.dart';
 part 'player_episodes_panel.dart';
@@ -5180,6 +5181,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           state: state,
                           visible: _controlsVisible,
                           showTitle: widget.showTitle,
+                          titleLogo: _loadingLogo,
                           duration: _duration,
                           zoomLabel: _fits[_fitIndex].$2,
                           onDurationChanged: (d) {

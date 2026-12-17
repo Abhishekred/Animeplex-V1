@@ -6,6 +6,7 @@ class _ControlsOverlay extends StatelessWidget {
     required this.controller,
     required this.state,
     required this.showTitle,
+    this.titleLogo,
     required this.duration,
     required this.onDurationChanged,
     required this.onInteract,
@@ -50,6 +51,7 @@ class _ControlsOverlay extends StatelessWidget {
   final PlayerCubit controller;
   final PlayerState state;
   final String? showTitle;
+  final String? titleLogo;
   final Duration duration;
   final ValueChanged<Duration> onDurationChanged;
   final VoidCallback onInteract;
@@ -511,12 +513,17 @@ class _ControlsOverlay extends StatelessWidget {
     // Glass style, upright: the same back/forward 10 s as the landscape dock
     // instead of the episode arrows.
     final prefs = sl.isRegistered<PlaybackPrefs>() ? sl<PlaybackPrefs>() : null;
-    final glassSeek =
-        portraitMode && prefs?.playerUiStyle == PlaybackPrefs.playerUiGlassDock;
+    final glass = prefs?.playerUiStyle == PlaybackPrefs.playerUiGlassDock;
+    final glassLayout = _GlassDockLayout(
+      enabled: glass,
+      portrait: portraitMode,
+      width: MediaQuery.sizeOf(context).width,
+    );
+    final glassSeek = glass;
     // Camera-cutout space, same on both sides. SafeArea left/right would add
     // it on the camera edge only and the two margins stop matching.
     final cutout = MediaQuery.paddingOf(context);
-    final notchSide = (prefs?.playerRespectNotch ?? false)
+    final notchSide = (Platform.isIOS || (prefs?.playerRespectNotch ?? false))
         ? math.max(cutout.left, cutout.right)
         : 0.0;
     void seek(int seconds) {
@@ -584,8 +591,8 @@ class _ControlsOverlay extends StatelessWidget {
               // the back arrow on 44 — the exact line the bottom capsules start
               // at. Writing 44 here would land it at 56 and overshoot inward.
               padding: EdgeInsets.symmetric(
-                horizontal: math.max(32, notchSide),
-                vertical: 4,
+                horizontal: math.max(glass ? glassLayout.side : 32.0, notchSide),
+                vertical: glass ? 8 : 4,
               ),
               child: Row(
                 children: [
@@ -615,13 +622,11 @@ class _ControlsOverlay extends StatelessWidget {
                             Row(
                               children: [
                                 Flexible(
-                                  child: Text(
-                                    primaryTitle,
-                                    style: AppText.headline.copyWith(
-                                      color: Colors.white,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                  child: _GlassDockTitle(
+                                    text: primaryTitle,
+                                    logo: glass ? titleLogo : null,
+                                    glass: glass,
+                                    compact: glassLayout.compact,
                                   ),
                                 ),
                                 // Refresh when Tenrai metadata arrives.
@@ -720,13 +725,15 @@ class _ControlsOverlay extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (multiEpisode) ...[
+              if (glassSeek || multiEpisode) ...[
                 _TransportButton(
-                  icon: Icons.skip_previous_rounded,
-                  label: context.l10n.previousEpisode,
-                  onTap: onPrev,
+                  icon: glassSeek ? Icons.replay_10_rounded : Icons.skip_previous_rounded,
+                  label: glassSeek ? context.l10n.rewind10Seconds : context.l10n.previousEpisode,
+                  onTap: glassSeek ? () => seek(-10) : onPrev,
+                  size: glassLayout.stepSize,
+                  glass: glass,
                 ),
-                const SizedBox(width: 24),
+                SizedBox(width: glassLayout.spacing),
               ],
               StreamBuilder<int?>(
                 stream: c.player.stream.width,
@@ -742,12 +749,12 @@ class _ControlsOverlay extends StatelessWidget {
                       // don't twitch every time playback stalls.
                       if (buffering) {
                         if ((frame.data ?? 0) <= 0) {
-                          return const SizedBox(width: 58, height: 58);
+                          return SizedBox(width: glassLayout.playSize, height: glassLayout.playSize);
                         }
-                        return const SizedBox(
-                          width: 58,
-                          height: 58,
-                          child: Center(
+                        return SizedBox(
+                          width: glassLayout.playSize,
+                          height: glassLayout.playSize,
+                          child: const Center(
                             child: SizedBox(
                               width: 32,
                               height: 32,
@@ -765,6 +772,8 @@ class _ControlsOverlay extends StatelessWidget {
                           final playing = snap.data ?? c.player.state.playing;
                           return _AnimatedPlayPause(
                             playing: playing,
+                            size: glassLayout.playSize,
+                            glass: glass,
                             onTap: () {
                               c.togglePlay();
                               onInteract();
@@ -776,12 +785,14 @@ class _ControlsOverlay extends StatelessWidget {
                   );
                 },
               ),
-              if (multiEpisode) ...[
-                const SizedBox(width: 24),
+              if (glassSeek || multiEpisode) ...[
+                SizedBox(width: glassLayout.spacing),
                 _TransportButton(
-                  icon: Icons.skip_next_rounded,
-                  label: context.l10n.nextEpisode2,
-                  onTap: hasNext
+                  icon: glassSeek ? Icons.forward_10_rounded : Icons.skip_next_rounded,
+                  label: glassSeek ? context.l10n.forward10Seconds : context.l10n.nextEpisode2,
+                  size: glassLayout.stepSize,
+                  glass: glass,
+                  onTap: glassSeek ? () => seek(10) : hasNext
                       ? () {
                           onNext();
                           onInteract();
@@ -812,10 +823,10 @@ class _ControlsOverlay extends StatelessWidget {
                 // both button groups share it, so every edge lines up. Kept wide
                 // so the controls sit clear of the screen edges.
                 padding: EdgeInsets.fromLTRB(
-                  math.max(44, notchSide),
+                  math.max(glass ? glassLayout.side : 44.0, notchSide),
                   0,
-                  math.max(44, notchSide),
-                  14,
+                  math.max(glass ? glassLayout.side : 44.0, notchSide),
+                  glass ? 10 : 14,
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -873,9 +884,9 @@ class _ControlsOverlay extends StatelessWidget {
                         if (wanted <= constraints.maxWidth) {
                           return Row(
                             children: [
-                              if (left.isNotEmpty) _BarGroup(children: left),
+                              if (left.isNotEmpty) _BarGroup(children: left, glass: glass),
                               const Spacer(),
-                              if (right.isNotEmpty) _BarGroup(children: right),
+                              if (right.isNotEmpty) _BarGroup(children: right, glass: glass),
                             ],
                           );
                         }
@@ -890,10 +901,10 @@ class _ControlsOverlay extends StatelessWidget {
                           scrollDirection: Axis.horizontal,
                           child: Row(
                             children: [
-                              if (left.isNotEmpty) _BarGroup(children: left),
+                              if (left.isNotEmpty) _BarGroup(children: left, glass: glass),
                               if (left.isNotEmpty && right.isNotEmpty)
                                 const SizedBox(width: 8),
-                              if (right.isNotEmpty) _BarGroup(children: right),
+                              if (right.isNotEmpty) _BarGroup(children: right, glass: glass),
                             ],
                           ),
                         );

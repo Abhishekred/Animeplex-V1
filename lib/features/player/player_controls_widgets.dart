@@ -227,15 +227,19 @@ IconData _fitIcon(String label) => switch (label) {
 /// composite. It's also the Material the buttons' ripples paint onto; without
 /// it they'd splash on the Scaffold underneath and be hidden by this backdrop.
 class _BarGroup extends StatelessWidget {
-  const _BarGroup({required this.children});
+  const _BarGroup({required this.children, this.glass = false});
 
   final List<Widget> children;
+  final bool glass;
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.black.withValues(alpha: 0.3),
-      borderRadius: BorderRadius.circular(26),
+      color: Colors.black.withValues(alpha: glass ? 0.20 : 0.3),
+      shape: glass ? RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(26),
+        side: const BorderSide(color: Color(0x44FFFFFF)),
+      ) : RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
       clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -334,9 +338,11 @@ class _MoreRow extends StatelessWidget {
 ///  * a bare number — "2. …", "02 - …" — where the separator is REQUIRED,
 ///    otherwise a title like "12 Monkeys" on episode 12 would lose its name.
 class _AnimatedPlayPause extends StatelessWidget {
-  const _AnimatedPlayPause({required this.playing, required this.onTap});
+  const _AnimatedPlayPause({required this.playing, required this.onTap, this.size = 58, this.glass = false});
   final bool playing;
   final VoidCallback onTap;
+  final double size;
+  final bool glass;
 
   @override
   Widget build(BuildContext context) {
@@ -349,7 +355,8 @@ class _AnimatedPlayPause extends StatelessWidget {
       // the icon inside is bigger too, so matching discs would have crowded
       // this one while leaving the arrows swimming in theirs.
       child: _TransportDisc(
-        size: 58,
+        size: size,
+        glass: glass,
         onTap: onTap,
         child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 220),
@@ -364,7 +371,7 @@ class _AnimatedPlayPause extends StatelessWidget {
             playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
             key: ValueKey<bool>(playing),
             color: Colors.white,
-            size: 34,
+            size: glass ? 36 : 34,
           ),
         ),
       ),
@@ -383,9 +390,11 @@ class _TransportDisc extends StatelessWidget {
     required this.child,
     required this.onTap,
     this.dimmed = false,
+    this.glass = false,
   });
 
   final double size;
+  final bool glass;
   final Widget child;
   final VoidCallback? onTap;
   final bool dimmed;
@@ -398,8 +407,8 @@ class _TransportDisc extends StatelessWidget {
     // spread behind this circle and never be seen. Clipping to the same
     // CircleBorder keeps the splash inside the disc instead of squaring off.
     return Material(
-      color: Colors.black.withValues(alpha: dimmed ? 0.18 : 0.45),
-      shape: const CircleBorder(),
+      color: Colors.black.withValues(alpha: dimmed ? 0.18 : (glass ? 0.24 : 0.45)),
+      shape: CircleBorder(side: glass ? const BorderSide(color: Color(0x55FFFFFF)) : BorderSide.none),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -433,10 +442,14 @@ class _TransportButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.size = 46,
+    this.glass = false,
   });
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
+  final double size;
+  final bool glass;
 
   @override
   Widget build(BuildContext context) {
@@ -448,13 +461,14 @@ class _TransportButton extends StatelessWidget {
       child: IgnorePointer(
         ignoring: !enabled,
         child: _TransportDisc(
-          size: 46,
+          size: size,
+          glass: glass,
           dimmed: !enabled,
           onTap: onTap,
           child: Icon(
             icon,
             color: Colors.white.withValues(alpha: enabled ? 1 : 0.28),
-            size: 26,
+            size: glass ? 28 : 26,
           ),
         ),
       ),

@@ -16,6 +16,7 @@ import 'settings_search_target.dart';
 PreferredSizeWidget settingsAppBar(
   String title, {
   List<Widget>? actions,
+  Widget? floatingActions,
   bool showBack = true,
   VoidCallback? onBack,
 }) {
@@ -44,7 +45,10 @@ PreferredSizeWidget settingsAppBar(
             ],
           )
         : Text(title, style: AppText.barTitle),
-    actions: actions,
+    actions: floatingActions == null ? actions : [
+      ...?actions,
+      Padding(padding: const EdgeInsetsDirectional.only(end: 12), child: Center(child: floatingActions)),
+    ],
     leading: showBack && !tvBack && onBack != null
         ? IconButton(
             tooltip: 'Back',
