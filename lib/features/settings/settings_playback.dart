@@ -481,6 +481,23 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     if (mounted) setState(() {});
   }
 
+  static const List<(String, String)> _aspectOptions = [
+    ('fit', 'Fit'),
+    ('zoom', 'Zoom'),
+    ('stretch', 'Stretch'),
+  ];
+
+  Future<void> _pickAspect() async {
+    final picked = await _pick<String>(
+      title: 'Default aspect ratio',
+      options: _aspectOptions,
+      current: _prefs.defaultAspect,
+    );
+    if (picked == null) return;
+    await _prefs.setDefaultAspect(picked);
+    if (mounted) setState(() {});
+  }
+
   Future<void> _pickOrientation() async {
     final picked = await _pick<String>(
       title: context.l10n.orientationLock,
@@ -1173,6 +1190,13 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                   if (mounted) setState(() {});
                 },
               ),
+              if (!sl<AppMode>().isTv)
+                SettingsTile(
+                  icon: Icons.aspect_ratio_rounded,
+                  title: 'Default aspect ratio',
+                  subtitle: _labelFor(_aspectOptions, _prefs.defaultAspect, 'Fit'),
+                  onTap: _pickAspect,
+                ),
               // Orientation also controls the phone player's opening layout.
               if (!sl<AppMode>().isTv)
                 SettingsTile(
@@ -1205,6 +1229,17 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                   value: _prefs.ambientPlayer,
                   onChanged: (v) async {
                     await _prefs.setAmbientPlayer(v);
+                    if (mounted) setState(() {});
+                  },
+                ),
+              if (!sl<AppMode>().isTv)
+                _toggleRow(
+                  icon: Icons.gradient_outlined,
+                  title: 'Ambient in landscape',
+                  subtitle: 'Soft glow around the video in fullscreen',
+                  value: _prefs.ambientLandscape,
+                  onChanged: (v) async {
+                    await _prefs.setAmbientLandscape(v);
                     if (mounted) setState(() {});
                   },
                 ),

@@ -291,6 +291,11 @@ void main() {
       expect(a['backBufferMs'], 30000);
     });
 
+    test('includes native ambient and aspect defaults', () {
+      expect(args()['ambientLandscape'], false);
+      expect(args()['defaultAspect'], 'fit');
+    });
+
     test('carries the orientation and watch-page metadata', () {
       final a = phonePlayerArgs(
         title: 'A Show',

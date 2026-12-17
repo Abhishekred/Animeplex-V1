@@ -4180,6 +4180,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
             AspectRatioFrameLayout.RESIZE_MODE_FILL, AspectRatioFrameLayout.RESIZE_MODE_ZOOM)
         resizeIndex = (resizeIndex + 1) % modes.size
         playerView.resizeMode = modes[resizeIndex]
+        updateAmbientState()
         bumpControls()
     }
 

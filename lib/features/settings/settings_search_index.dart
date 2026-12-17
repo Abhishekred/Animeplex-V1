@@ -365,6 +365,9 @@ final settingsLeaves = <SettingsLeaf>[
     keywords: 'glow portrait',
   ),
 
+  SettingsLeaf(LeafParent.playback, (_) => 'Ambient in landscape', keywords: 'glow fullscreen'),
+  SettingsLeaf(LeafParent.playback, (_) => 'Default aspect ratio', keywords: 'fit zoom stretch fill video size'),
+
   // Reading → ReaderSettingsScreen
   SettingsLeaf(
     LeafParent.reader,

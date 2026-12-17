@@ -376,6 +376,8 @@ Map<String, dynamic> phonePlayerArgs({
     if (catalogueFallback) 'catalogueFallback': true,
     if (autoPlayerFallback) 'autoPlayerFallback': true,
     'ambientPlayer': ambientPlayer,
+    'ambientLandscape': ambientLandscape,
+    'defaultAspect': defaultAspect,
     'seekbarStyle': PlaybackPrefs.normalizeSeekbarStyle(seekbarStyle),
     // No url: the Activity opens on its loading screen and asks Dart for the
     // episode over the channel, so the user never waits on a blank route.
@@ -1014,6 +1016,8 @@ class PhoneNativePlayer {
           onEngineFallback != null &&
           prefs.autoPlayerFallback,
       ambientPlayer: prefs.ambientPlayer,
+      ambientLandscape: prefs.ambientLandscape,
+      defaultAspect: prefs.defaultAspect,
       seekbarStyle: prefs.seekbarStyle,
       playerUiStyle: prefs.playerUiStyle,
       playerGlassBlur: prefs.playerGlassBlur,
@@ -2221,6 +2225,13 @@ class PhoneNativePlayer {
           final value = _callArgs(call)?['value'] as bool?;
           if (value == null) return null;
           await sl<PlaybackPrefs>().setAmbientPlayer(value);
+          return null;
+        }
+      case 'setAmbientLandscape':
+        {
+          final value = _callArgs(call)?['value'] as bool?;
+          if (value == null) return null;
+          await sl<PlaybackPrefs>().setAmbientLandscape(value);
           return null;
         }
       case 'saveControlLayout':
