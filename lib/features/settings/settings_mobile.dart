@@ -341,15 +341,67 @@ extension _MobileSettings on _SettingsScreenState {
         group.label(context.l10n),
         first: group == SettingsGroup.account,
       ),
-      SettingsCard(
+      if (group == SettingsGroup.general)
+        _generalCard(group, entries)
+      else
+        SettingsCard(
+          children: [
+            for (final page in group.pages) ...[
+              if (_mobilePageAvailable(page, entries))
+                _mobilePageRow(page, entries),
+              if (page == SettingsPageId.services) _statsRow(),
+            ],
+          ],
+        ),
+    ],
+  ];
+
+  Widget _statsRow() => Builder(
+    builder: (rowContext) => SettingsTile(
+      icon: Icons.bolt_rounded,
+      title: 'Stats',
+      subtitle: 'What you watched and read',
+      onTap: () =>
+          _push(const StatsScreen(), originRect: _originFor(rowContext)),
+    ),
+  );
+
+  /// General, with Moderation on top for a mod or admin on the main profile.
+  Widget _generalCard(SettingsGroup group, List<_SettingsEntry> entries) {
+    if (!sl.isRegistered<CommentsAccountCubit>()) {
+      return SettingsCard(
         children: [
           for (final page in group.pages)
             if (_mobilePageAvailable(page, entries))
               _mobilePageRow(page, entries),
         ],
-      ),
-    ],
-  ];
+      );
+    }
+    return BlocBuilder<CommentsAccountCubit, CommentsAccountState>(
+      bloc: sl<CommentsAccountCubit>(),
+      builder: (context, a) {
+        final staff =
+            sl<AuthCubit>().state.isLoggedIn &&
+            sl<ViewerProfileStore>().activeProfile.isDefault &&
+            a.me?.isStaff == true;
+        return SettingsCard(
+          children: [
+            if (staff)
+              SettingsTile(
+                icon: Icons.gavel_rounded,
+                title: 'Moderation',
+                subtitle: 'Reports, hidden comments and bans',
+                onTap: () =>
+                    Navigator.of(context).push(ModerationScreen.route()),
+              ),
+            for (final page in group.pages)
+              if (_mobilePageAvailable(page, entries))
+                _mobilePageRow(page, entries),
+          ],
+        );
+      },
+    );
+  }
 
   Widget _mobilePageRow(SettingsPageId page, List<_SettingsEntry> entries) {
     return Builder(

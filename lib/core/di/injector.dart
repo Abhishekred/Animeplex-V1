@@ -67,6 +67,9 @@ import '../ui/detail_prefs.dart';
 import '../playback/parental_guide_service.dart';
 import '../playback/skip_service.dart';
 import '../playback/resume_store.dart';
+import '../anilist/anilist_api.dart';
+import '../stats/activity_log.dart';
+import '../stats/genre_cache.dart';
 import '../reading/read_history.dart';
 import '../reading/read_store.dart';
 import '../reading/reader_overrides.dart';
@@ -158,6 +161,10 @@ import '../../features/watch_together/watch_together_controller.dart';
 import '../cast/cast_controller.dart';
 import '../cast/cast_proxy.dart';
 import '../supabase/supabase_service.dart';
+import '../../features/comments/comments_api.dart';
+import '../../features/comments/comments_cubit.dart';
+import '../../features/comments/admin_panel.dart';
+import '../../features/comments/moderation.dart';
 
 final GetIt sl = GetIt.instance;
 
@@ -334,6 +341,30 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       },
     ),
   );
+  sl.registerLazySingleton<CommentsApi>(
+    () => PostgrestCommentsApi(
+      vpsClient,
+      cloudAccessToken,
+      refreshToken: _refreshCloudToken,
+    ),
+  );
+  sl.registerLazySingleton<ModerationApi>(
+    () => PostgrestModerationApi(
+      vpsClient,
+      cloudAccessToken,
+      refreshToken: _refreshCloudToken,
+    ),
+  );
+  sl.registerLazySingleton<AdminApi>(
+    () => PostgrestAdminApi(
+      vpsClient,
+      cloudAccessToken,
+      refreshToken: _refreshCloudToken,
+    ),
+  );
+  sl.registerLazySingleton<CommentsAccountCubit>(
+    () => CommentsAccountCubit(sl<CommentsApi>()),
+  );
   sl.registerSingleton<ProfileLockStore>(
     SyncedProfileLockStore(
       remote: PostgrestProfileLockRemote(vpsClient, cloudAccessToken),
@@ -362,13 +393,25 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     profileSources.profileChanged,
   );
 
+  await StatsActivityLog.init();
+  await StatsGenreCache.init();
+  sl.registerSingleton<StatsActivityLog>(
+    StatsActivityLog(currentProfileId: currentProfileId),
+  );
   await ResumeStore.init();
   sl.registerSingleton<ResumeStore>(
-    ResumeStore(currentProfileId: currentProfileId),
+    ResumeStore(
+      currentProfileId: currentProfileId,
+      onEpisodeFinished: (d) =>
+          sl<StatsActivityLog>().record(episode: true, ms: d.inMilliseconds),
+    ),
   );
   await ReadStore.init();
   sl.registerSingleton<ReadStore>(
-    ReadStore(currentProfileId: currentProfileId),
+    ReadStore(
+      currentProfileId: currentProfileId,
+      onChapterFinished: () => sl<StatsActivityLog>().record(episode: false),
+    ),
   );
   await WatchHistory.init();
   sl.registerSingleton<WatchHistory>(
@@ -620,6 +663,12 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   // movie/TV). Keys off the malId/tmdbId the providers already expose.
   // Pass the AniList token (lazily — AniListService is registered below) so the
   // enrichment's searches authenticate; AniList now 403s anonymous API calls.
+  sl.registerSingleton<StatsGenreCache>(
+    StatsGenreCache(
+      AniListApi(dio, () => sl<AniListService>().store.token),
+      dio,
+    ),
+  );
   sl.registerSingleton<MetadataEnrichment>(
     MetadataEnrichment(dio, () => sl<AniListService>().store.token),
   );
@@ -1371,4 +1420,10 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     }
   });
   refreshNuvioAfterBoot(nuvioManager);
+}
+
+/// A fresh access token for the signed-in account (null if the session is gone).
+Future<String?> _refreshCloudToken() async {
+  final res = await sl<SupabaseService>().client.auth.refreshSession();
+  return res.session?.accessToken;
 }

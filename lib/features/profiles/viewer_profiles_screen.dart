@@ -798,6 +798,7 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
           padding: const EdgeInsets.only(top: 12, bottom: 36),
           children: [
             _settingsProfileHeader(active, onSwitch),
+            const SizedBox(height: 12),
             for (final profile in _profiles.recoverableProfiles)
               SettingsTile(
                 icon: Icons.restore,

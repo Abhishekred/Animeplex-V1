@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.3.9-beta.1+23901
+version: 2.3.9-beta.2+23902
 
 environment:
   sdk: ^3.11.5
@@ -253,6 +253,8 @@ flutter:
     - assets/js/nuvio_cryptojs.js
     # Brand wordmark extracted from the logo (exact lettering) for header/splash.
     - assets/icon/wordmark.png
+    # Logo + wordmark on dark, for the Stats share picture.
+    - assets/brand/zangetsu-logo-for-dark.png
     # Square app icon — shown on the About screen.
     - assets/icon/app_icon.png
     # Launcher-icon previews for the Appearance picker (mipmaps are not
