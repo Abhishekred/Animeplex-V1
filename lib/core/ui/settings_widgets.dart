@@ -17,6 +17,7 @@ PreferredSizeWidget settingsAppBar(
   String title, {
   List<Widget>? actions,
   Widget? floatingActions,
+  Widget? titleContent,
   bool showBack = true,
   VoidCallback? onBack,
 }) {
@@ -35,7 +36,7 @@ PreferredSizeWidget settingsAppBar(
               TvBackButton(onPressed: onBack),
               const SizedBox(width: 12),
               Expanded(
-                child: Text(
+                child: titleContent ?? Text(
                   title,
                   style: AppText.barTitle,
                   maxLines: 1,
@@ -44,7 +45,7 @@ PreferredSizeWidget settingsAppBar(
               ),
             ],
           )
-        : Text(title, style: AppText.barTitle),
+        : titleContent ?? Text(title, style: AppText.barTitle),
     actions: floatingActions == null ? actions : [
       ...?actions,
       Padding(padding: const EdgeInsetsDirectional.only(end: 12), child: Center(child: floatingActions)),

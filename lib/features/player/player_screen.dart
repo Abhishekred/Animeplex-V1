@@ -19,6 +19,15 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../core/cache/app_image_cache.dart';
 import '../../core/ui/copy_playback_link.dart';
 import '../../core/di/injector.dart';
+import '../../core/models/provider_info.dart';
+import '../../core/profiles/viewer_profile.dart';
+import '../auth/auth_cubit.dart';
+import '../comments/comment_imdb.dart';
+import '../comments/comments_api.dart';
+import '../comments/comments_cubit.dart';
+import '../comments/comments_gate.dart';
+import '../comments/comments_subject.dart';
+import '../comments/comments_tab.dart';
 import '../../core/metadata/title_logo_service.dart';
 import '../../core/playback/tv_playback_helpers.dart' show mediaItemForPlayback;
 import '../../core/theme/theme_controller.dart';
@@ -510,6 +519,9 @@ class _PlayerEngineHostState extends State<PlayerScreen> {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
+  /// Bumped when the comments sheet closes so the card re-reads the thread.
+  int _commentsRev = 0;
+
   /// Which player this screen should hand off to: the episode list's one-off
   /// pick when there is one, otherwise the standing Settings default.
   ///
@@ -3567,38 +3579,162 @@ class _PlayerScreenState extends State<PlayerScreen> {
     autoSkipFiller: sl<PlaybackPrefs>().autoSkipFiller,
   );
 
-  void _openComingSoonSheet() {
-    _sheet<void>(
-      _SheetSurface(
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.chat_bubble_outline_rounded,
-                  color: AppColors.accent,
-                  size: 28,
+  /// The top comment of the playing episode, for the Comments card. Quiet on
+  /// every failure: the card just shows its title.
+  Future<({String name, String text, int count, String? photo})?>
+  _commentPreview() async {
+    if (!sl<AuthCubit>().state.isLoggedIn) return null;
+    var tmdb = widget.tmdbId;
+    var film = widget.isMovie;
+    if (tmdb == null && widget.malId == null && widget.imdbId != null) {
+      final r = await tmdbForImdb(widget.imdbId!);
+      if (r != null) {
+        tmdb = r.id;
+        film = !r.isTv;
+      }
+    }
+    final eps = _c.episodes;
+    final i = _c.state.currentIndex;
+    final ep = i >= 0 && i < eps.length ? eps[i] : null;
+    final target = CommentTarget(
+      type: widget.malId != null ? ProviderType.anime : ProviderType.movie,
+      malId: widget.malId,
+      tmdbId: tmdb,
+      isFilm: film,
+    );
+    final subject = target.subject(number: ep?.number, season: ep?.season);
+    if (subject == null) return null;
+    final api = sl<CommentsApi>();
+    final page = await api.list(subject, sort: 'top', limit: 5);
+    var count = 0;
+    try {
+      final show = target.showKey;
+      if (show != null) count = (await api.counts(show))[subject] ?? 0;
+    } catch (_) {}
+    final c = page.pinned.firstOrNull ?? page.items.firstOrNull;
+    if (c == null)
+      return (name: '', text: 'No comments yet', count: 0, photo: null);
+    final body = c.body.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final text = c.isSpoiler
+        ? 'Spoiler hidden'
+        : (body.isEmpty && c.gifUrl != null ? 'GIF' : body);
+    return text.isEmpty
+        ? null
+        : (
+            name: c.author.name,
+            text: text,
+            count: count,
+            photo: c.author.photoUrl,
+          );
+  }
+
+  /// The comments for the episode being watched, in a sheet over the player.
+  Future<void> _openCommentsSheet() async {
+    var tmdb = widget.tmdbId;
+    var film = widget.isMovie;
+    // A Stremio title may carry only an IMDb id; comments hang on TMDB ids.
+    if (tmdb == null && widget.malId == null && widget.imdbId != null) {
+      final r = await tmdbForImdb(widget.imdbId!);
+      if (r != null) {
+        tmdb = r.id;
+        film = !r.isTv;
+      }
+    }
+    if (!mounted) return;
+    final eps = _c.episodes;
+    final i = _c.state.currentIndex;
+    final ep = i >= 0 && i < eps.length ? eps[i] : null;
+    final profile = sl<ViewerProfileStore>().activeProfile;
+    final height = MediaQuery.sizeOf(context).height * 0.75;
+    // "EP 12" beside the title, like the native sheet; films have no number.
+    final n = ep?.number;
+    final epLabel = film || n == null
+        ? null
+        : 'EP ${n == n.roundToDouble() ? n.round() : n}';
+    final tab = CommentsTab(
+      target: CommentTarget(
+        type: widget.malId != null ? ProviderType.anime : ProviderType.movie,
+        malId: widget.malId,
+        tmdbId: tmdb,
+        isFilm: film,
+      ),
+      episodes: [(number: ep?.number, season: ep?.season)],
+      showChips: false,
+      sheetTabs: true,
+      profileId: profile.id,
+      isKids: profile.isKids,
+      signedIn: sl<AuthCubit>().state.isLoggedIn,
+    );
+    // Its own sheet, not _sheet: the menu card pads every side, and comments
+    // want to run edge to edge with the composer at the bottom.
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _m3Surface,
+      showDragHandle: true,
+      clipBehavior: Clip.antiAlias,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetContext) => SizedBox(
+        height: height,
+        child: Material(
+          color: Colors.transparent,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
+                child: Row(
+                  children: [
+                    Text(
+                      sheetContext.l10n.watchComments,
+                      style: AppText.title.copyWith(color: Colors.white),
+                    ),
+                    const Spacer(),
+                    if (epLabel != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.accent.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          epLabel,
+                          style: AppText.caption.copyWith(
+                            color: AppColors.accent,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    IconButton(
+                      tooltip: 'Comment guidelines',
+                      icon: const Icon(Icons.info_outline_rounded),
+                      color: AppColors.textSecondary,
+                      onPressed: () => showRulesSheet(
+                        sheetContext,
+                        sl<CommentsAccountCubit>(),
+                        readOnly: true,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      color: AppColors.textSecondary,
+                      onPressed: () => Navigator.pop(sheetContext),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                Text(
-                  context.l10n.watchComments,
-                  style: AppText.title.copyWith(color: Colors.white),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  context.l10n.watchComingSoon,
-                  style: AppText.body.copyWith(color: AppColors.textSecondary),
-                ),
-              ],
-            ),
+              ),
+              Expanded(child: tab),
+            ],
           ),
         ),
       ),
     );
+    // They may have posted: let the Comments card ask again.
+    if (mounted) setState(() => _commentsRev++);
   }
 
   Future<void> _setAutoplayNext(bool value) async {
@@ -4054,7 +4190,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         setState(() => _watchSeason = seasonOf(_c.episodes[i]));
         _c.openEpisode(i);
       },
-      onComments: _openComingSoonSheet,
+      onComments: _openCommentsSheet,
+      loadCommentPreview: _commentPreview,
+      commentsRev: _commentsRev,
       onAutoplayChanged: _setAutoplayNext,
     );
   }

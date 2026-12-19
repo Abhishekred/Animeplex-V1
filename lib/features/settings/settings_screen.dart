@@ -79,6 +79,9 @@ import '../auth/account_screen.dart';
 import 'contributors_screen.dart';
 import 'donate_screen.dart';
 import '../auth/auth_cubit.dart';
+import '../comments/comments_cubit.dart';
+import '../comments/moderation.dart';
+import '../stats/stats_screen.dart';
 import '../watch_together/ui/watch_party_lobby_screen.dart';
 import '../watch_together/watch_together_controller.dart';
 import '../profiles/viewer_profiles_screen.dart';
@@ -211,6 +214,10 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     WidgetsBinding.instance.addObserver(this);
     unawaited(_refreshSourcesAccess());
     MetadataProviderPrefs.revision.addListener(_onProviderChanged);
+    if (sl.isRegistered<CommentsAccountCubit>() &&
+        sl.isRegistered<AuthCubit>() && sl<AuthCubit>().state.isLoggedIn) {
+      unawaited(sl<CommentsAccountCubit>().refresh());
+    }
     if (Platform.isAndroid) {
       CsDns.get().then((c) {
         if (mounted) setState(() => _dnsChoice = c);
@@ -1019,6 +1026,17 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         if (mounted) setState(() {});
       },
     ),
+    if (!_isTv)
+      _SettingsEntry(
+        section: SettingsSection.account,
+        icon: Icons.bolt_rounded,
+        title: 'Stats',
+        subtitle: 'What you watched and read',
+        keywords: 'statistics watching reading activity',
+        onTapContext: (rowContext) => _push(
+          const StatsScreen(), originRect: _originFor(rowContext),
+        ),
+      ),
     if (WatchTogetherController.isEnabled)
       _SettingsEntry(
         section: SettingsSection.watchParty,
@@ -1869,14 +1887,49 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   /// sub-page. Built from the same [entries], so counts/conditionals stay in
   /// sync — an empty section (e.g. all-Android entries on iOS) is skipped.
   List<Widget> _categoryRows(List<_SettingsEntry> entries) {
-    final tiles = <Widget>[];
-    for (final section in _sectionOrder) {
-      if (section == SettingsSection.account) continue;
-      final items = entries.where((e) => e.section == section).toList();
-      if (items.isEmpty) continue;
-      tiles.add(_categoryTile(section, items, iconAccent: tiles.isEmpty));
+    Widget card({bool staff = false}) {
+      final tiles = <Widget>[];
+      for (final section in _sectionOrder) {
+        if (section == SettingsSection.account) continue;
+        // Upstream places Moderation above Notifications in General.
+        // Keep AnimePlex's existing category layout and account restrictions.
+        if (section == SettingsSection.notifications && staff) {
+          tiles.add(Builder(
+            builder: (rowContext) => SettingsTile(
+              icon: Icons.gavel_rounded,
+              title: 'Moderation',
+              subtitle: 'Reports, hidden comments and bans',
+              onTap: () => _push(
+                const ModerationScreen(), originRect: _originFor(rowContext),
+              ),
+            ),
+          ));
+        }
+        final items = entries.where((e) => e.section == section).toList();
+        if (items.isEmpty) continue;
+        tiles.add(_categoryTile(section, items, iconAccent: tiles.isEmpty));
+      }
+      return SettingsCard(radius: 26, children: tiles);
     }
-    return [SettingsCard(radius: 26, children: tiles)];
+
+    if (_isTv || !sl.isRegistered<CommentsAccountCubit>()) return [card()];
+    return [
+      BlocBuilder<AuthCubit, AuthState>(
+        bloc: sl<AuthCubit>(),
+        builder: (context, auth) => ValueListenableBuilder<ViewerProfile?>(
+          valueListenable: sl<ViewerProfileStore>().active,
+          builder: (context, active, _) =>
+              BlocBuilder<CommentsAccountCubit, CommentsAccountState>(
+            bloc: sl<CommentsAccountCubit>(),
+            builder: (context, a) => card(
+              staff: auth.isLoggedIn &&
+                  (active ?? sl<ViewerProfileStore>().activeProfile).isDefault &&
+                  a.me?.isStaff == true,
+            ),
+          ),
+        ),
+      ),
+    ];
   }
 
   Widget _categoryTile(
