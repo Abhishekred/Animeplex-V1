@@ -1226,36 +1226,27 @@ internal class PhoneCommentsSheet(
     }
 
     private fun verify() = stepSheet("Verify to comment") { box, close ->
-        box.addView(text("Link a Discord or Telegram account once. We keep only a private fingerprint of it, to stop ban evasion.", 14f, secondary))
+        box.addView(text("Use your confirmed AnimePlex account email. Your email stays private; a fingerprint helps prevent ban evasion.", 14f, secondary))
         val status = text("", 13f, secondary).apply { setPadding(0, dp(12), 0, 0) }
-        fun go(provider: String) {
-            call("startLink", mapOf("provider" to provider)) { r ->
-                if (r["ok"] != true) { status.text = r["message"] as? String ?: "Something went wrong."; return@call }
-                runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r["url"] as String)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                status.text = "Finish in the app that opened, then come back. Waiting…"
-                waitForVerified(System.currentTimeMillis() + 10 * 60_000L) { ok ->
-                    if (ok) close() else status.text = "That link expired. Start again."
+        var busy = false
+        box.addView(button("Verify AnimePlex account", true) {
+            if (!busy) {
+                busy = true
+                status.text = "Checking your account…"
+                call("verifyAccount") { r ->
+                    busy = false
+                    val m = r["me"] as? Map<*, *>
+                    if (r["ok"] == true && m?.get("verified") == true) {
+                        me = m
+                        drawComposer()
+                        close()
+                    } else {
+                        status.text = r["message"] as? String ?: "Confirm your AnimePlex account email and try again."
+                    }
                 }
             }
-        }
-        box.addView(button("Continue with Discord", true) { go("discord") },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
-        box.addView(button("Continue with Telegram", false) { go("telegram") },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         box.addView(status)
-    }
-
-    private fun waitForVerified(deadline: Long, done: (Boolean) -> Unit) {
-        if (!alive) return
-        call("me") { r ->
-            val m = r["me"] as? Map<*, *>
-            if (m != null) me = m
-            when {
-                m?.get("verified") == true -> { drawComposer(); done(true) }
-                System.currentTimeMillis() > deadline -> done(false)
-                else -> activity.handler.postAtTime(Runnable { waitForVerified(deadline, done) }, this, SystemClock.uptimeMillis() + 3000)
-            }
-        }
     }
 
     /** The server's username rule, so a typo is caught without a round trip. */

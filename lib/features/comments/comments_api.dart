@@ -3,13 +3,14 @@ import 'package:supabase_flutter/supabase_flutter.dart'
 
 import 'comments_models.dart';
 
-/// The calls the app makes to the comments server (`sync_api.comments_*`).
+/// The calls the app makes to the AnimePlex Supabase comments RPCs.
 /// The server checks everything; the app only shows or hides buttons.
 abstract interface class CommentsApi {
   Future<CommentsMe> me();
   Future<void> acceptRules();
 
-  /// A one-time code for the Discord / Telegram verification.
+  /// For 'animeplex', verifies the confirmed first-party account and returns
+  /// an empty link code. Other providers request a one-time external link.
   Future<String> startLink(String provider);
   Future<String> setUsername(String name);
 
@@ -68,8 +69,13 @@ class PostgrestCommentsApi implements CommentsApi {
   }
 
   @override
-  Future<String> startLink(String provider) async =>
-      (await _rpc('comments_start_link', {'p_provider': provider})) as String;
+  Future<String> startLink(String provider) async {
+    if (provider == 'animeplex') {
+      await _rpc('comments_verify_account');
+      return '';
+    }
+    return (await _rpc('comments_start_link', {'p_provider': provider})) as String;
+  }
 
   @override
   Future<String> setUsername(String name) async =>

@@ -271,6 +271,9 @@ class PhoneCommentsBridge {
         return {
           'free': await account.usernameFree('${a['name'] ?? ''}'.trim()),
         };
+      case 'verifyAccount':
+        final verifiedAccount = await account.verifyAnimePlexAccount();
+        return {'me': meToMap(verifiedAccount)};
       case 'startLink':
         final provider = a['provider'] == 'telegram' ? 'telegram' : 'discord';
         if (provider == 'telegram' && kCommentsTelegramBotName.isEmpty) {

@@ -1,0 +1,7 @@
+# AnimePlex-managed comments
+Deployment order for a fresh AnimePlex Supabase project (after existing account/profile schema):
+1. `animeplex_comments_001_to_026_own_backend.sql` — all upstream comment features adapted to public RPCs and private tables; active AnimePlex owner/admin membership is authoritative.
+2. `animeplex_comments_first_party_verification.sql` — first-party verification via the existing Supabase account's confirmed email. Email fingerprints use a database-local random HMAC key; never expose that key.
+These migrations are already applied to the existing AnimePlex project on 2026-12-20. Do not reapply the combined bootstrap to a live project. Existing login, update, admin controls and Firebase project remain unchanged.
+External Discord/Telegram verification is not configured. The app uses the first-party account verification flow on Flutter and native Android instead; it does not require an upstream bot. Only the comments API is exposed to authenticated users; direct private schema access and anonymous calls are denied. Moderation and banning are server-side.
+Upstream AI moderation queue and result tables are installed, but its external worker requires a separately configured owner-controlled API key and deployment. Do not put a key in the app or repository. Word-filter rules are owner-managed in the private database. Keep automatic AI processing disabled until the service is configured and privacy/operational checks pass.
