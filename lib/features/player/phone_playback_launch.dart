@@ -30,8 +30,7 @@ import '../../core/discord/discord_presence.dart';
 import '../../core/share/share_link.dart';
 import '../../core/models/provider_info.dart';
 import '../../core/models/episode.dart';
-import '../../core/models/episode_title.dart'
-    show episodeCardName, episodeNumberInt;
+import '../../core/models/episode_title.dart' show episodeNumberInt;
 import '../../core/models/video_source.dart';
 import '../../core/playback/mpv_renderer.dart';
 import '../../core/playback/filler_service.dart';
@@ -74,7 +73,6 @@ import 'watch_page_info.dart';
 import 'in_app_mini_player.dart';
 import '../../core/theme/theme_controller.dart';
 import '../../l10n/l10n.dart';
-import '../../core/ui/performance_prefs.dart';
 import '../detail/cubit/detail_cubit.dart' show seasonOf;
 
 /// True once the native player has put its first frame on screen. The loading
@@ -143,8 +141,6 @@ Map<String, dynamic> phoneWatchPageData({
         'synopsis': row.synopsis,
         'number': row.number,
         'season': seasonOf(ep),
-        'cardNumber': isMovie ? null : ep.number,
-        'cardName': episodeCardName(ep),
         'unavailable': row.unavailableReason,
         'title': header.title,
         'subtitle': header.subtitle,
@@ -1179,7 +1175,6 @@ class PhoneNativePlayer {
               _resume?.get(_sourceId, _showId, ep.id)?.finished ?? false,
           isMovie: _isMovie,
         ),
-        'still': PerformancePrefs.enabled,
         'coverHeaders': _coverHeaders ?? const <String, String>{},
         'canDownload':
             _allowDownloads &&
