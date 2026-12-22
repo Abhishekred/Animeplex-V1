@@ -74,8 +74,54 @@ Needs sql/020, an OS user and database login `comments_ai` (same recipe as `comm
 and `COMMENTS_TEST_DB=... python3 -m unittest test_comments_ai_sql`. Costs nothing on the free tier (5,000 a day; the worker stops
 at 4,000), and the comment text does leave our server, so the privacy text must say so.
 
+## Notifications (sql/027, push_service.py)
+
+A reply lands in the inbox of the comment it answers (the reply it answers, else the top comment), through a trigger on
+`comments`, so `comments_post` is untouched and a failure there never blocks a post. Skipped: your own reply, someone you
+blocked, replies switched off. Spoiler comments and "Show the comment text: off" carry no preview. More than 20 pushes an
+hour go to the inbox only. App calls: `comments_register_push_token`, `comments_unregister_push_token`,
+`comments_notifications`, `comments_notifications_read`, `comments_notif_prefs_get/set`.
+
+`push_service.py` (run by `zangetsu-comments-push.service` as the limited role `comments_push`) sends the waiting pushes
+through Firebase Cloud Messaging, one push per person per thread per burst, and deletes device tokens Firebase says are
+gone. It needs the Firebase service-account key as the systemd credential `fcm_service_account`
+(`/etc/zangetsu-comments/fcm_service_account.json`, never in git) and the `cryptography` package.
+Going live: back up, apply 027, `useradd` + `alter role comments_push login`, copy the script and key, enable the unit.
+
+### Upvote milestones and moderation notices (sql/028)
+
+Two more triggers feed the same inbox and worker. A comment whose score goes **up** past 5, 10, 25, 50 or 100, then every
+100, tells its author once per milestone (downvotes never do; a score that wobbles around a milestone does not repeat it).
+Every moderator hide or delete, AI hide, ban, unban and "made a moderator" is read off `mod_log` and tells the account with
+a fixed sentence, never the moderator's name. Each has its own switch in `comments_notif_prefs_set` (`p_votes`,
+`p_moderation`), both on by default. Moderation notices ignore the hourly cap. A reply or milestone for a comment that is
+no longer visible shows no text and is not pushed.
+Going live: back up, apply 028, copy the new `push_service.py`, restart the unit.
+
+### Clean-up and opening the exact reply (sql/029)
+
+The worker calls `comments_private.prune_notifications(90)` once a day (and at start): inbox rows older than 90 days go
+(never less than 30, whatever is asked). `sync_api.comments_get(id)` gives one comment plus the top comment of its thread, so
+a tap on a notification can open the exact reply; it returns null when the comment is hidden, deleted or by someone you blocked.
+Going live: apply 029, copy `push_service.py`, restart the unit.
+
+### Mute a thread (sql/030)
+
+`comments_mute_thread(id, muted)` stops reply notifications from one thread (any comment of it will do; the server finds
+the top one) and marks that thread's waiting notifications read; `comments_muted_threads()` lists them for the
+"Muted threads" screen. The reply trigger skips a muted thread. Milestones and moderator notices are not about a thread, so
+a mute never silences them. At most 200 mutes per account.
+Going live: back up, apply 030.
+
+### Report auto-hide notice (sql/031)
+
+A comment that enough reports hide automatically now tells its author too (`moderation`, detail `reported`, "Your comment
+is hidden after reports"), once per hide; a restored comment that is hidden again tells again. The moderation switch applies.
+A reply that was hidden at once and restored later is still pushed (its notification row is made when it is posted).
+Going live: apply 031, copy `push_service.py`, restart the unit.
+
 ## Not built yet
-The app side (comment screens, verify and username screens), the default-profile delete guard, and the admin push.
+An admin push when a comment is reported (planned: batched, one per few minutes per episode).
 Top sort is plain votes for now (time decay later).
 
 ## Security notes

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:hive/hive.dart';
 import 'package:watch_app/core/hive/safe_box.dart';
+import 'package:watch_app/core/ui/performance_prefs.dart';
 
 /// Subtitle font families bundled in the app (registered in pubspec's
 /// `flutter: fonts:`). Used by the player's Subtitle-style font picker; the
@@ -427,11 +428,11 @@ class PlaybackPrefs {
 
   /// How closing the player is guarded against accidental exits:
   ///  • 'double_back' = first back shows a "press back again" hint, second back
-  ///    within 2s exits. DEFAULT.
+  ///    within 2s exits.
   ///  • 'confirm'     = an "Are you sure?" dialog before leaving.
-  ///  • 'direct'      = leave immediately (legacy behaviour, no guard).
+  ///  • 'direct'      = leave immediately. DEFAULT.
   String get closeConfirmation =>
-      _box.get('closeConfirmation', defaultValue: 'double_back') as String;
+      _box.get('closeConfirmation', defaultValue: 'direct') as String;
   Future<void> setCloseConfirmation(String value) =>
       _box.put('closeConfirmation', value);
 
@@ -439,10 +440,10 @@ class PlaybackPrefs {
   /// in the background on launch, throttled to ~once a day. Off by default —
   /// updates otherwise happen only when the user taps Update in Sources. A
   /// failed update always leaves the working version in place.
-  // Always check for safe extension updates, regardless of older local toggles.
-  bool get autoUpdateExtensions => true;
+  bool get autoUpdateExtensions =>
+      _box.get('autoUpdateExtensions', defaultValue: false) as bool;
   Future<void> setAutoUpdateExtensions(bool value) =>
-      _box.put('autoUpdateExtensions', true);
+      _box.put('autoUpdateExtensions', value);
 
   /// Style of the batch-download sheet (detail → Download on a multi-episode
   /// title):
@@ -484,50 +485,18 @@ class PlaybackPrefs {
   /// Hidden isn't stored: it's whatever isn't in either list. That's what lets
   /// a control added in a later version land in Hidden on its own, instead of
   /// needing every saved layout migrated.
-  /// Public, guest-safe admin defaults synced independently of account auth.
-  /// Existing personal layouts win only when the admin allows customization.
-  bool get adminPlayerControlsEnabled =>
-      _box.get('adminPlayerControlsEnabled', defaultValue: false) == true;
-  bool get allowPlayerCustomization =>
-      _box.get('adminAllowPlayerCustomization', defaultValue: true) != false;
-  bool get playerControlsLocked =>
-      adminPlayerControlsEnabled && !allowPlayerCustomization;
-
-  List<String>? _effectivePlayerBar(String local, String remote) {
-    final personal = (_box.get(local) as List?)?.cast<String>();
-    if (!adminPlayerControlsEnabled) return personal;
-    final published = (_box.get(remote) as List?)?.cast<String>();
-    if (playerControlsLocked || personal == null) return published ?? personal;
-    return personal;
-  }
-
   List<String>? get playerBarTop =>
-      _effectivePlayerBar('playerBarTop', 'adminPlayerBarTop');
+      (_box.get('playerBarTop') as List?)?.cast<String>();
   List<String>? get playerBarLeft =>
-      _effectivePlayerBar('playerBarLeft', 'adminPlayerBarLeft');
+      (_box.get('playerBarLeft') as List?)?.cast<String>();
   List<String>? get playerBarRight =>
-      _effectivePlayerBar('playerBarRight', 'adminPlayerBarRight');
-
-  Future<void> applyAdminPlayerControls({
-    required bool enabled,
-    required bool allowCustomization,
-    required List<String> top,
-    required List<String> left,
-    required List<String> right,
-  }) => _box.putAll({
-        'adminPlayerControlsEnabled': enabled,
-        'adminAllowPlayerCustomization': allowCustomization,
-        'adminPlayerBarTop': top,
-        'adminPlayerBarLeft': left,
-        'adminPlayerBarRight': right,
-      });
+      (_box.get('playerBarRight') as List?)?.cast<String>();
 
   Future<void> setPlayerBar(
     List<String> top,
     List<String> left,
     List<String> right,
   ) async {
-    if (playerControlsLocked) return;
     await _box.put('playerBarTop', top);
     await _box.put('playerBarLeft', left);
     await _box.put('playerBarRight', right);
@@ -537,7 +506,6 @@ class PlaybackPrefs {
   /// defaults in, so a future change to those defaults reaches anyone who
   /// hasn't customised.
   Future<void> resetPlayerBar() async {
-    if (playerControlsLocked) return;
     await _box.delete('playerBarTop');
     await _box.delete('playerBarLeft');
     await _box.delete('playerBarRight');
@@ -1087,18 +1055,17 @@ class PlaybackPrefs {
   /// MegaSkip — a manual "jump forward N seconds" button shown in the player
   /// (Aniyomi-style), independent of the accurate AniSkip OP/ED skip above.
   /// [megaSkip] toggles the button; [megaSkipSeconds] is the jump size, clamped
-  /// 5–180s (default 30 seconds).
+  /// 5–180s (default 85 ≈ a typical anime opening).
   bool get megaSkip => _box.get('megaSkip', defaultValue: true) as bool;
   Future<void> setMegaSkip(bool value) async {
     await _box.put('megaSkip', value);
     remoteSkipChanges.value++;
   }
 
-  static const int megaSkipDefault = 30;
   static const int megaSkipMin = 5;
   static const int megaSkipMax = 180;
   int get megaSkipSeconds {
-    final v = (_box.get('megaSkipSeconds', defaultValue: megaSkipDefault) as num).toInt();
+    final v = (_box.get('megaSkipSeconds', defaultValue: 85) as num).toInt();
     return v.clamp(megaSkipMin, megaSkipMax);
   }
 
@@ -1106,6 +1073,12 @@ class PlaybackPrefs {
     await _box.put('megaSkipSeconds', value.clamp(megaSkipMin, megaSkipMax));
     remoteSkipChanges.value++;
   }
+
+  /// Shows a short message when a server fails and the player switches.
+  bool get serverFailToast =>
+      _box.get('serverFailToast', defaultValue: false) as bool;
+  Future<void> setServerFailToast(bool value) =>
+      _box.put('serverFailToast', value);
 
   bool get autoPlayerFallback =>
       _box.get('autoPlayerFallback', defaultValue: false) as bool;
@@ -1115,20 +1088,25 @@ class PlaybackPrefs {
   /// The mpv-style ambient glow behind the portrait player (both mpv and the
   /// native player sample the frame and tint the backdrop). On by default.
   bool get ambientPlayer =>
-      _box.get('ambientPlayer', defaultValue: true) as bool;
+      !PerformancePrefs.enabled &&
+      (_box.get('ambientPlayer', defaultValue: true) as bool);
   Future<void> setAmbientPlayer(bool value) => _box.put('ambientPlayer', value);
 
+  /// Aspect ratio a video opens with: 'fit', 'zoom' or 'stretch'. The player's
+  /// own button still cycles it for the current video.
   String get defaultAspect {
     final v = _box.get('defaultAspect', defaultValue: 'fit') as String;
     return const {'fit', 'zoom', 'stretch'}.contains(v) ? v : 'fit';
   }
 
-  Future<void> setDefaultAspect(String value) => _box.put(
-    'defaultAspect', const {'fit', 'zoom', 'stretch'}.contains(value) ? value : 'fit',
-  );
+  Future<void> setDefaultAspect(String value) =>
+      _box.put('defaultAspect', value);
 
+  /// The same glow in landscape fullscreen, switched on its own. Off by
+  /// default: it samples the video far more often than the portrait glow.
   bool get ambientLandscape =>
-      _box.get('ambientLandscape', defaultValue: false) as bool;
+      !PerformancePrefs.enabled &&
+      (_box.get('ambientLandscape', defaultValue: false) as bool);
   Future<void> setAmbientLandscape(bool value) =>
       _box.put('ambientLandscape', value);
 
@@ -1151,9 +1129,11 @@ class PlaybackPrefs {
   }
 
   /// Whether sources flagged NSFW in their repo manifest are shown and usable.
-  /// Off by default; turning it on is gated behind a confirmation in Privacy
-  /// settings. When off, NSFW sources are hidden from the source list + switcher.
-  bool get nsfwSources => _box.get('nsfwSources', defaultValue: false) as bool;
+  /// On by default (most people who install these extensions want them, and a
+  /// hidden source looks like a broken install). Turning it back on after it
+  /// was turned off is gated behind a confirmation in Privacy settings. When
+  /// off, NSFW sources are hidden from the source list + switcher.
+  bool get nsfwSources => _box.get('nsfwSources', defaultValue: true) as bool;
   Future<void> setNsfwSources(bool value) => _box.put('nsfwSources', value);
 
   /// Whether the metadata catalogues may return adult (18+) titles.
@@ -1168,11 +1148,12 @@ class PlaybackPrefs {
   Future<void> setAdultMetadata(bool value) => _box.put('adultMetadata', value);
 
   /// Whether Aniyomi sources flagged as NSFW (18+) are shown in the source
-  /// list and switcher. Off by default; turning it on requires confirmation.
+  /// list and switcher. On by default, like [nsfwSources]; turning it back on
+  /// after it was turned off requires confirmation.
   /// When off, NSFW-flagged Aniyomi providers are hidden at display time;
   /// they remain registered in AniyomiManager and are never unloaded.
   bool get showNsfwAniyomi =>
-      _box.get('showNsfwAniyomi', defaultValue: false) as bool;
+      _box.get('showNsfwAniyomi', defaultValue: true) as bool;
   Future<void> setShowNsfwAniyomi(bool value) =>
       _box.put('showNsfwAniyomi', value);
 
@@ -1296,6 +1277,11 @@ class PlaybackPrefs {
   Future<void> setSubtitleApiKey(String value) =>
       _box.put('subtitleApiKey', value);
 
+  /// The user's own SubDL API key (subdl.com → API). Empty by default: the app's
+  /// built-in key is used instead. A personal key gets its own daily search quota.
+  String get subDlApiKey => _box.get('subDlApiKey', defaultValue: '') as String;
+  Future<void> setSubDlApiKey(String value) => _box.put('subDlApiKey', value);
+
   /// Vertical subtitle position (0 = top, 100 = bottom), maps to mpv `sub-pos`.
   /// Default 95 keeps subtitles near the bottom edge.
   int get subtitlePosition =>
@@ -1351,9 +1337,6 @@ class PlaybackPrefs {
 
   // ── Link prefetching & pre-caching (all off by default) ───────────────────
 
-
-
-
   /// Also buffer a few seconds of the next episode before it starts.
   bool get cacheNextEpisodeEarly => Hive.isBoxOpen(boxName)
       ? _box.get('cacheNextEpisodeEarly', defaultValue: false) == true
@@ -1408,7 +1391,7 @@ class PlaybackPrefs {
   // Flutter player, the native player's launch args, the settings summary).
   // The saved choice is untouched, so turning the mode off restores it.
   String get playerUiStyle =>
-      Hive.isBoxOpen(boxName)
+      Hive.isBoxOpen(boxName) && !PerformancePrefs.enabled
       ? normalizePlayerUiStyle(_box.get('playerUiStyle'))
       : playerUiClassic;
 
@@ -1436,7 +1419,9 @@ class PlaybackPrefs {
   Future<void> setPlayerSheetSide(String value) =>
       _box.put('playerSheetSide', normalizePlayerSheetSide(value));
 
-  String get playerGlassBlur => Hive.isBoxOpen(boxName)
+  String get playerGlassBlur => PerformancePrefs.enabled
+      ? playerGlassOff
+      : Hive.isBoxOpen(boxName)
       ? normalizePlayerGlassBlur(_box.get('playerGlassBlur'))
       : playerGlassAuto;
 
@@ -1450,15 +1435,16 @@ class PlaybackPrefs {
   static const String seekbarStyleNormal = 'normal';
 
   /// Normalises stored or wire seekbar style values: only `'wavy'` is wavy,
-  /// anything else (`'normal'`, legacy `'default'`) is `'normal'`.
+  /// anything else (unset, `'normal'`, legacy `'default'`) is `'normal'`.
   static String normalizeSeekbarStyle(Object? raw) =>
       raw == seekbarStyleWavy ? seekbarStyleWavy : seekbarStyleNormal;
 
   /// Active seekbar style across Android Native Player and Flutter MPV:
-  /// `'wavy'` (default) or `'normal'`. Preserve explicitly stored choices.
-  String get seekbarStyle => Hive.isBoxOpen(boxName)
-      ? normalizeSeekbarStyle(_box.get('seekbarStyle', defaultValue: seekbarStyleWavy))
-      : seekbarStyleWavy;
+  /// `'normal'` (default) or `'wavy'`.
+  String get seekbarStyle =>
+      Hive.isBoxOpen(boxName) && !PerformancePrefs.enabled
+      ? normalizeSeekbarStyle(_box.get('seekbarStyle'))
+      : seekbarStyleNormal;
 
   Future<void> setSeekbarStyle(String value) =>
       _box.put('seekbarStyle', normalizeSeekbarStyle(value));

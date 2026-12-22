@@ -102,7 +102,6 @@ dependencies:
       ref: dbfb861dec95fd73fd649bf84b9f2e004eb7e02f
 
   file_picker: ^12.1.2
-  webview_flutter: ^4.10.0
 
   # Image caching
   cached_network_image: ^3.4.1
@@ -250,8 +249,12 @@ flutter:
     - assets/js/lnreader_cheerio.js
     # require()/fetch shims + plugin loader that runs LNReader plugins on top.
     - assets/js/lnreader_harness.js
+    - assets/js/nuvio_harness.js
+    - assets/js/nuvio_cryptojs.js
     # Brand wordmark extracted from the logo (exact lettering) for header/splash.
     - assets/icon/wordmark.png
+    # Logo + wordmark on dark, for the Stats share picture.
+    - assets/brand/zangetsu-logo-for-dark.png
     # Square app icon — shown on the About screen.
     - assets/icon/app_icon.png
     # Launcher-icon previews for the Appearance picker (mipmaps are not
@@ -284,6 +287,12 @@ flutter:
     - family: Nunito
       fonts:
         - asset: assets/fonts/Nunito-Regular.ttf
+
+    # The episode card's number and name (EpisodeCardView reads the file). Its
+    # own family, so it can't clash with the downloadable Rubik.
+    - family: EpisodeCard
+      fonts:
+        - asset: assets/fonts/Rubik-SemiBold.ttf
 
     # Noto Sans stays bundled — the libass Android fallback + an offline-safe
     # default subtitle font. The other subtitle fonts are download-on-demand

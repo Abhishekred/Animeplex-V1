@@ -1,3 +1,5 @@
+// Adapted from PR #232 by Goutam Bohra (frmewtwo).
+
 import 'package:watch_app/core/notify/notify_sync.dart';
 import 'package:watch_app/core/notify/cs_notify.dart';
 import 'package:watch_app/core/backup/notifications_backup.dart';
@@ -19,15 +21,15 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestClient;
 import 'package:zangetsu_source_bridge/zangetsu_source_bridge.dart';
 
-import '../anilist/anilist_api.dart';
-import '../stats/activity_log.dart';
-import '../stats/genre_cache.dart';
 import '../debrid/torbox_instant_service.dart';
 import '../debrid/torbox_prefs.dart';
 import '../announce/announcement.dart';
 import '../backup/backup_cloud.dart';
 import '../logging/log_report_service.dart';
 import '../mangayomi/mangayomi_manager.dart';
+import '../nuvio/nuvio_bootstrap.dart';
+import '../nuvio/nuvio_manager.dart';
+import '../nuvio/nuvio_runtime.dart';
 import '../announce/announcement_service.dart';
 import '../cache/app_image_cache.dart';
 import '../platform/apple_tv.dart';
@@ -58,10 +60,16 @@ import '../profiles/synced_profile_lock_store.dart';
 import '../profiles/profile_avatar_uploader.dart';
 import '../search/title_suggestion_service.dart';
 import '../ui/animation_prefs.dart';
+import '../ui/glass_prefs.dart';
+import '../profiles/profile_local_data.dart';
+import '../ui/performance_prefs.dart';
 import '../ui/detail_prefs.dart';
 import '../playback/parental_guide_service.dart';
 import '../playback/skip_service.dart';
 import '../playback/resume_store.dart';
+import '../anilist/anilist_api.dart';
+import '../stats/activity_log.dart';
+import '../stats/genre_cache.dart';
 import '../reading/read_history.dart';
 import '../reading/read_store.dart';
 import '../reading/reader_overrides.dart';
@@ -70,8 +78,6 @@ import '../playback/title_prefs.dart';
 import '../playback/watch_history.dart';
 import '../provider/cf_clearance_store.dart';
 import '../provider/cloudstream_provider.dart';
-import '../admin/managed_provider_sync.dart';
-import '../admin/remote_selected_provider_sync.dart';
 import '../provider/provider_downloader.dart';
 import '../provider/js_engine.dart' show jsPoolSize;
 import '../network/source_proxy.dart';
@@ -96,7 +102,6 @@ import '../zmode/metadata_repository.dart';
 import '../zmode/source_score_store.dart';
 import '../zmode/zmode_module.dart';
 import '../zmode/zmode_ids.dart';
-import '../zmode/source_order_prefs.dart';
 import '../zmode/zmode_prefs.dart';
 import '../theme/app_font_prefs.dart';
 import '../theme/theme_controller.dart';
@@ -109,8 +114,6 @@ import '../metadata/tmdb.dart';
 import 'package:watch_app/core/metadata/tmdb_fallback.dart';
 import '../metadata/title_logo_service.dart';
 import '../mode/content_mode_cubit.dart';
-import '../mode/content_mode.dart';
-import '../../features/home/home_catalogue_prefs.dart';
 import '../trailer/trailer_service.dart';
 import '../anilist/anilist_graphql.dart';
 import '../anilist/anilist_network_policy.dart';
@@ -159,6 +162,7 @@ import '../cast/cast_controller.dart';
 import '../cast/cast_proxy.dart';
 import '../supabase/supabase_service.dart';
 import '../../features/comments/comments_api.dart';
+import '../../features/comments/comment_notifications.dart';
 import '../../features/comments/comments_cubit.dart';
 import '../../features/comments/admin_panel.dart';
 import '../../features/comments/moderation.dart';
@@ -297,21 +301,29 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
         )
       : sl<SupabaseService>().currentUserId();
 
-  // Account tables and RPCs share the same Supabase project as Auth and admin.
-  final accountDataClient = PostgrestClient(
-    '${Environment.supabaseUrl}/rest/v1',
-    headers: const {'apikey': Environment.supabaseAnonKey},
+  // Supabase issues auth tokens; cloud data requests use the VPS client.
+  final endpoint = Uri.tryParse(Environment.vpsSyncUrl);
+  if (endpoint == null ||
+      endpoint.scheme != 'https' ||
+      endpoint.host.isEmpty ||
+      endpoint.userInfo.isNotEmpty ||
+      endpoint.hasQuery ||
+      endpoint.hasFragment) {
+    throw StateError('VPS_SYNC_URL must be a valid HTTPS sync endpoint');
+  }
+  final vpsClient = PostgrestClient(
+    endpoint.toString().replaceFirst(RegExp(r'/$'), ''),
   );
   String? cloudAccessToken() =>
       sl<SupabaseService>().client.auth.currentSession?.accessToken;
-  const backendNamespace = 'animeplex-cloudflare-v1';
+  const backendNamespace = 'vps';
 
   await ViewerProfileStore.init();
   sl.registerSingleton<ViewerProfileStore>(
     ViewerProfileStore(
       remote: ViewerProfileRemote(
         sl<SupabaseService>(),
-        vpsClient: accountDataClient,
+        vpsClient: vpsClient,
         accessToken: cloudAccessToken,
       ),
       currentUserId: currentUserId,
@@ -332,21 +344,28 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   );
   sl.registerLazySingleton<CommentsApi>(
     () => PostgrestCommentsApi(
-      accountDataClient,
+      vpsClient,
+      cloudAccessToken,
+      refreshToken: _refreshCloudToken,
+    ),
+  );
+  sl.registerLazySingleton<CommentNotificationsApi>(
+    () => PostgrestCommentNotificationsApi(
+      vpsClient,
       cloudAccessToken,
       refreshToken: _refreshCloudToken,
     ),
   );
   sl.registerLazySingleton<ModerationApi>(
     () => PostgrestModerationApi(
-      accountDataClient,
+      vpsClient,
       cloudAccessToken,
       refreshToken: _refreshCloudToken,
     ),
   );
   sl.registerLazySingleton<AdminApi>(
     () => PostgrestAdminApi(
-      accountDataClient,
+      vpsClient,
       cloudAccessToken,
       refreshToken: _refreshCloudToken,
     ),
@@ -356,17 +375,18 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   );
   sl.registerSingleton<ProfileLockStore>(
     SyncedProfileLockStore(
-      remote: PostgrestProfileLockRemote(accountDataClient, cloudAccessToken),
+      remote: PostgrestProfileLockRemote(vpsClient, cloudAccessToken),
       currentUserId: currentUserId,
       isOffline: isOffline,
       onGrantsChanged: (grants) {
         if (grants.isEmpty) {
-          accountDataClient.headers.remove('x-profile-grants');
+          vpsClient.headers.remove('x-profile-grants');
         } else {
-          accountDataClient.headers['x-profile-grants'] = jsonEncode(grants);
+          vpsClient.headers['x-profile-grants'] = jsonEncode(grants);
         }
       },
       isolateGuestData: () => sl<ViewerProfileStore>().isolateGuestData(),
+      hasLocalData: profileHasLocalData,
     ),
   );
   String currentProfileId() => sl<ViewerProfileStore>().dataProfileId;
@@ -408,7 +428,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       currentUserId,
       remote: HistoryRemote(
         sl<SupabaseService>(),
-        vpsClient: accountDataClient,
+        vpsClient: vpsClient,
         accessToken: cloudAccessToken,
       ),
       currentProfileId: currentProfileId,
@@ -422,7 +442,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       currentUserId,
       remote: ReadingHistoryRemote(
         sl<SupabaseService>(),
-        vpsClient: accountDataClient,
+        vpsClient: vpsClient,
         accessToken: cloudAccessToken,
       ),
       currentProfileId: currentProfileId,
@@ -450,7 +470,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     CategoryStore(
       remote: CategoryRemote(
         sl<SupabaseService>(),
-        vpsClient: accountDataClient,
+        vpsClient: vpsClient,
         accessToken: cloudAccessToken,
       ),
       currentUserId: currentUserId,
@@ -466,7 +486,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     SeriesGroupStore(
       remote: SeriesGroupRemote(
         sl<SupabaseService>(),
-        vpsClient: accountDataClient,
+        vpsClient: vpsClient,
         accessToken: cloudAccessToken,
       ),
       currentUserId: currentUserId,
@@ -479,7 +499,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       currentUserId,
       remote: MyListRemote(
         sl<SupabaseService>(),
-        vpsClient: accountDataClient,
+        vpsClient: vpsClient,
         accessToken: cloudAccessToken,
       ),
       currentProfileId: currentProfileId,
@@ -494,7 +514,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       sl<SupabaseService>(),
       remote: BackupRemote(
         sl<SupabaseService>(),
-        vpsClient: accountDataClient,
+        vpsClient: vpsClient,
         accessToken: cloudAccessToken,
       ),
     ),
@@ -550,6 +570,8 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   await SearchHistory.init();
   sl.registerSingleton<SearchHistory>(SearchHistory());
   await AnimationPrefs.init(); // list/grid reveal toggle (phone/iOS only)
+  await PerformancePrefs.init(); // one-switch low-end mode (default off)
+  await GlassPrefs.init(); // top bar look: liquid glass (default off) + bar mode
   await DetailPrefs.init(); // episode lists open reversed when enabled
   await IncognitoMode.init(); // privacy: pause history/tracking/RPC when on
   await PinnedSources.init(); // favourite sources pinned atop the source picker
@@ -650,7 +672,10 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   // Pass the AniList token (lazily — AniListService is registered below) so the
   // enrichment's searches authenticate; AniList now 403s anonymous API calls.
   sl.registerSingleton<StatsGenreCache>(
-    StatsGenreCache(AniListApi(dio, () => sl<AniListService>().store.token), dio),
+    StatsGenreCache(
+      AniListApi(dio, () => sl<AniListService>().store.token),
+      dio,
+    ),
   );
   sl.registerSingleton<MetadataEnrichment>(
     MetadataEnrichment(dio, () => sl<AniListService>().store.token),
@@ -935,6 +960,16 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   sl.registerSingleton<ProviderReposRegistry>(repos);
   sl.registerSingleton<ProviderSettingsRepository>(settings);
   sl.registerSingleton<ProviderRegistry>(registry);
+  final nuvioNetwork = Dio(BaseOptions(
+    connectTimeout: const Duration(seconds: 8),
+    receiveTimeout: const Duration(seconds: 8),
+    sendTimeout: const Duration(seconds: 8),
+  ))..httpClientAdapter = sourceProxy.createAdapter();
+  final nuvioManager = NuvioManager(
+    dio: nuvioNetwork,
+    profiles: profileSources,
+    platform: isAppleTv ? 'tvos' : Platform.operatingSystem,
+  );
   sl.registerSingleton<BackupService>(
     BackupService(
       SourcesBackup(
@@ -945,9 +980,10 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
         mihon: MihonExtensionService(),
         lnreader: lnrService,
         mangayomi: mangayomiManager,
+        nuvio: nuvioManager,
       ),
       LibraryBackup(),
-      SettingsBackup(),
+      SettingsBackup(currentUserId: currentUserId),
       notifications: NotificationsBackup(
         subscriptions: () => sl<SubscriptionStore>(),
         announcements: () => sl<AnnouncementStore>(),
@@ -956,6 +992,13 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
         onSubscriptionsChanged: CsNotify.sync,
       ),
       stremio: () => sl<StremioBackup>(),
+      nuvio: nuvioManager,
+      nuvioSettingsLayout: (script, uid, settings) =>
+          sl<NuvioRuntime>().settingsLayout(
+            code: script,
+            scraperUid: uid,
+            settings: settings,
+          ),
       authorize: () => (sl<ProfileLockStore>() as SyncedProfileLockStore)
           .requireBackupAccess(),
     ),
@@ -1148,6 +1191,10 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     ),
   );
 
+  sl<ActiveSourceCubit>().onRestored = () {
+    if (sl.isRegistered<HomeCubit>()) sl<HomeCubit>().load();
+  };
+
   // App-wide content mode (anime/manga/novel), persisted, with a separate
   // remembered active source per mode so switching modes never disturbs the
   // anime source pick. Registered right after ActiveSourceCubit since it
@@ -1178,7 +1225,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   await stremioManager.ensureDefaultMetadata();
   sl.registerSingleton<StremioManager>(stremioManager);
   final stremioRemote = StremioRemote(
-    endpoint: Uri.parse(Environment.vpsSyncUrl),
+    endpoint: endpoint,
     accessToken: cloudAccessToken,
     currentUserId: currentUserId,
   );
@@ -1228,6 +1275,10 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       mangaLangs: mangaLangPrefs,
       animeLangs: animeLangPrefs,
     ),
+  );
+
+  await registerNuvioDependencies(
+    sl, manager: nuvioManager, network: nuvioNetwork, catalogue: dio,
   );
 
   // Z Mode: the catalogue router and its metadata side. Off by default;
@@ -1280,7 +1331,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     NotifySync(
       remote: CloudNotifyRemote(
         sl<SupabaseService>(),
-        vpsClient: accountDataClient,
+        vpsClient: vpsClient,
         accessToken: cloudAccessToken,
       ),
       subscriptions: sl<SubscriptionStore>(),
@@ -1352,69 +1403,6 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
     sl<HomeCubit>().rememberStreamKindRows(streamKind, rows);
   };
 
-  // Add the bundled test repository and MovieBox on first successful Android
-  // boot. Run after loadInstalled() so saved repositories and plugin state are
-  // available; never block the splash or take away a user's chosen source.
-  // Do not re-install after a user explicitly removes it later.
-  Future<void> ensureDefaultMovieBox() async {
-    if (!Platform.isAndroid) return;
-    const repoUrl =
-        'https://raw.githubusercontent.com/Abhishekred/Stream-1/test/repo.json';
-    const doneKey = 'animeplex.defaultMovieBox.v1';
-    final prefs = Hive.isBoxOpen(ActiveSourceCubit.boxName)
-        ? Hive.box(ActiveSourceCubit.boxName)
-        : null;
-    if (prefs?.get(doneKey) == true) return;
-
-    if (!csManager.hasRepo(repoUrl)) {
-      await csManager.addRepo(repoUrl);
-    }
-    await csManager.ensureCatalog(repoUrl);
-    final groups = csManager.repoGroups.where((group) => group.url == repoUrl);
-    if (groups.isEmpty) throw StateError('Default CloudStream repository missing');
-    final catalog = groups.first.catalog;
-    final matches = catalog.where(
-      (plugin) =>
-          plugin.internalName.toLowerCase() == 'movieboxprovider' ||
-          plugin.name.toLowerCase().contains('moviebox'),
-    );
-    if (matches.isEmpty) {
-      throw StateError('MovieBox extension not found in test repository');
-    }
-    final plugin = matches.first;
-    if (!csManager.isPluginInstalled(plugin.internalName, repoUrl: repoUrl)) {
-      await csManager.installPlugin(plugin, repoUrl: repoUrl);
-    }
-    if (!csManager.isPluginInstalled(plugin.internalName, repoUrl: repoUrl)) {
-      throw StateError('MovieBox was not registered after installation');
-    }
-
-    // A fresh install has no saved active source. Upgrades and manually
-    // selected sources are preserved, including the user's per-mode pick.
-    final matching = csManager.enabled.where(
-      (provider) =>
-          provider.sourcePlugin?.split('@').first.toLowerCase() ==
-          plugin.internalName.toLowerCase(),
-    );
-    if (matching.isNotEmpty) {
-      final movieBox = matching.first;
-      if (prefs?.get('active_source') == null) {
-        sl<ActiveSourceCubit>().setSource(movieBox.sourceId);
-      }
-      if (prefs?.get('homeCatalogueSourceId.anime') == null) {
-        await HomeCataloguePrefs.setSourceIdFor(
-          ContentMode.anime,
-          movieBox.sourceId,
-        );
-      }
-    }
-    await prefs?.put(doneKey, true);
-    if (sl.isRegistered<HomeCubit>()) {
-      sl<HomeCubit>().load(reset: true);
-    }
-    debugPrint('[cloudstream] default MovieBox ready from Stream-1 test');
-  }
-
   // Guarded CloudStream boot step — load the installed .cs3 plugins OFF the
   // splash path (see the note where csManager is registered) so startup is
   // instant and a heavy/misbehaving plugin can't stall it. Scheduled here,
@@ -1423,41 +1411,6 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   Future.microtask(() async {
     try {
       await csManager.loadInstalled();
-      try {
-        await ensureDefaultMovieBox();
-      } catch (e) {
-        // Network/download failures are retried at next launch, not fatal.
-        debugPrint('[cloudstream] MovieBox first-run setup deferred: $e');
-      }
-      // Remote admin-managed provider entries are applied after installed
-      // plugins are loaded. The operation never blocks app startup.
-      try {
-        await ManagedProviderSync.apply(
-          manager: csManager,
-          supabase: sl<SupabaseService>(),
-          active: sl<ActiveSourceCubit>(),
-          orderPrefs: sl.isRegistered<SourceOrderPrefs>()
-              ? sl<SourceOrderPrefs>() : null,
-        );
-      } catch (e) {
-        debugPrint('[managed-providers] Offline or unavailable: $e');
-      }
-      // Other ecosystems have their own installation APIs; apply only the
-      // extensions explicitly checked in the admin panel.
-      try {
-        await RemoteSelectedProviderSync.apply(
-          supabase: sl<SupabaseService>(),
-          zangetsuRepos: repos,
-          zangetsuRegistry: registry,
-          aniyomi: aniyomiManager,
-          mihon: mihonManager,
-          lnreader: lnrService,
-          mangayomi: mangayomiManager,
-          stremio: stremioManager,
-        );
-      } catch (e) {
-        debugPrint('[admin-provider-sync] Offline or unavailable: $e');
-      }
       // Honor a saved `cs:` active source that wasn't loaded yet at boot
       // (ActiveSourceCubit fell back to a JS source). reapplySaved only swaps
       // when the saved id is now valid — it never resets an already-restored
@@ -1474,6 +1427,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       debugPrint('[cloudstream] deferred load failed (non-fatal): $e\n$st');
     }
   });
+  refreshNuvioAfterBoot(nuvioManager);
 }
 
 /// A fresh access token for the signed-in account (null if the session is gone).

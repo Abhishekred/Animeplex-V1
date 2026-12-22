@@ -1509,7 +1509,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get inAppMiniPlayerSubtitle =>
-      'Keep watching while browsing AnimePlex. Pinch to resize.';
+      'Keep watching while browsing Zangetsu. Pinch to resize.';
 
   @override
   String get autoPictureInPicture => 'صورة داخل صورة تلقائيًا';
@@ -1613,11 +1613,17 @@ class AppLocalizationsAr extends AppLocalizations {
   String get animationStyle => 'نمط الحركة';
 
   @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       'أوقف Material You لتختار اللون بنفسك';
 
   @override
-  String get downloadsZangetsu => 'التنزيلات › AnimePlex';
+  String get downloadsZangetsu => 'التنزيلات › Zangetsu';
 
   @override
   String get removableDrive => 'وحدة تخزين قابلة للإزالة';
@@ -3000,9 +3006,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
-  String get openInBrowser => 'فتح في المتصفّح';
-
-  @override
   String get markAsRead => 'وضع علامة مقروء';
 
   @override
@@ -3303,6 +3306,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return 'وُضعت علامة «تمت المشاهدة» على $count حلقة';
   }
+
+  @override
+  String get openInBrowser => 'فتح في المتصفّح';
 
   @override
   String get openInBrowserSubtitle => 'اقرأ هذا الفصل على موقع المصدر نفسه';
@@ -4167,7 +4173,7 @@ class AppLocalizationsAr extends AppLocalizations {
       'فشل النسخ الاحتياطي في السحابة. تحقق من اتصالك — إن استمر الفشل، فقد لا يكون مخزن النسخ الاحتياطي في السحابة مُهيّأً بعد.';
 
   @override
-  String get savedToDownloadsZangetsu => 'حُفظ في التنزيلات › AnimePlex';
+  String get savedToDownloadsZangetsu => 'حُفظ في التنزيلات › Zangetsu';
 
   @override
   String restoreFailed(String error) {
@@ -5732,7 +5738,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get keepDownloadsPrivateSubtitle =>
-      'تبقى تنزيلات الفيديو الجديدة داخل AnimePlex بدل مجلد التنزيلات. وتُحذف عند إلغاء تثبيت AnimePlex. أما الفصول والملفات المصدَّرة فلا تتأثر.';
+      'تبقى تنزيلات الفيديو الجديدة داخل Zangetsu بدل مجلد التنزيلات. وتُحذف عند إلغاء تثبيت Zangetsu. أما الفصول والملفات المصدَّرة فلا تتأثر.';
 
   @override
   String get mangaPageTranslationTitle => 'Translate page';
@@ -6245,22 +6251,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get seekbarStyleNormal => 'عادي';
 
   @override
-  String get downloadLiveUpdates => 'تحديثات التنزيل المباشرة';
-
-  @override
-  String get downloadLiveUpdatesSubtitle =>
-      'اعرض تقدّم التنزيلات النشطة على واجهات نظام Android المدعومة.';
-
-  @override
-  String get downloadLiveUpdatesSettings => 'إعدادات التحديثات المباشرة للنظام';
-
-  @override
-  String get listRemovalAnimation => 'List removal animation';
-
-  @override
-  String get animDisintegrate => 'Disintegrate';
-
-  @override
   String get settingsAccountConnectivity => 'الحساب والاتصال';
 
   @override
@@ -6279,7 +6269,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get settingsProfiles => 'الملفات الشخصية';
 
   @override
-  String get settingsAccountName => 'حساب AnimePlex';
+  String get settingsAccountName => 'حساب Zangetsu';
 
   @override
   String get settingsConnectedServices => 'الخدمات المتصلة';
@@ -6780,6 +6770,16 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get downloadLiveUpdates => 'تحديثات التنزيل المباشرة';
+
+  @override
+  String get downloadLiveUpdatesSubtitle =>
+      'اعرض تقدّم التنزيلات النشطة على واجهات نظام Android المدعومة.';
+
+  @override
+  String get downloadLiveUpdatesSettings => 'إعدادات التحديثات المباشرة للنظام';
+
+  @override
   String get playerTorrentFindingPeers => 'جارٍ البحث عن أقران…';
 
   @override
@@ -6934,4 +6934,27 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get torboxDefaultPreview => 'يُستخدم نص الإضافة الأصلي';
+
+  @override
+  String get serverFailToast => 'تنبيه عند فشل الخادم';
+
+  @override
+  String get serverFailToastDescription =>
+      'يعرض رسالة قصيرة عند فشل خادم وانتقال المشغّل إلى خادم آخر';
+
+  @override
+  String serverNotStartedTrying(String name) {
+    return 'تعذّر تشغيل هذا المصدر. جارٍ تجربة $name';
+  }
+
+  @override
+  String serverNoReplyTrying(String name) {
+    return 'لم يستجب هذا الخادم. جارٍ تجربة $name';
+  }
+
+  @override
+  String get serverFailedTryingAnother => 'فشل هذا المصدر. جارٍ تجربة مصدر آخر';
+
+  @override
+  String get anotherServer => 'خادم آخر';
 }

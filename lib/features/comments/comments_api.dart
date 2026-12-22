@@ -3,14 +3,13 @@ import 'package:supabase_flutter/supabase_flutter.dart'
 
 import 'comments_models.dart';
 
-/// The calls the app makes to the AnimePlex Supabase comments RPCs.
+/// The calls the app makes to the comments server (`sync_api.comments_*`).
 /// The server checks everything; the app only shows or hides buttons.
 abstract interface class CommentsApi {
   Future<CommentsMe> me();
   Future<void> acceptRules();
 
-  /// For 'animeplex', verifies the confirmed first-party account and returns
-  /// an empty link code. Other providers request a one-time external link.
+  /// A one-time code for the Discord / Telegram verification.
   Future<String> startLink(String provider);
   Future<String> setUsername(String name);
 
@@ -45,6 +44,10 @@ abstract interface class CommentsApi {
   Future<void> block(int id);
   Future<void> unblock(int id);
   Future<CommentProfile> profile(int id);
+
+  /// One comment and the top comment of its thread, for opening the exact reply a notification points at.
+  /// Null when it is not shown any more (hidden, deleted, by someone you blocked).
+  Future<({Comment comment, Comment top})?> get(int id);
 }
 
 class PostgrestCommentsApi implements CommentsApi {
@@ -69,13 +72,8 @@ class PostgrestCommentsApi implements CommentsApi {
   }
 
   @override
-  Future<String> startLink(String provider) async {
-    if (provider == 'animeplex') {
-      await _rpc('comments_verify_account');
-      return '';
-    }
-    return (await _rpc('comments_start_link', {'p_provider': provider})) as String;
-  }
+  Future<String> startLink(String provider) async =>
+      (await _rpc('comments_start_link', {'p_provider': provider})) as String;
 
   @override
   Future<String> setUsername(String name) async =>
@@ -168,6 +166,16 @@ class PostgrestCommentsApi implements CommentsApi {
   @override
   Future<void> unblock(int id) async {
     await _rpc('comments_unblock', {'p_id': id});
+  }
+
+  @override
+  Future<({Comment comment, Comment top})?> get(int id) async {
+    final j = await _rpc('comments_get', {'p_id': id});
+    if (j is! Map) return null;
+    return (
+      comment: Comment.fromJson(Map<String, dynamic>.from(j['comment'] as Map)),
+      top: Comment.fromJson(Map<String, dynamic>.from(j['top'] as Map)),
+    );
   }
 
   @override

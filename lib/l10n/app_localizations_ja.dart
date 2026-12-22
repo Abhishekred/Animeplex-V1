@@ -1467,7 +1467,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get inAppMiniPlayerSubtitle =>
-      'Keep watching while browsing AnimePlex. Pinch to resize.';
+      'Keep watching while browsing Zangetsu. Pinch to resize.';
 
   @override
   String get autoPictureInPicture => '自動ピクチャーインピクチャー';
@@ -1565,11 +1565,17 @@ class AppLocalizationsJa extends AppLocalizations {
   String get animationStyle => 'アニメーションのスタイル';
 
   @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       '自分で色を選ぶには Material You をオフ';
 
   @override
-  String get downloadsZangetsu => 'ダウンロード › AnimePlex';
+  String get downloadsZangetsu => 'ダウンロード › 斬月';
 
   @override
   String get removableDrive => 'リムーバブルドライブ';
@@ -2923,9 +2929,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
-  String get openInBrowser => 'ブラウザで開く';
-
-  @override
   String get markAsRead => 'Mark as read';
 
   @override
@@ -3214,6 +3217,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return '視聴済みとして $count エピソードをマークしました';
   }
+
+  @override
+  String get openInBrowser => 'ブラウザで開く';
 
   @override
   String get openInBrowserSubtitle =>
@@ -4049,7 +4055,7 @@ class AppLocalizationsJa extends AppLocalizations {
       'クラウドバックアップに失敗しました。インターネット接続を確認してください。繰り返し失敗する場合は、クラウドバックアップストアがまだ設定されていない可能性があります。';
 
   @override
-  String get savedToDownloadsZangetsu => 'ダウンロードに保存済み › AnimePlex';
+  String get savedToDownloadsZangetsu => 'ダウンロードに保存済み › 斬月';
 
   @override
   String restoreFailed(String error) {
@@ -5552,7 +5558,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get keepDownloadsPrivateSubtitle =>
-      'New video downloads stay inside AnimePlex instead of the Downloads folder. They are deleted when you uninstall AnimePlex. Chapters and exports are unaffected.';
+      'New video downloads stay inside Zangetsu instead of the Downloads folder. They are deleted when you uninstall Zangetsu. Chapters and exports are unaffected.';
 
   @override
   String get mangaPageTranslationTitle => 'Translate page';
@@ -6065,22 +6071,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get seekbarStyleNormal => '標準';
 
   @override
-  String get downloadLiveUpdates => 'ダウンロードのライブ更新';
-
-  @override
-  String get downloadLiveUpdatesSubtitle =>
-      '対応する Android のシステム画面に、実行中のダウンロードの進行状況を表示します。';
-
-  @override
-  String get downloadLiveUpdatesSettings => 'システムのライブ更新設定';
-
-  @override
-  String get listRemovalAnimation => 'List removal animation';
-
-  @override
-  String get animDisintegrate => 'Disintegrate';
-
-  @override
   String get settingsAccountConnectivity => 'アカウントと接続';
 
   @override
@@ -6099,7 +6089,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settingsProfiles => 'プロフィール';
 
   @override
-  String get settingsAccountName => 'AnimePlex アカウント';
+  String get settingsAccountName => 'Zangetsu アカウント';
 
   @override
   String get settingsConnectedServices => '連携サービス';
@@ -6594,6 +6584,16 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get downloadLiveUpdates => 'ダウンロードのライブ更新';
+
+  @override
+  String get downloadLiveUpdatesSubtitle =>
+      '対応する Android のシステム画面に、実行中のダウンロードの進行状況を表示します。';
+
+  @override
+  String get downloadLiveUpdatesSettings => 'システムのライブ更新設定';
+
+  @override
   String get playerTorrentFindingPeers => 'ピアを検索中…';
 
   @override
@@ -6744,4 +6744,27 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get torboxDefaultPreview => 'アドオンの元のテキストを使用します';
+
+  @override
+  String get serverFailToast => 'サーバー失敗時に通知';
+
+  @override
+  String get serverFailToastDescription =>
+      'サーバーが失敗して別のサーバーに切り替わるとき、短いメッセージを表示します';
+
+  @override
+  String serverNotStartedTrying(String name) {
+    return 'このソースは開始しませんでした。$name を試しています';
+  }
+
+  @override
+  String serverNoReplyTrying(String name) {
+    return 'このサーバーは応答しませんでした。$name を試しています';
+  }
+
+  @override
+  String get serverFailedTryingAnother => 'このソースは失敗しました。別のソースを試しています';
+
+  @override
+  String get anotherServer => '別のサーバー';
 }

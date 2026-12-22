@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'notification_router.dart';
-import 'push_web_link.dart';
 
 /// Thin wrapper over flutter_local_notifications.
 ///
@@ -56,6 +55,20 @@ class NotificationService {
       onDidReceiveNotificationResponse: (r) =>
           openShowFromNotification(r.payload),
     );
+    // The server's comment pushes name this channel, so it has to exist before
+    // one arrives (and it lets people mute comments on their own).
+    await _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >()
+        ?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            'comments',
+            'Comments',
+            description: 'Replies to your comments',
+            importance: Importance.high,
+          ),
+        );
     _inited = true;
   }
 
@@ -181,7 +194,7 @@ class NotificationService {
       android: AndroidNotificationDetails(
         'announcements',
         'Announcements',
-        channelDescription: 'News and updates from AnimePlex',
+        channelDescription: 'News and updates from Zangetsu',
         importance: Importance.high,
         priority: Priority.high,
         styleInformation: style,
@@ -194,30 +207,16 @@ class NotificationService {
   /// Returns null on any failure so the notification still shows as text.
   Future<FilePathAndroidBitmap?> _downloadBitmap(String url) async {
     try {
-      final uri = notificationWebUri(url);
-      if (uri == null) return null;
-      final res = await _dio.get<ResponseBody>(
-        uri.toString(),
+      final res = await _dio.get<List<int>>(
+        url,
         options: Options(
-          responseType: ResponseType.stream,
-          followRedirects: false,
+          responseType: ResponseType.bytes,
           receiveTimeout: const Duration(seconds: 10),
           sendTimeout: const Duration(seconds: 10),
         ),
       );
-      final stream = res.data;
-      if (stream == null) return null;
-      final bytes = <int>[];
-      // FCM images are capped at 1 MB. Bound foreground downloads too.
-      await for (final chunk in stream.stream.timeout(const Duration(seconds: 10))) {
-        if (bytes.length + chunk.length > 1024 * 1024) return null;
-        bytes.addAll(chunk);
-      }
-      if (bytes.isEmpty) return null;
-      final jpg = bytes.length > 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff;
-      final png = bytes.length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50 &&
-          bytes[2] == 0x4e && bytes[3] == 0x47;
-      if (!jpg && !png) return null;
+      final bytes = res.data;
+      if (bytes == null || bytes.isEmpty) return null;
       final file = File(
         '${Directory.systemTemp.path}/notif_${url.hashCode}.img',
       );

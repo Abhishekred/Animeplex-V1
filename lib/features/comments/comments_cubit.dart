@@ -38,14 +38,6 @@ class CommentsAccountCubit extends Cubit<CommentsAccountState> {
 
   Future<String> startLink(String provider) => _api.startLink(provider);
 
-  Future<CommentsMe> verifyAnimePlexAccount() async {
-    await _api.startLink('animeplex');
-    final me = await refresh();
-    if (me == null) throw state.error ?? const CommentsException('ERROR');
-    if (!me.verified) throw const CommentsException('NOT_VERIFIED');
-    return me;
-  }
-
   /// Sets the username; the server's refusal (taken, not allowed...) is rethrown.
   Future<void> setUsername(String name) async {
     await _api.setUsername(name);
@@ -280,6 +272,33 @@ class CommentsThreadCubit extends Cubit<CommentsThreadState> {
           error: e,
         ),
       );
+    }
+  }
+
+  /// Gets ready to show the comment [id] in its thread: fetches it with its top comment, loads that thread's replies
+  /// (a few pages at most, until [id] is among them). Null when the comment is not shown any more. A comment of
+  /// another episode comes back as it is, with nothing loaded.
+  Future<({Comment comment, Comment top})?> focus(int id) async {
+    try {
+      final got = await _api.get(id);
+      if (got == null || isClosed) return null;
+      // a comment of another episode is not in this thread: the caller sees that and can switch episode
+      if (got.comment.subjectKey != subject) return got;
+      final top = got.top.id;
+      await loadReplies(top);
+      for (var i = 0; i < 6; i++) {
+        final have = state.replies[top] ?? const <Comment>[];
+        if (isClosed ||
+            got.comment.id == top ||
+            have.any((r) => r.id == got.comment.id) ||
+            state.replyCursors[top] == null) {
+          break;
+        }
+        await loadReplies(top, more: true);
+      }
+      return got;
+    } on CommentsException {
+      return null;
     }
   }
 

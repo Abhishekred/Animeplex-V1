@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:dio/dio.dart';
 import 'package:equatable/equatable.dart';
@@ -9,6 +10,9 @@ import 'package:flutter/services.dart' show rootBundle, PlatformException;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'engine/z_types.dart';
 import '../../core/platform/app_paths.dart';
+import '../../core/locale/locale_controller.dart';
+import '../../l10n/app_localizations_en.dart';
+import '../../l10n/l10n.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/app_mode.dart';
@@ -407,6 +411,9 @@ class PlayerCubit extends Cubit<PlayerState> {
   /// broadcast. Null (and never set) outside a room — zero effect on normal use.
   void Function(String event, Duration pos)? onLocalPlayback;
 
+  /// Optional UI hook notified after [seekTo] or [seekBy] runs (e.g. instant ambient refresh).
+  VoidCallback? onUserSeek;
+
   /// The currently-playing category. Re-resolving sources rewrites the
   /// episode URL's `/sub/` ↔ `/dub/` segment to this. Persisted per-title.
   String _activeCategory;
@@ -445,6 +452,32 @@ class PlayerCubit extends Cubit<PlayerState> {
   /// shows as a transient toast. Auto-clears after a couple of seconds.
   final ValueNotifier<String?> toast = ValueNotifier<String?>(null);
   Timer? _toastTimer;
+
+  /// Name for the "Trying …" toast: the server's label, else its quality.
+  String _hopName(VideoSource s) {
+    final l = s.label?.trim();
+    if (l != null && l.isNotEmpty) return l;
+    final q = s.quality?.trim();
+    return q != null && q.isNotEmpty ? q : _l10n.anotherServer;
+  }
+
+  /// Translations without a BuildContext: the app's chosen locale, else the
+  /// device's, else English.
+  AppLocalizations get _l10n {
+    try {
+      return lookupAppLocalizations(
+        LocaleController.locale ?? PlatformDispatcher.instance.locale,
+      );
+    } catch (_) {
+      return AppLocalizationsEn();
+    }
+  }
+
+  /// Server-switch messages, shown only when the user turned them on.
+  void _hopToast(String msg) {
+    if (sl<PlaybackPrefs>().serverFailToast) _toast(msg);
+  }
+
   void _toast(String msg, {Duration duration = const Duration(seconds: 2)}) {
     toast.value = msg;
     _toastTimer?.cancel();
@@ -1387,6 +1420,7 @@ class PlayerCubit extends Cubit<PlayerState> {
     _pendingResume = Duration.zero; // user took control → drop the resume floor
     _markUserSeek(d);
     player.seek(d);
+    onUserSeek?.call();
     if (roomRole == RoomRole.host) onLocalPlayback?.call('seek', d);
   }
 
@@ -1401,6 +1435,7 @@ class PlayerCubit extends Cubit<PlayerState> {
         : (dur > Duration.zero && target > dur ? dur : target);
     _markUserSeek(clamped);
     player.seek(clamped);
+    onUserSeek?.call();
     if (roomRole == RoomRole.host) onLocalPlayback?.call('seek', clamped);
   }
 
@@ -3409,7 +3444,7 @@ class PlayerCubit extends Cubit<PlayerState> {
       // Say so, the same way a stall failover already does. Silence here
       // looked identical to a frozen screen at the exact moment the player
       // was working hardest.
-      _toast("That one didn't cut. Trying another source.");
+      _hopToast(_l10n.serverNotStartedTrying(_hopName(next)));
       await _open(next, seekTo: _lastPos);
       _applyDefaultQuality(); // honor the quality pref on the fallback source too
     } else if (!await _tryNextSource()) {
@@ -3502,7 +3537,7 @@ class PlayerCubit extends Cubit<PlayerState> {
     await _cancelProgressive();
     _sourceHops++;
     resolver.markSourceUnplayable(epUrl, winner, category: _activeCategory);
-    _toast('That one didn\'t cut. Trying another source.');
+    _hopToast(_l10n.serverFailedTryingAnother);
     try {
       final resolved = await _resolveNoted(epUrl);
       if (gen != _gen) return true; // superseded; leaving is not a dead end
@@ -3657,7 +3692,7 @@ class PlayerCubit extends Cubit<PlayerState> {
       preferQuality: _preferredQuality(),
     );
     if (next != null) {
-      _toast('Switching server…');
+      _hopToast(_l10n.serverNoReplyTrying(_hopName(next)));
       await _open(next, seekTo: _lastPos);
       _applyDefaultQuality();
     } else {

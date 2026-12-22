@@ -1506,7 +1506,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get inAppMiniPlayerSubtitle =>
-      'Keep watching while browsing AnimePlex. Pinch to resize.';
+      'Keep watching while browsing Zangetsu. Pinch to resize.';
 
   @override
   String get autoPictureInPicture => 'Picture-in-picture auto';
@@ -1610,11 +1610,17 @@ class AppLocalizationsEs extends AppLocalizations {
   String get animationStyle => 'Estilo de animación';
 
   @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       'Desactiva Material You para elegir un color tú';
 
   @override
-  String get downloadsZangetsu => 'Descargas › AnimePlex';
+  String get downloadsZangetsu => 'Descargas › Zangetsu';
 
   @override
   String get removableDrive => 'Unidad extraíble';
@@ -3009,9 +3015,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
-  String get openInBrowser => 'Abrir en el navegador';
-
-  @override
   String get markAsRead => 'Mark as read';
 
   @override
@@ -3302,6 +3305,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return 'Se han marcado $count episodios como vistos';
   }
+
+  @override
+  String get openInBrowser => 'Abrir en el navegador';
 
   @override
   String get openInBrowserSubtitle =>
@@ -4154,7 +4160,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'La copia de seguridad en la nube falló. Comprueba que estás conectado a internet; si sigue fallando, es posible que el servicio de copia de seguridad en la nube aún no esté configurado.';
 
   @override
-  String get savedToDownloadsZangetsu => 'Guardado en Descargas › AnimePlex';
+  String get savedToDownloadsZangetsu => 'Guardado en Descargas › Zangetsu';
 
   @override
   String restoreFailed(String error) {
@@ -5688,7 +5694,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get keepDownloadsPrivateSubtitle =>
-      'New video downloads stay inside AnimePlex instead of the Downloads folder. They are deleted when you uninstall AnimePlex. Chapters and exports are unaffected.';
+      'New video downloads stay inside Zangetsu instead of the Downloads folder. They are deleted when you uninstall Zangetsu. Chapters and exports are unaffected.';
 
   @override
   String get mangaPageTranslationTitle => 'Translate page';
@@ -6201,23 +6207,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get seekbarStyleNormal => 'Normal';
 
   @override
-  String get downloadLiveUpdates => 'Actualizaciones de descargas en vivo';
-
-  @override
-  String get downloadLiveUpdatesSubtitle =>
-      'Muestra el progreso de las descargas activas en las superficies del sistema Android compatibles.';
-
-  @override
-  String get downloadLiveUpdatesSettings =>
-      'Ajustes de actualizaciones en vivo del sistema';
-
-  @override
-  String get listRemovalAnimation => 'List removal animation';
-
-  @override
-  String get animDisintegrate => 'Disintegrate';
-
-  @override
   String get settingsAccountConnectivity => 'Cuenta y conectividad';
 
   @override
@@ -6236,7 +6225,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get settingsProfiles => 'Perfiles';
 
   @override
-  String get settingsAccountName => 'Cuenta de AnimePlex';
+  String get settingsAccountName => 'Cuenta de Zangetsu';
 
   @override
   String get settingsConnectedServices => 'Servicios conectados';
@@ -6740,6 +6729,17 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get downloadLiveUpdates => 'Actualizaciones de descargas en vivo';
+
+  @override
+  String get downloadLiveUpdatesSubtitle =>
+      'Muestra el progreso de las descargas activas en las superficies del sistema Android compatibles.';
+
+  @override
+  String get downloadLiveUpdatesSettings =>
+      'Ajustes de actualizaciones en vivo del sistema';
+
+  @override
   String get playerTorrentFindingPeers => 'Buscando pares…';
 
   @override
@@ -6895,4 +6895,27 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get torboxDefaultPreview => 'Usa el texto original del complemento';
+
+  @override
+  String get serverFailToast => 'Aviso cuando falla un servidor';
+
+  @override
+  String get serverFailToastDescription =>
+      'Muestra un mensaje breve cuando un servidor falla y el reproductor cambia a otro';
+
+  @override
+  String serverNotStartedTrying(String name) {
+    return 'Esa fuente no arrancó. Probando $name';
+  }
+
+  @override
+  String serverNoReplyTrying(String name) {
+    return 'Ese servidor no respondió. Probando $name';
+  }
+
+  @override
+  String get serverFailedTryingAnother => 'Esa fuente falló. Probando otra';
+
+  @override
+  String get anotherServer => 'otro servidor';
 }

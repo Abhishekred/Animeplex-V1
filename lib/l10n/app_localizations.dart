@@ -2886,7 +2886,7 @@ abstract class AppLocalizations {
   /// No description provided for @inAppMiniPlayerSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Keep watching while browsing AnimePlex. Pinch to resize.'**
+  /// **'Keep watching while browsing Zangetsu. Pinch to resize.'**
   String get inAppMiniPlayerSubtitle;
 
   /// No description provided for @autoPictureInPicture.
@@ -3075,6 +3075,18 @@ abstract class AppLocalizations {
   /// **'Animation style'**
   String get animationStyle;
 
+  /// No description provided for @listRemovalAnimation.
+  ///
+  /// In en, this message translates to:
+  /// **'List removal animation'**
+  String get listRemovalAnimation;
+
+  /// No description provided for @animDisintegrate.
+  ///
+  /// In en, this message translates to:
+  /// **'Disintegrate'**
+  String get animDisintegrate;
+
   /// No description provided for @turnOffMaterialYouToPickAColourYourself.
   ///
   /// In en, this message translates to:
@@ -3084,7 +3096,7 @@ abstract class AppLocalizations {
   /// No description provided for @downloadsZangetsu.
   ///
   /// In en, this message translates to:
-  /// **'Downloads › AnimePlex'**
+  /// **'Downloads › Zangetsu'**
   String get downloadsZangetsu;
 
   /// No description provided for @removableDrive.
@@ -4657,7 +4669,7 @@ abstract class AppLocalizations {
   /// No description provided for @openZangetsuOnYourTVAndSignInWithYourPhoneToSeeIt.
   ///
   /// In en, this message translates to:
-  /// **'Open AnimePlex on your TV and sign in with your phone to see it.'**
+  /// **'Open Zangetsu on your TV and sign in with your phone to see it.'**
   String get openZangetsuOnYourTVAndSignInWithYourPhoneToSeeIt;
 
   /// No description provided for @abcd2345.
@@ -5704,12 +5716,6 @@ abstract class AppLocalizations {
   /// **'WebView'**
   String get webView;
 
-  /// No description provided for @openInBrowser.
-  ///
-  /// In en, this message translates to:
-  /// **'Open in browser'**
-  String get openInBrowser;
-
   /// No description provided for @markAsRead.
   ///
   /// In en, this message translates to:
@@ -6189,6 +6195,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Marked {count} episodes as watched'**
   String markedEpisodesAsWatched(int count);
+
+  /// No description provided for @openInBrowser.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in browser'**
+  String get openInBrowser;
 
   /// No description provided for @openInBrowserSubtitle.
   ///
@@ -7483,7 +7495,7 @@ abstract class AppLocalizations {
   /// No description provided for @savedToDownloadsZangetsu.
   ///
   /// In en, this message translates to:
-  /// **'Saved to Downloads › AnimePlex'**
+  /// **'Saved to Downloads › Zangetsu'**
   String get savedToDownloadsZangetsu;
 
   /// No description provided for @restoreFailed.
@@ -9817,7 +9829,7 @@ abstract class AppLocalizations {
   /// No description provided for @keepDownloadsPrivateSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'New video downloads stay inside AnimePlex instead of the Downloads folder. They are deleted when you uninstall AnimePlex. Chapters and exports are unaffected.'**
+  /// **'New video downloads stay inside Zangetsu instead of the Downloads folder. They are deleted when you uninstall Zangetsu. Chapters and exports are unaffected.'**
   String get keepDownloadsPrivateSubtitle;
 
   /// No description provided for @mangaPageTranslationTitle.
@@ -10720,36 +10732,6 @@ abstract class AppLocalizations {
   /// **'Normal'**
   String get seekbarStyleNormal;
 
-  /// No description provided for @downloadLiveUpdates.
-  ///
-  /// In en, this message translates to:
-  /// **'Live download updates'**
-  String get downloadLiveUpdates;
-
-  /// No description provided for @downloadLiveUpdatesSubtitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Show active download progress on supported Android system surfaces.'**
-  String get downloadLiveUpdatesSubtitle;
-
-  /// No description provided for @downloadLiveUpdatesSettings.
-  ///
-  /// In en, this message translates to:
-  /// **'System Live Update settings'**
-  String get downloadLiveUpdatesSettings;
-
-  /// No description provided for @listRemovalAnimation.
-  ///
-  /// In en, this message translates to:
-  /// **'List removal animation'**
-  String get listRemovalAnimation;
-
-  /// No description provided for @animDisintegrate.
-  ///
-  /// In en, this message translates to:
-  /// **'Disintegrate'**
-  String get animDisintegrate;
-
   /// No description provided for @settingsAccountConnectivity.
   ///
   /// In en, this message translates to:
@@ -10789,7 +10771,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsAccountName.
   ///
   /// In en, this message translates to:
-  /// **'AnimePlex account'**
+  /// **'Zangetsu account'**
   String get settingsAccountName;
 
   /// No description provided for @settingsConnectedServices.
@@ -11704,6 +11686,24 @@ abstract class AppLocalizations {
   /// **'E{episode}'**
   String playerGlassEpisode(String episode);
 
+  /// No description provided for @downloadLiveUpdates.
+  ///
+  /// In en, this message translates to:
+  /// **'Live download updates'**
+  String get downloadLiveUpdates;
+
+  /// No description provided for @downloadLiveUpdatesSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Show active download progress on supported Android system surfaces.'**
+  String get downloadLiveUpdatesSubtitle;
+
+  /// No description provided for @downloadLiveUpdatesSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'System Live Update settings'**
+  String get downloadLiveUpdatesSettings;
+
   /// No description provided for @playerTorrentFindingPeers.
   ///
   /// In en, this message translates to:
@@ -11997,6 +11997,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Uses the original addon text'**
   String get torboxDefaultPreview;
+
+  /// No description provided for @serverFailToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Toast when server fails'**
+  String get serverFailToast;
+
+  /// No description provided for @serverFailToastDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Show a short message when a server fails and the player switches to another one'**
+  String get serverFailToastDescription;
+
+  /// No description provided for @serverNotStartedTrying.
+  ///
+  /// In en, this message translates to:
+  /// **'That one didn\'t start. Trying {name}'**
+  String serverNotStartedTrying(String name);
+
+  /// No description provided for @serverNoReplyTrying.
+  ///
+  /// In en, this message translates to:
+  /// **'That server didn\'t respond. Trying {name}'**
+  String serverNoReplyTrying(String name);
+
+  /// No description provided for @serverFailedTryingAnother.
+  ///
+  /// In en, this message translates to:
+  /// **'That source failed. Trying another one'**
+  String get serverFailedTryingAnother;
+
+  /// No description provided for @anotherServer.
+  ///
+  /// In en, this message translates to:
+  /// **'another server'**
+  String get anotherServer;
 }
 
 class _AppLocalizationsDelegate
