@@ -271,14 +271,8 @@ class PhoneCommentsBridge {
         return {
           'free': await account.usernameFree('${a['name'] ?? ''}'.trim()),
         };
-      case 'verifyAccount':
-        final verifiedAccount = await account.verifyAnimePlexAccount();
-        return {'me': meToMap(verifiedAccount)};
       case 'startLink':
         final provider = a['provider'] == 'telegram' ? 'telegram' : 'discord';
-        if (provider == 'telegram' && kCommentsTelegramBotName.isEmpty) {
-          throw const CommentsException('TELEGRAM_NOT_CONFIGURED');
-        }
         final code = await account.startLink(provider);
         return {
           'url': provider == 'discord'
@@ -303,7 +297,7 @@ class PhoneCommentsBridge {
 }
 
 /// The Telegram bot people tap to verify. Set when the bot is created.
-const kCommentsTelegramBotName = String.fromEnvironment('ANIMEPLEX_COMMENTS_TELEGRAM_BOT');
+const kCommentsTelegramBotName = 'ZangetsuVerifyBot';
 
 final _gifSearches = <String, (DateTime, List<Map<String, Object?>>)>{};
 
