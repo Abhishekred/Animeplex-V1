@@ -139,6 +139,15 @@ object PhonePlayerBridge {
                         result.success(false)
                     }
                 }
+                // The filler list can arrive after the player is already open.
+                "setNextEpisodes" -> {
+                    val target = PhonePlayers.active() as? PhonePlayerActivity
+                    val next = call.argument<List<Number>>("nextEpisodes")
+                    val session = call.argument<Number>("sessionId")?.toLong()
+                    val live = target != null && next != null && target.sessionId == session
+                    if (live) target!!.nextEpisodes = IntArray(next!!.size) { next[it].toInt() }
+                    result.success(live)
+                }
                 "showToast" -> {
                     val target = PhonePlayers.active()
                     val session = call.argument<Number>("sessionId")?.toLong()
@@ -154,11 +163,16 @@ object PhonePlayerBridge {
                     val target = PhonePlayers.active()
                     val session = call.argument<Number>("sessionId")?.toLong()
                     val path = call.argument<String>("path")
-                    if (target != null && target.sessionId == session && !path.isNullOrBlank()) {
+                    // A slow translation can finish after the episode changed.
+                    val index = call.argument<Number>("index")?.toInt()
+                    val automatic = call.argument<Boolean>("automatic") ?: false
+                    val stale = index != null && (target as? PhonePlayerActivity)?.acceptsSubtitleFor(index, automatic) == false
+                    if (target != null && target.sessionId == session && !path.isNullOrBlank() && !stale) {
                         target.addLocalSubtitle(
                             path,
                             call.argument<String>("label").orEmpty().ifBlank { "Subtitle" },
                             call.argument<String>("language"),
+                            remember = !automatic,
                         )
                         result.success(true)
                     } else {
@@ -318,6 +332,8 @@ object PhonePlayerBridge {
                 if (mpvScreen) PhoneMpvActivity::class.java else PhonePlayerActivity::class.java)
             i.putExtra(PhonePlayerIntent.EXTRA_AUTO_ENGINE_FALLBACK,
                 call.argument<Boolean>("autoPlayerFallback") ?: false)
+            i.putExtra(PhonePlayerIntent.EXTRA_SERVER_FAIL_TOAST,
+                call.argument<Boolean>("serverFailToast") ?: false)
             i.putExtra(PhonePlayerIntent.EXTRA_ADMIN_CONTROLS_LOCKED,
                 call.argument<Boolean>("adminControlsLocked") ?: false)
             i.putExtra(PhonePlayerIntent.EXTRA_AMBIENT_ENABLED,
@@ -393,6 +409,18 @@ object PhonePlayerBridge {
                 (call.argument<Number>("defaultSpeed") ?: 1.0).toFloat(),
             )
             i.putExtra(PhonePlayerIntent.EXTRA_HOLD_SPEED, call.argument<Boolean>("holdSpeed") ?: true)
+            i.putExtra(PhonePlayerIntent.EXTRA_GESTURE_CONTROLS, call.argument<Boolean>("gestureControls") ?: true)
+            i.putExtra(PhonePlayerIntent.EXTRA_SWIPE_SEEK, call.argument<Boolean>("swipeSeek") ?: true)
+            i.putExtra(PhonePlayerIntent.EXTRA_CLOSE_CONFIRMATION, call.argument<String>("closeConfirmation"))
+            call.argument<Map<String, Any?>>("closeStrings")?.let { strings ->
+                val bundle = android.os.Bundle()
+                for ((k, v) in strings) if (v is String) bundle.putString(k, v)
+                i.putExtra(PhonePlayerIntent.EXTRA_CLOSE_STRINGS, bundle)
+            }
+            i.putExtra(PhonePlayerIntent.EXTRA_SHOW_QUALITY, call.argument<Boolean>("showQuality") ?: false)
+            i.putExtra(PhonePlayerIntent.EXTRA_AUTO_TRANSLATE_TO, call.argument<String>("autoTranslateTo"))
+            call.argument<List<Number>>("nextEpisodes")
+                ?.let { i.putExtra(PhonePlayerIntent.EXTRA_NEXT_EPISODES, IntArray(it.size) { n -> it[n].toInt() }) }
             i.putExtra(
                 PhonePlayerIntent.EXTRA_AUTO_RESUME,
                 call.argument<Boolean>("autoResume") ?: true,
@@ -495,6 +523,14 @@ object PhonePlayerBridge {
             i.putExtra(
                 PhonePlayerIntent.EXTRA_SUB_PREFERENCE,
                 call.argument<String>("subtitlePreference") ?: "",
+            )
+            i.putExtra(
+                PhonePlayerIntent.EXTRA_AUDIO_PREFERENCE,
+                call.argument<String>("audioPreference") ?: "",
+            )
+            i.putExtra(
+                PhonePlayerIntent.EXTRA_PREFERRED_QUALITY,
+                (call.argument<Number>("preferredQuality") ?: QUALITY_AUTO).toInt(),
             )
             i.putExtra(
                 PhonePlayerIntent.EXTRA_SUB_POSITION,
