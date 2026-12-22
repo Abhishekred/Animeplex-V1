@@ -138,7 +138,10 @@ class PhoneMpvActivity : PhonePlayerActivity() {
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                if ((player as? MpvEngine)?.qualitiesKnown == true) applyQualityPreference(tracks)
+                applyAudioPreference(tracks)
                 applySubtitlePreference(tracks)
+                maybeAutoTranslate(tracks)
             }
 
             override fun onCues(cues: List<Cue>) {
@@ -168,7 +171,7 @@ class PhoneMpvActivity : PhonePlayerActivity() {
                     !switching &&
                     currentIndex + 1 < episodeCount
                 ) {
-                    loadEpisode(currentIndex + 1)
+                    loadEpisode(nextIndex())
                 }
             }
 
@@ -193,6 +196,7 @@ class PhoneMpvActivity : PhonePlayerActivity() {
                     ?.setAspectRatio(width.toFloat() / height)
                 updateDockPip()
                 pip.setState(player?.isPlaying == true, width, height)
+                refreshEpisodeLine()
             }
 
             override fun onSeekDone() {

@@ -30,9 +30,11 @@ import '../../core/discord/discord_presence.dart';
 import '../../core/share/share_link.dart';
 import '../../core/models/provider_info.dart';
 import '../../core/models/episode.dart';
-import '../../core/models/episode_title.dart' show episodeNumberInt;
+import '../../core/models/episode_title.dart'
+    show episodeCardName, episodeNumberInt;
 import '../../core/models/video_source.dart';
 import '../../core/playback/mpv_renderer.dart';
+import '../../core/playback/filler_service.dart';
 import '../../core/playback/playback_prefs.dart';
 import 'player_controller.dart' show PlayerCubit;
 import '../../core/torrent/torrent_prefs.dart';
@@ -72,6 +74,7 @@ import 'watch_page_info.dart';
 import 'in_app_mini_player.dart';
 import '../../core/theme/theme_controller.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/performance_prefs.dart';
 import '../detail/cubit/detail_cubit.dart' show seasonOf;
 
 /// True once the native player has put its first frame on screen. The loading
@@ -140,6 +143,8 @@ Map<String, dynamic> phoneWatchPageData({
         'synopsis': row.synopsis,
         'number': row.number,
         'season': seasonOf(ep),
+        'cardNumber': isMovie ? null : ep.number,
+        'cardName': episodeCardName(ep),
         'unavailable': row.unavailableReason,
         'title': header.title,
         'subtitle': header.subtitle,
@@ -197,6 +202,30 @@ String phoneSubtitleMime(String? format, String url) {
   if (u.contains('.srt')) return 'application/x-subrip';
   return 'text/vtt';
 }
+
+/// The saved quality as the phone player takes it: a height, 0 for auto (or
+/// anything unreadable), -1 for highest.
+int phoneQualityHeight(String quality) =>
+    quality == 'highest' ? -1 : resolutionPx(quality) ?? 0;
+
+/// For each episode, the index Next opens when filler is skipped. Null when
+/// skipping is off: Next is then simply the following episode.
+List<int>? phoneNextEpisodes(
+  List<Episode> episodes,
+  Set<int> fillerEps, {
+  required bool skipFiller,
+}) => !skipFiller
+    ? null
+    : [
+        for (var i = 0; i < episodes.length; i++)
+          nextAutoplayIndex(
+                currentIndex: i,
+                episodes: episodes,
+                fillerEps: fillerEps,
+                autoSkipFiller: true,
+              ) ??
+              i + 1,
+      ];
 
 /// The provider's own name, else the quality, else a number — never blank.
 String phoneMirrorLabel(VideoSource src, int i) {
@@ -311,6 +340,13 @@ Map<String, dynamic> phonePlayerArgs({
   bool inAppMiniPlayer = true,
   required double defaultSpeed,
   bool holdSpeed = true,
+  bool gestureControls = true,
+  bool swipeSeek = true,
+  String closeConfirmation = 'direct',
+  Map<String, String>? closeStrings,
+  bool showQuality = false,
+  String autoTranslateTo = '',
+  List<int>? nextEpisodes,
   required Map<String, dynamic> bufferParams,
   required double subtitleScale,
   required int subtitleFgColor,
@@ -319,6 +355,8 @@ Map<String, dynamic> phonePlayerArgs({
   double subtitleOutlineWidth = 2.0,
   required int subtitleEdgeColor,
   required String subtitlePreference,
+  int preferredQuality = 0,
+  String audioPreference = '',
   int subtitlePosition = 95,
   required bool autoResume,
   required bool keepScreenOn,
@@ -329,6 +367,7 @@ Map<String, dynamic> phonePlayerArgs({
   bool isMovie = false,
   bool stremioSubtitles = false,
   bool autoPlayerFallback = false,
+  bool serverFailToast = false,
   bool ambientPlayer = true,
   bool ambientLandscape = false,
   String defaultAspect = 'fit',
@@ -377,6 +416,7 @@ Map<String, dynamic> phonePlayerArgs({
     },
     if (stremioSubtitles) 'stremioSubtitles': true,
     if (autoPlayerFallback) 'autoPlayerFallback': true,
+    if (serverFailToast) 'serverFailToast': true,
     'ambientPlayer': ambientPlayer,
     'ambientLandscape': ambientLandscape,
     'defaultAspect': defaultAspect,
@@ -406,6 +446,13 @@ Map<String, dynamic> phonePlayerArgs({
     'diskCacheGb': diskCacheGb.clamp(1, 20),
     'defaultSpeed': defaultSpeed,
     'holdSpeed': holdSpeed,
+    'gestureControls': gestureControls,
+    'swipeSeek': swipeSeek,
+    'closeConfirmation': closeConfirmation,
+    'closeStrings': ?closeStrings,
+    'showQuality': showQuality,
+    'autoTranslateTo': autoTranslateTo,
+    'nextEpisodes': ?nextEpisodes,
     ...bufferParams,
     'autoResume': autoResume,
     'keepScreenOn': keepScreenOn,
@@ -430,6 +477,8 @@ Map<String, dynamic> phonePlayerArgs({
     'subtitleOutlineWidth': subtitleOutlineWidth,
     'subtitleEdgeColor': subtitleEdgeColor,
     'subtitlePreference': subtitlePreference,
+    'preferredQuality': preferredQuality,
+    'audioPreference': audioPreference,
     'subtitlePosition': subtitlePosition.clamp(0, 100),
     'subtitleFontPath': ?subtitleFontPath,
     'cover': ?cover,
@@ -1016,6 +1065,7 @@ class PhoneNativePlayer {
           engineFallback != null &&
           onEngineFallback != null &&
           prefs.autoPlayerFallback,
+      serverFailToast: prefs.serverFailToast,
       ambientPlayer: prefs.ambientPlayer,
       ambientLandscape: prefs.ambientLandscape,
       defaultAspect: prefs.defaultAspect,
@@ -1053,8 +1103,27 @@ class PhoneNativePlayer {
       diskCacheGb: prefs.phoneDiskCacheGb,
       autoPip: prefs.autoPip,
       inAppMiniPlayer: prefs.inAppMiniPlayer,
-      defaultSpeed: prefs.defaultSpeed,
+      defaultSpeed:
+          _titlePref((t, show) => t.speed(_sourceId, show)) ??
+          prefs.defaultSpeed,
       holdSpeed: prefs.holdSpeed,
+      gestureControls: prefs.gestureControls,
+      swipeSeek: prefs.swipeSeek,
+      closeConfirmation: prefs.closeConfirmation,
+      closeStrings: glassL10n == null
+          ? null
+          : {
+              'title': glassL10n.closeVideo,
+              'message': glassL10n.areYouSureYouWantToCloseTheVideo,
+              'close': glassL10n.close,
+              'cancel': glassL10n.cancel,
+              'again': glassL10n.pressBackAgainToExit,
+            },
+      showQuality: prefs.alwaysShowQuality,
+      autoTranslateTo: prefs.autoTranslateSubtitles
+          ? prefs.translateSubtitleTo
+          : '',
+      nextEpisodes: _nextEpisodes(),
       bufferParams: prefs.exoBufferParams,
       subtitleScale: prefs.subtitleScale,
       subtitleFgColor: parseSubtitleHex(
@@ -1071,6 +1140,9 @@ class PhoneNativePlayer {
         prefs.subtitleOutlineColorHex,
       ).toARGB32(),
       subtitlePreference: _resolvedSubtitlePreference(),
+      preferredQuality: phoneQualityHeight(_preferredQuality()),
+      audioPreference:
+          _titlePref((t, show) => t.audioTrack(_sourceId, show)) ?? '',
       subtitlePosition: prefs.subtitlePosition,
       autoResume: prefs.autoResume,
       keepScreenOn: prefs.keepScreenOn,
@@ -1107,6 +1179,7 @@ class PhoneNativePlayer {
               _resume?.get(_sourceId, _showId, ep.id)?.finished ?? false,
           isMovie: _isMovie,
         ),
+        'still': PerformancePrefs.enabled,
         'coverHeaders': _coverHeaders ?? const <String, String>{},
         'canDownload':
             _allowDownloads &&
@@ -1170,8 +1243,39 @@ class PhoneNativePlayer {
     // Entries without a snapshot (anything but Details) enrich once, lazily:
     // the show page is already up, and a changed show or a local file skips.
     unawaited(_pushShowDescription(_sessionId));
+    unawaited(_pushFiller(_sessionId));
     await _closed!.future;
     return true;
+  }
+
+  static List<int>? _nextEpisodes() {
+    final id = _malId;
+    return phoneNextEpisodes(
+      _episodes,
+      (id == null ? null : FillerService.instance.peekCache(id)) ?? const {},
+      skipFiller: !_isMovie && sl<PlaybackPrefs>().autoSkipFiller,
+    );
+  }
+
+  /// The filler list may still be loading at launch: send it once it is in.
+  static Future<void> _pushFiller(int session) async {
+    final id = _malId;
+    if (id == null ||
+        _isMovie ||
+        !sl<PlaybackPrefs>().autoSkipFiller ||
+        FillerService.instance.peekCache(id) != null) {
+      return;
+    }
+    try {
+      final fillers = await FillerService.instance.fillerEpisodes(id);
+      if (fillers.isEmpty || session != _sessionId) return;
+      await _ch.invokeMethod('setNextEpisodes', {
+        'sessionId': session,
+        'nextEpisodes': phoneNextEpisodes(_episodes, fillers, skipFiller: true),
+      });
+    } catch (_) {
+      // Without the list, Next opens the following episode as usual.
+    }
   }
 
   /// One lazy synopsis fetch per session, pushed to the live player only if
@@ -1297,7 +1401,10 @@ class PhoneNativePlayer {
 
   /// Online subtitle search over the native player; the chosen file is handed
   /// back to the player as a new track.
-  static Future<void> _searchSubtitlesOnline(int sessionId) async {
+  static Future<void> _searchSubtitlesOnline(
+    int sessionId, {
+    int? index,
+  }) async {
     final navigator = rootNavigatorKey.currentState;
     if (navigator == null || _subtitleStyleOpen) return;
     _subtitleStyleOpen = true;
@@ -1311,11 +1418,17 @@ class PhoneNativePlayer {
       final title = _showTitle.trim().isNotEmpty
           ? _showTitle.trim()
           : (_scrobbleTitle?.trim() ?? '');
+      final ep = (index != null && index >= 0 && index < _episodes.length)
+          ? _episodes[index]
+          : null;
       await showOnlineSubtitleSheet(
         navigator.context,
         initialQuery: title,
         imdbId: _imdbId,
         tmdbId: _tmdbId,
+        isTv: _tmdbIsTv && ep != null,
+        season: _tmdbIsTv && ep != null ? (seasonOf(ep) ?? 1) : null,
+        episode: _tmdbIsTv ? ep?.number?.toInt() : null,
         onRoute: (route) => _subtitleStyleRoute = route,
         onApply: (path) async {
           if (sessionId != _sessionId) return;
@@ -1347,7 +1460,11 @@ class PhoneNativePlayer {
 
   /// Asks for a language over the native player, then translates [url] in the
   /// background and hands the result back as a new track.
-  static Future<void> _translateSubtitle(int sessionId, String url) async {
+  static Future<void> _translateSubtitle(
+    int sessionId,
+    String url,
+    int? index,
+  ) async {
     final navigator = rootNavigatorKey.currentState;
     if (navigator == null || _subtitleStyleOpen) return;
     _subtitleStyleOpen = true;
@@ -1371,7 +1488,7 @@ class PhoneNativePlayer {
     }
     if (iso == null || sessionId != _sessionId) return;
     unawaited(sl<PlaybackPrefs>().setTranslateSubtitleTo(iso));
-    unawaited(_runTranslation(sessionId, url, iso));
+    unawaited(_runTranslation(sessionId, url, iso, index: index));
   }
 
   /// The text of a subtitle the native player is showing: a cached file, or a
@@ -1415,8 +1532,10 @@ class PhoneNativePlayer {
   static Future<void> _runTranslation(
     int sessionId,
     String url,
-    String iso,
-  ) async {
+    String iso, {
+    int? index,
+    bool automatic = false,
+  }) async {
     final String content;
     try {
       content = await _readSubtitleText(url);
@@ -1436,6 +1555,7 @@ class PhoneNativePlayer {
         iso,
         onProgress: (p) {
           final tenth = (p * 10).floor();
+          if (automatic) return; // nobody asked, so no running commentary
           if (tenth != lastTenth && tenth > 0 && tenth < 10) {
             lastTenth = tenth;
             unawaited(_toastNative(sessionId, 'Translating… ${tenth * 10}%'));
@@ -1444,14 +1564,19 @@ class PhoneNativePlayer {
       );
       if (sessionId != _sessionId) return;
       final dir = await getTemporaryDirectory();
-      final out = File('${dir.path}/translated_${iso}_$sessionId.srt');
+      final out = File(
+        '${dir.path}/translated_${iso}_${sessionId}_${index ?? 0}.srt',
+      );
       await out.writeAsString(srt, flush: true);
-      await _ch.invokeMethod('addLocalSubtitle', {
+      final added = await _ch.invokeMethod<bool>('addLocalSubtitle', {
         'sessionId': sessionId,
+        'index': ?index,
+        'automatic': automatic,
         'path': out.path,
         'label': 'Translated (${languageByPref(iso)?.name ?? iso})',
         'language': iso,
       });
+      if (added == false) return; // the episode changed meanwhile
       await _toastNative(sessionId, 'Subtitles translated');
     } catch (e) {
       debugPrint(
@@ -1618,7 +1743,31 @@ class PhoneNativePlayer {
             subtitleUrl.isEmpty) {
           return null;
         }
-        await _translateSubtitle(_sessionId, subtitleUrl);
+        await _translateSubtitle(
+          _sessionId,
+          subtitleUrl,
+          (translateArgs?['index'] as num?)?.toInt(),
+        );
+        return null;
+      case 'autoTranslateSubtitle':
+        final autoArgs = _callArgs(call);
+        final autoUrl = autoArgs?['url'] as String?;
+        final to = autoArgs?['to'] as String?;
+        if (_closed?.isCompleted != false ||
+            autoArgs?['sessionId'] != _sessionId ||
+            autoUrl == null ||
+            to == null) {
+          return null;
+        }
+        unawaited(
+          _runTranslation(
+            _sessionId,
+            autoUrl,
+            to,
+            index: (autoArgs?['index'] as num?)?.toInt(),
+            automatic: true,
+          ),
+        );
         return null;
       case 'openOnlineSubtitles':
         final onlineArgs = _callArgs(call);
@@ -1626,7 +1775,10 @@ class PhoneNativePlayer {
             onlineArgs?['sessionId'] != _sessionId) {
           return null;
         }
-        await _searchSubtitlesOnline(_sessionId);
+        await _searchSubtitlesOnline(
+          _sessionId,
+          index: (onlineArgs?['index'] as num?)?.toInt(),
+        );
         return null;
       case 'openSubtitleLanguage':
         final args = _callArgs(call);
@@ -1661,6 +1813,46 @@ class PhoneNativePlayer {
             styledArgs!['value'] as bool,
           );
         }
+        return null;
+      case 'rememberQuality':
+        final args = _callArgs(call);
+        final height = (args?['quality'] as num?)?.toInt();
+        if (_closed?.isCompleted != false ||
+            args?['sessionId'] != _sessionId ||
+            _peek ||
+            IncognitoMode.on ||
+            height == null ||
+            height < 0) {
+          return null;
+        }
+        // Per title, and as the default for new ones, like the built-in player.
+        final label = height == 0 ? 'auto' : '${height}p';
+        final show = _showUrl;
+        if (show != null &&
+            show.isNotEmpty &&
+            sl.isRegistered<TitlePrefsStore>()) {
+          await sl<TitlePrefsStore>().setQuality(_sourceId, show, label);
+        }
+        await sl<PlaybackPrefs>().setDefaultQuality(label);
+        return null;
+      case 'rememberAudio':
+      case 'rememberSpeed':
+        final args = _callArgs(call);
+        if (_closed?.isCompleted != false ||
+            args?['sessionId'] != _sessionId ||
+            _peek ||
+            IncognitoMode.on) {
+          return null;
+        }
+        final audio = args?['choice'] as String?;
+        final speed = (args?['speed'] as num?)?.toDouble();
+        await _titlePref<Future<void>>(
+          (t, show) => call.method == 'rememberAudio'
+              ? (audio == null ? null : t.setAudioTrack(_sourceId, show, audio))
+              : (speed == null || speed <= 0
+                    ? null
+                    : t.setSpeed(_sourceId, show, speed)),
+        );
         return null;
       case 'rememberSubtitle':
         final args = _callArgs(call);
@@ -2528,13 +2720,17 @@ class PhoneNativePlayer {
     );
   }
 
-  static String _preferredQuality() {
-    final url = _showUrl;
-    return (url != null && url.isNotEmpty && sl.isRegistered<TitlePrefsStore>()
-            ? sl<TitlePrefsStore>().quality(_sourceId, url)
-            : null) ??
-        sl<PlaybackPrefs>().defaultQuality;
+  /// What this show has saved, or null when there is no show to look up.
+  static T? _titlePref<T>(T? Function(TitlePrefsStore t, String show) read) {
+    final show = _showUrl;
+    return show != null && show.isNotEmpty && sl.isRegistered<TitlePrefsStore>()
+        ? read(sl<TitlePrefsStore>(), show)
+        : null;
   }
+
+  static String _preferredQuality() =>
+      _titlePref((t, show) => t.quality(_sourceId, show)) ??
+      sl<PlaybackPrefs>().defaultQuality;
 
   static String _resolvedSubtitlePreference() {
     final show = _showUrl;
@@ -2571,7 +2767,7 @@ class PhoneNativePlayer {
       return;
     }
     if (!_prefetchedEpisodes.add((index, _category))) return;
-    final next = _episodes[index + 1];
+    final next = _episodes[_nextEpisodes()?[index] ?? index + 1];
     final session = _sessionId;
     unawaited(
       _resolveSources(next)

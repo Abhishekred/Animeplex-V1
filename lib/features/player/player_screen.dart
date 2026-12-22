@@ -2417,7 +2417,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   // A user-initiated close (back button, system back, cast-panel back). Applies
   // the Settings → Playback → Close confirmation choice: 'direct' never reaches
   // here (PopScope lets it pop straight through); 'confirm' asks first;
-  // 'double_back' (default) needs a second back within 2s.
+  // 'double_back' needs a second back within 2s.
   Future<void> _handleCloseRequest() async {
     // Nothing playing yet — the "Finding…" spinner has no close to confirm.
     // Leaving must be instant, not gated behind double-back/confirm.
@@ -4559,11 +4559,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     final initialQuery = (widget.showTitle?.trim().isNotEmpty ?? false)
         ? widget.showTitle!.trim()
         : (widget.scrobbleTitle?.trim() ?? '');
+    final ep = _c.currentEpisode;
     showOnlineSubtitleSheet(
       context,
       initialQuery: initialQuery,
       imdbId: widget.imdbId,
       tmdbId: widget.tmdbId,
+      isTv: widget.tmdbIsTv,
+      season: widget.tmdbIsTv ? (seasonOf(ep) ?? 1) : null,
+      episode: widget.tmdbIsTv ? ep.number?.toInt() : null,
       onApply: (path) async {
         await _c.setSubtitleFromFile(path);
         _bumpControls();

@@ -428,11 +428,11 @@ class PlaybackPrefs {
 
   /// How closing the player is guarded against accidental exits:
   ///  • 'double_back' = first back shows a "press back again" hint, second back
-  ///    within 2s exits. DEFAULT.
+  ///    within 2s exits.
   ///  • 'confirm'     = an "Are you sure?" dialog before leaving.
-  ///  • 'direct'      = leave immediately (legacy behaviour, no guard).
+  ///  • 'direct'      = leave immediately. DEFAULT.
   String get closeConfirmation =>
-      _box.get('closeConfirmation', defaultValue: 'double_back') as String;
+      _box.get('closeConfirmation', defaultValue: 'direct') as String;
   Future<void> setCloseConfirmation(String value) =>
       _box.put('closeConfirmation', value);
 
@@ -1074,6 +1074,12 @@ class PlaybackPrefs {
     remoteSkipChanges.value++;
   }
 
+  /// Shows a short message when a server fails and the player switches.
+  bool get serverFailToast =>
+      _box.get('serverFailToast', defaultValue: false) as bool;
+  Future<void> setServerFailToast(bool value) =>
+      _box.put('serverFailToast', value);
+
   bool get autoPlayerFallback =>
       _box.get('autoPlayerFallback', defaultValue: false) as bool;
   Future<void> setAutoPlayerFallback(bool value) =>
@@ -1270,6 +1276,11 @@ class PlaybackPrefs {
       _box.get('subtitleApiKey', defaultValue: '') as String;
   Future<void> setSubtitleApiKey(String value) =>
       _box.put('subtitleApiKey', value);
+
+  /// The user's own SubDL API key (subdl.com → API). Empty by default: the app's
+  /// built-in key is used instead. A personal key gets its own daily search quota.
+  String get subDlApiKey => _box.get('subDlApiKey', defaultValue: '') as String;
+  Future<void> setSubDlApiKey(String value) => _box.put('subDlApiKey', value);
 
   /// Vertical subtitle position (0 = top, 100 = bottom), maps to mpv `sub-pos`.
   /// Default 95 keeps subtitles near the bottom edge.

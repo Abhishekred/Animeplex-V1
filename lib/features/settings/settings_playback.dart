@@ -949,7 +949,11 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
         ),
         (
           label: l.downloads,
-          ids: const ['opensubtitlesAPIKey', 'autoDownloadSubtitles'],
+          ids: const [
+            'opensubtitlesAPIKey',
+            'subdlAPIKey',
+            'autoDownloadSubtitles',
+          ],
           id: 'downloads',
         ),
       ]),
@@ -959,6 +963,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
           ids: const [
             'defaultPlayer',
             'autoPlayerFallback',
+            'serverFailToast',
             'videoDecoder',
             'videoRenderer',
           ],
@@ -1140,6 +1145,19 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 value: _prefs.autoPlayerFallback,
                 onChanged: (value) async {
                   await _prefs.setAutoPlayerFallback(value);
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+            SettingsAnchoredRow(
+              id: 'serverFailToast',
+              child: _toggleRow(
+                icon: Icons.notifications_active_outlined,
+                title: context.l10n.serverFailToast,
+                subtitle: context.l10n.serverFailToastDescription,
+                value: _prefs.serverFailToast,
+                onChanged: (value) async {
+                  await _prefs.setServerFailToast(value);
                   if (mounted) setState(() {});
                 },
               ),
@@ -1831,6 +1849,17 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
             ),
           ),
           SettingsAnchoredRow(
+            id: 'subdlAPIKey',
+            child: SettingsTile(
+              icon: Icons.vpn_key_outlined,
+              title: 'SubDL API key',
+              subtitle: _prefs.subDlApiKey.trim().isEmpty
+                  ? 'Required for SubDL search in the player'
+                  : 'Key saved — SubDL search enabled',
+              onTap: _editSubDlApiKey,
+            ),
+          ),
+          SettingsAnchoredRow(
             id: 'subtitleLanguage',
             child: SettingsTile(
               icon: Icons.language_outlined,
@@ -1939,6 +1968,23 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     );
     if (key == null) return; // dismissed
     await _prefs.setSubtitleApiKey(key.trim());
+    if (mounted) setState(() {});
+  }
+
+  /// Optional own SubDL key (subdl.com → API). Empty = the app's built-in key.
+  Future<void> _editSubDlApiKey() async {
+    final key = await showDialog<String>(
+      context: context,
+      builder: (_) => _ApiKeyDialog(
+        initial: _prefs.subDlApiKey,
+        title: 'SubDL API key',
+        help:
+            'A free key from subdl.com (API). Needed to search SubDL in the '
+            'player.',
+      ),
+    );
+    if (key == null) return; // dismissed
+    await _prefs.setSubDlApiKey(key.trim());
     if (mounted) setState(() {});
   }
 }

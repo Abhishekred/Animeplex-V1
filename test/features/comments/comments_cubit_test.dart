@@ -19,10 +19,11 @@ Comment make(
   bool mine = false,
   ReplyTarget? replyTo,
   CommentBadge? badge,
+  String subject = 'mal:1:ep:1',
 }) => Comment(
   id: id,
   parentId: parent,
-  subjectKey: 'mal:1:ep:1',
+  subjectKey: subject,
   body: 'comment $id',
   author: const CommentAuthor(name: 'ren'),
   createdAt: DateTime(2026),
@@ -135,6 +136,12 @@ class FakeApi implements CommentsApi {
   @override
   Future<CommentProfile> profile(int id) async =>
       const CommentProfile(author: CommentAuthor(name: 'ren'));
+
+  /// What `get` answers (null: the comment is not shown any more).
+  ({Comment comment, Comment top})? found;
+  @override
+  Future<({Comment comment, Comment top})?> get(int id) async =>
+      _go('get', () => found);
 }
 
 void main() {
@@ -173,6 +180,112 @@ void main() {
     expect(api.calls, isNot(contains('vote')));
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('a notification opens the exact reply on its own screen', (
+    tester,
+  ) async {
+    final reply = make(2, parent: 1);
+    final api = FakeApi(page: CommentsPage(items: [make(1, replies: 1)]))
+      ..replies = [reply]
+      ..found = (comment: reply, top: make(1, replies: 1));
+    final account = CommentsAccountCubit(api);
+    sl.registerSingleton<CommentsApi>(api);
+    sl.registerSingleton<CommentsAccountCubit>(account);
+    addTearDown(() async {
+      await sl.unregister<CommentsApi>();
+      await sl.unregister<CommentsAccountCubit>();
+      await account.close();
+    });
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: CommentsTab(
+            target: CommentTarget(type: ProviderType.anime, malId: 1),
+            episodes: [(number: 1, season: null)],
+            profileId: 'default',
+            isKids: false,
+            signedIn: true,
+            focusCommentId: 2,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text("ren's thread"), findsOneWidget);
+    expect(find.text('comment 1'), findsWidgets);
+    expect(find.text('comment 2'), findsOneWidget);
+    expect(api.calls, containsAllInOrder(['get', 'list:top:1:false']));
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('a comment of another episode switches the tab to it first', (
+    tester,
+  ) async {
+    final reply = make(2, parent: 1, subject: 'mal:1:ep:2');
+    final api = FakeApi(page: CommentsPage(items: [make(1, replies: 1)]))
+      ..replies = [reply]
+      ..found = (
+        comment: reply,
+        top: make(1, replies: 1, subject: 'mal:1:ep:2'),
+      );
+    final account = CommentsAccountCubit(api);
+    sl.registerSingleton<CommentsApi>(api);
+    sl.registerSingleton<CommentsAccountCubit>(account);
+    addTearDown(() async {
+      await sl.unregister<CommentsApi>();
+      await sl.unregister<CommentsAccountCubit>();
+      await account.close();
+    });
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: CommentsTab(
+            target: CommentTarget(type: ProviderType.anime, malId: 1),
+            episodes: [(number: 1, season: null), (number: 2, season: null)],
+            profileId: 'default',
+            isKids: false,
+            signedIn: true,
+            focusCommentId: 2,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text("ren's thread"), findsOneWidget);
+    expect(find.text('comment 2'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('a comment that is gone opens nothing extra', (tester) async {
+    final api = FakeApi(page: CommentsPage(items: [make(1)]));
+    final account = CommentsAccountCubit(api);
+    sl.registerSingleton<CommentsApi>(api);
+    sl.registerSingleton<CommentsAccountCubit>(account);
+    addTearDown(() async {
+      await sl.unregister<CommentsApi>();
+      await sl.unregister<CommentsAccountCubit>();
+      await account.close();
+    });
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: CommentsTab(
+            target: CommentTarget(type: ProviderType.anime, malId: 1),
+            episodes: [(number: 1, season: null)],
+            profileId: 'default',
+            isKids: false,
+            signedIn: true,
+            focusCommentId: 9,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text("ren's thread"), findsNothing);
+    expect(find.text('comment 1'), findsOneWidget);
   });
 
   group('thread', () {
@@ -312,6 +425,60 @@ void main() {
         expect(api.calls, hasLength(calls));
       },
     );
+
+    test(
+      'focus fetches the comment with its thread and loads the replies',
+      () async {
+        final api = FakeApi(page: CommentsPage(items: [make(1, replies: 2)]))
+          ..replies = [make(2, parent: 1), make(3, parent: 1)];
+        api.found = (comment: make(3, parent: 1), top: make(1, replies: 2));
+        final c = CommentsThreadCubit(api, 'mal:1:ep:1');
+        await c.load();
+        api.calls.clear();
+        final got = await c.focus(3);
+        expect(got!.comment.id, 3);
+        expect(c.state.replies[1]!.map((r) => r.id), [2, 3]);
+        expect(api.calls, ['get', 'list:top:1:false']);
+      },
+    );
+
+    test('focus gives up on a very long thread after a few pages', () async {
+      final api = FakeApi(page: CommentsPage(items: [make(1, replies: 90)]))
+        ..replies = [make(2, parent: 1)]
+        ..replyNext = {'id': 2};
+      api.found = (comment: make(99, parent: 1), top: make(1, replies: 90));
+      final c = CommentsThreadCubit(api, 'mal:1:ep:1');
+      await c.load();
+      api.calls.clear();
+      expect(await c.focus(99), isNotNull);
+      expect(api.calls.where((x) => x.startsWith('list')), hasLength(7));
+    });
+
+    test(
+      'focus hands back a comment of another episode and loads nothing',
+      () async {
+        final api = FakeApi(page: CommentsPage(items: [make(1)]));
+        api.found = (
+          comment: make(7, subject: 'mal:1:ep:9'),
+          top: make(7, subject: 'mal:1:ep:9'),
+        );
+        final c = CommentsThreadCubit(api, 'mal:1:ep:1');
+        await c.load();
+        api.calls.clear();
+        final got = await c.focus(7);
+        expect(got!.comment.subjectKey, 'mal:1:ep:9');
+        expect(api.calls, ['get']);
+      },
+    );
+
+    test('focus gives null for a comment that is not shown', () async {
+      final api = FakeApi(page: CommentsPage(items: [make(1)]));
+      final c = CommentsThreadCubit(api, 'mal:1:ep:1');
+      await c.load();
+      expect(await c.focus(5), isNull);
+      api.failNext = const CommentsException('NETWORK');
+      expect(await c.focus(5), isNull);
+    });
 
     test('delete drops a comment, block reloads the thread', () async {
       final api = FakeApi(page: CommentsPage(items: [make(1), make(2)]));

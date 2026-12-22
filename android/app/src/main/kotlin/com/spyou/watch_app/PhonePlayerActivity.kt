@@ -12,6 +12,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.graphics.Color
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -97,6 +98,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
 
     internal lateinit var loadingOverlay: View
     internal lateinit var loadingBackdrop: android.widget.ImageView
+    internal lateinit var episodeCard: EpisodeCardView
     internal lateinit var loadingEpisode: android.widget.TextView
     internal lateinit var loadingStatus: android.widget.TextView
     internal var loadingSpeed: android.widget.TextView? = null
@@ -110,7 +112,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
     internal val speedTick = object : Runnable {
         override fun run() {
             val view = loadingSpeed
-            if (view != null && loadingOverlay.visibility == View.VISIBLE) {
+            if (view != null && loadingUp()) {
                 val rx = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid())
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (rx != android.net.TrafficStats.UNSUPPORTED.toLong() && lastRxBytes >= 0 && now > lastRxAt) {
@@ -119,11 +121,13 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
                         view.text = if (perSec >= 1024 * 1024) "%.1f MB/s".format(perSec / (1024 * 1024))
                         else "${(perSec / 1024).toInt()} KB/s"
                         view.visibility = View.VISIBLE
+                        episodeCard.speed = view.text.toString()
                         speedSeenAt = now
                     } else if (now - speedSeenAt > SPEED_HOLD_MS) {
                         // Invisible, not gone: the slot stays so nothing shifts. A short
                         // dip keeps the last value rather than blinking.
                         view.visibility = View.INVISIBLE
+                        episodeCard.speed = ""
                     }
                 }
                 lastRxBytes = rx
@@ -207,7 +211,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
     // (accumulating, with a transient label); horizontal swipe scrubs with a
     // time bubble; vertical swipe left/right adjusts brightness/volume with a
     // Netflix-style HUD; pinch zooms the TextureView (1–4x, pans when zoomed).
-    internal var gestureMode = 0 // 0 idle, 1 horizontal scrub, 2 vertical slide, 3 rotate
+    internal var gestureMode = 0 // 0 idle, 1 horizontal scrub, 2 vertical slide, 3 rotate, 4 turned off
     internal var singleFingerRotation = false
     internal var rotationDownX = 0f
     internal var rotationDownY = 0f
@@ -573,6 +577,21 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
     internal var subtitleTypeface: android.graphics.Typeface? = null
     internal var subtitleStyleDialog: android.app.Dialog? = null
     internal var subtitlePreferenceApplied = false
+    internal var preferredQuality = QUALITY_AUTO
+    internal var nextEpisodes: IntArray? = null
+
+    /** The episode's own line, without the quality that may be shown after it. */
+    internal var episodeLine = ""
+        set(value) { field = value; refreshEpisodeLine() }
+    private var autoTranslateTried = false
+    private var lastCloseRequest = 0L
+    private var closeDialog: android.app.AlertDialog? = null
+
+    /** The episode Next and autoplay open: the one after this, or past the filler. */
+    internal fun nextIndex(): Int = nextEpisodes?.getOrNull(currentIndex) ?: (currentIndex + 1)
+    internal var qualityPreferenceApplied = false
+    internal var audioPreference = ""
+    private var audioTried: TrackSelectionOverride? = null
     internal var pendingAddonSubtitleId: String? = null
     internal var currentSourceFactory: DefaultMediaSourceFactory? = null
     internal var playbackDiskCache: androidx.media3.datasource.cache.Cache? = null
@@ -745,15 +764,32 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
             intent.getStringExtra(PhonePlayerIntent.EXTRA_TITLE) ?: ""
         loadingEpisode.text = intent.getStringExtra(PhonePlayerIntent.EXTRA_EP_LABEL) ?: ""
         loadingTitlePulse = findViewById(R.id.loading_title_pulse)
-        fitLoadingMark(loadingOverlay)
-        loadingTitlePulse.startPulse()
+        // The episode card covers the loader here; the loader itself is only seen
+        // when a video fails, for its message and buttons.
+        loadingTitlePulse.visibility = View.GONE
+        episodeCard = EpisodeCardView(this).apply {
+            still = PhonePlayerBridge.watchDataFor(intent.getLongExtra(PhonePlayerIntent.EXTRA_SESSION, 0L))["still"] == true
+            behindControls = { controls.visibility == View.VISIBLE && !controlsHiding }
+            onRevealed = {
+                if (everPlayed) {
+                    handler.removeCallbacks(hideRunnable)
+                    controlsHiding = false
+                    controls.animate().cancel()
+                    controls.visibility = View.GONE
+                    loading.visibility = View.GONE
+                }
+            }
+        }
+        stage.addView(episodeCard, stage.indexOfChild(findViewById(R.id.controls)), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
         val artworkHeaders = PhonePlayerIntent.headersFromArray(
             intent.getStringArrayExtra("loadingArtworkHeaders"),
         ).orEmpty()
         loadingBackdrop.loadPlaybackArtwork(
             intent.getStringExtra("loadingArtwork"),
             artworkHeaders,
-        )
+        ) { episodeCard.setArtwork(loadingBackdrop.drawable) }
         controls = findViewById(R.id.controls)
         // No horizontal cutout inset on the controls, same as the mpv player.
         // The camera sits mid-edge, well clear of the top and bottom bars, and
@@ -775,8 +811,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         isMovie = intent.getBooleanExtra(PhonePlayerIntent.EXTRA_IS_MOVIE, false)
 
         titleText.text = intent.getStringExtra(PhonePlayerIntent.EXTRA_TITLE) ?: ""
-        episodeText.text = if (isMovie) "" else (intent.getStringExtra(PhonePlayerIntent.EXTRA_EP_LABEL) ?: "")
-        episodeText.visibility = if (isMovie) View.GONE else View.VISIBLE
+        episodeLine = if (isMovie) "" else (intent.getStringExtra(PhonePlayerIntent.EXTRA_EP_LABEL) ?: "")
         currentIndex = intent.getIntExtra(PhonePlayerIntent.EXTRA_START_INDEX, 0)
         loadedEpisodeIndex = currentIndex
         episodeCount = intent.getIntExtra(PhonePlayerIntent.EXTRA_EP_COUNT, 1)
@@ -813,6 +848,9 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         seekMs = (intent.getIntExtra(PhonePlayerIntent.EXTRA_SEEK_SECONDS, 10) * 1000L)
             .coerceAtLeast(1_000L)
         subtitlePreference = intent.getStringExtra(PhonePlayerIntent.EXTRA_SUB_PREFERENCE).orEmpty()
+        nextEpisodes = intent.getIntArrayExtra(PhonePlayerIntent.EXTRA_NEXT_EPISODES)
+        audioPreference = intent.getStringExtra(PhonePlayerIntent.EXTRA_AUDIO_PREFERENCE).orEmpty()
+        preferredQuality = intent.getIntExtra(PhonePlayerIntent.EXTRA_PREFERRED_QUALITY, QUALITY_AUTO)
         subtitleScale = intent.getFloatExtra(PhonePlayerIntent.EXTRA_SUB_SCALE, 1f)
         subtitlePosition = intent.getIntExtra(PhonePlayerIntent.EXTRA_SUB_POSITION, 95)
         subtitleBackground = intent.getIntExtra(
@@ -829,7 +867,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
 
         findViewById<View>(R.id.btn_back).setOnClickListener {
             if (pendingHostFront != null) return@setOnClickListener
-            if (!showWatchPage() && !minimizeWithMorph()) finish()
+            if (!showWatchPage() && !minimizeWithMorph()) requestClose()
         }
         btnPlay.setOnClickListener { togglePlay() }
         findViewById<View>(R.id.btn_previous).setOnClickListener {
@@ -971,7 +1009,8 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
             // first resolve happens over the channel, like an episode switch.
             loadEpisode(currentIndex)
         } else {
-            setLoadingStatus(getString(R.string.phone_player_status_starting))
+            episodeCard.start(cardInfo(currentIndex), solid = true)
+            setLoadingStatus(startingStatus(intent.getLongExtra(PhonePlayerIntent.EXTRA_POSITION, 0L)))
             loadStream(
                 url = url,
                 headers = PhonePlayerIntent.headersFromArray(
@@ -1057,7 +1096,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
                     !switching &&
                     currentIndex + 1 < episodeCount
                 ) {
-                    loadEpisode(currentIndex + 1)
+                    loadEpisode(nextIndex())
                 }
             }
 
@@ -1083,6 +1122,8 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
                         }
                     glassBackdrop.refresh()
                 }
+                applyQualityPreference(tracks)
+                applyAudioPreference(tracks)
                 val pending = pendingAddonSubtitleId
                 if (pending != null) {
                     for (group in tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }) {
@@ -1097,6 +1138,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
                     return
                 }
                 applySubtitlePreference(tracks)
+                maybeAutoTranslate(tracks)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -1144,6 +1186,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 updateDockPip()
                 pip.setState(player?.isPlaying == true, videoSize.width, videoSize.height)
+                refreshEpisodeLine()
             }
         })
 
@@ -1152,9 +1195,23 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
 
     internal fun setLoadingStatus(text: String) {
         loadingStatus.text = text
+        episodeCard.status = text
     }
 
-    internal fun showLoading(episodeLabel: String?) {
+    /** The loader or the episode card is up. */
+    internal fun loadingUp() = loadingOverlay.visibility == View.VISIBLE || episodeCard.isActive
+
+    internal fun startingStatus(positionMs: Long): String =
+        if (positionMs >= 10_000L) getString(R.string.phone_player_card_resuming, fmt(positionMs))
+        else getString(R.string.phone_player_status_starting)
+
+    internal fun cardInfo(index: Int) = EpisodeCardView.info(
+        this, intent.getStringExtra(PhonePlayerIntent.EXTRA_TITLE).orEmpty(), isMovie,
+        PhonePlayerBridge.watchDataFor(intent.getLongExtra(PhonePlayerIntent.EXTRA_SESSION, 0L))["episodes"],
+        index, episodeLabels.getOrNull(index),
+    )
+
+    internal fun showLoading(index: Int) {
         if (glassStyle) glassBackdrop.stop()
         handler.removeCallbacks(resolveTimeout)
         // The control chrome duplicates the loading title and reads through the
@@ -1164,17 +1221,14 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         controls.animate().cancel()
         controls.visibility = View.GONE
         loadingOverlay.visibility = View.VISIBLE
-        // Every time the loader shows (first episode, a switch, a retry) the mark
-        // plays from the start; hideLoading() stops it wherever it was.
-        loadingTitlePulse.visibility = View.VISIBLE
-        loadingTitlePulse.startPulse()
+        episodeCard.start(cardInfo(index), solid = true)
         loadingActions.visibility = View.GONE
         // An error hides the speed line outright; give its slot back so the first
         // reading after a retry doesn't make the layout jump.
         loadingSpeed?.visibility = View.INVISIBLE
         setLoadErrorHeading(false)
         loadingStatus.visibility = View.VISIBLE
-        loadingEpisode.text = episodeLabel ?: episodeText.text
+        loadingEpisode.text = episodeLabels.getOrNull(index) ?: episodeLine
         setLoadingStatus(getString(R.string.phone_player_status_finding))
         setBuffering(false)
     }
@@ -1184,7 +1238,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
     internal fun setBuffering(visible: Boolean) {
         val busy = visible || (isPortraitCard() && !playbackStarted && loadingActions.visibility != View.VISIBLE)
         loading.visibility =
-            if (busy && loadingOverlay.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+            if (busy && loadingOverlay.visibility != View.VISIBLE && !episodeCard.isUp) View.VISIBLE else View.GONE
         btnPlay.visibility = if (busy) View.INVISIBLE else View.VISIBLE
     }
 
@@ -1193,7 +1247,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         handler.removeCallbacks(startTimeout)
         loadingOverlay.visibility = View.GONE
         loadingSpeed?.visibility = View.GONE
-        loadingTitlePulse.stopPulse()
+        episodeCard.leave()
         setBuffering(false)
         everPlayed = true
     }
@@ -1208,8 +1262,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         loadingActions.visibility = View.VISIBLE
         setLoadErrorHeading(true)
         loadingSpeed?.visibility = View.GONE
-        loadingTitlePulse.stopPulse()
-        loadingTitlePulse.visibility = View.GONE
+        episodeCard.dismiss()
         setBuffering(false)
     }
 
@@ -1669,7 +1722,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         ) {
             return
         }
-        if (triggerMs != null && posMs >= triggerMs) startNextUpCountdown(currentIndex + 1)
+        if (triggerMs != null && posMs >= triggerMs) startNextUpCountdown(nextIndex())
     }
 
     /**
@@ -1678,7 +1731,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
      * already counting does nothing; a card the credits opened plays at once.
      */
     internal fun onNextTapped() {
-        val target = currentIndex + 1
+        val target = nextIndex()
         if (nextUpVisible) {
             if (!nextUpManual) loadEpisode(target)
             return
@@ -1752,7 +1805,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
     /** Same switch as the end-of-episode autoplay: ask for the episode and play it. */
     internal fun advanceFromNextUp(target: Int) {
         hideNextUpCard()
-        if (target == currentIndex + 1) loadEpisode(target)
+        if (target > currentIndex) loadEpisode(target)
     }
 
     internal fun dismissNextUp(keepDismissed: Boolean = true) {
@@ -1932,7 +1985,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
                 if (mini) View.GONE else View.VISIBLE
         }
         controls.findViewById<View>(R.id.episode_label)?.visibility =
-            if (mini || isMovie) View.GONE else View.VISIBLE
+            if (mini || (isMovie && qualityLabel().isEmpty())) View.GONE else View.VISIBLE
         if (!glassHudActive) {
             controls.findViewById<View>(R.id.fullscreen_top_actions)?.visibility =
                 if (mini) View.GONE else View.VISIBLE
@@ -2279,7 +2332,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
             typeface = android.graphics.Typeface.DEFAULT
             setTextColor(0xEBFFFFFF.toInt())
             text = glassEpisodeCaption()
-            visibility = if (isMovie || text.isEmpty()) View.GONE else View.VISIBLE
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
             titleArea.addView(this, glassRowParams().apply { topMargin = dp(4) })
         }
         header.addView(titleArea, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -2490,15 +2543,37 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         glassBackdrop.refresh()
     }
 
-    internal fun glassEpisodeCaption() =
+    internal fun glassEpisodeCaption() = withQuality(
         intent.getStringArrayExtra(PhonePlayerIntent.EXTRA_GLASS_EPISODE_LABELS)
             ?.getOrNull(currentIndex)?.takeIf(String::isNotBlank)
-            ?: episodeText.text.toString()
+            ?: episodeLine,
+    )
+
+    /** The size being played right now ("1080p"), when Show quality label is on. */
+    internal fun qualityLabel(): String {
+        if (!intent.getBooleanExtra(PhonePlayerIntent.EXTRA_SHOW_QUALITY, false)) return ""
+        val size = player?.videoSize ?: return ""
+        val quality = VideoRung(size.width, size.height, 0).quality
+        return if (quality > 0) "${quality}p" else ""
+    }
+
+    private fun withQuality(line: String) =
+        listOf(if (isMovie) "" else line, qualityLabel()).filter { it.isNotEmpty() }.joinToString(" · ")
+
+    /** Redraws the line under the title. The quality is only known once the video has a size. */
+    internal fun refreshEpisodeLine() {
+        episodeText.text = withQuality(episodeLine)
+        episodeText.visibility = if ((isMovie && episodeText.text.isEmpty()) || isPortraitCard()) View.GONE else View.VISIBLE
+        glassEpisode?.apply {
+            text = glassEpisodeCaption()
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        }
+    }
 
     internal fun updateGlassMetadata(p: VideoEngine) {
         glassEpisode?.apply {
             text = glassEpisodeCaption()
-            visibility = if (isMovie || text.isEmpty()) View.GONE else View.VISIBLE
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
         }
         val endsAt = glassEndsAt ?: return
         val rate = p.playbackParameters.speed
@@ -2922,7 +2997,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         val panel = watchPanel ?: return
         val row = panel.row(currentIndex)
         PhoneWatchMotion.text(panel.header.findViewById(R.id.watch_title), row?.title?.ifBlank { null } ?: titleText.text)
-        PhoneWatchMotion.text(panel.header.findViewById(R.id.watch_episode_label), row?.subtitle?.ifBlank { null } ?: episodeText.text)
+        PhoneWatchMotion.text(panel.header.findViewById(R.id.watch_episode_label), row?.subtitle?.ifBlank { null } ?: episodeLine)
         val description = row?.description?.ifBlank { null } ?: pendingDesc.orEmpty()
         panel.header.findViewById<View>(R.id.watch_description_card).visibility = if (description.isEmpty()) View.GONE else View.VISIBLE
         PhoneWatchMotion.text(panel.header.findViewById(R.id.watch_description), description)
@@ -3223,6 +3298,9 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         updateSegmentButton(null)
         playbackStarted = false
         subtitlePreferenceApplied = false
+        autoTranslateTried = false
+        qualityPreferenceApplied = false
+        audioTried = null
         pendingAddonSubtitleId = null
         currentUrl = url
         seekPreview.setSource(url, headers)
@@ -3283,16 +3361,24 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         handler.removeCallbacks(startTimeout)
         switching = true
         if (!everPlayed) {
-            showLoading(episodeLabels.getOrNull(index))
+            showLoading(index)
         } else {
             // Miniplayer-contained switch (MPV watch-page parity): the page and
             // chrome stay up with the new episode's header while the source
             // resolves — no fullscreen backdrop. The index moves first so a
             // retry/failover during the switch targets the new episode
             // (progress for the old one was already saved above).
+            val previous = cardInfo(currentIndex).number
             currentIndex = index
-            episodeText.text = episodeLabels.getOrNull(index) ?: ""
-            loadingEpisode.text = episodeText.text
+            episodeLine = episodeLabels.getOrNull(index) ?: ""
+            loadingEpisode.text = episodeLine
+            // Retrying after a failed switch: its message and buttons go away.
+            loadingOverlay.visibility = View.GONE
+            loadingActions.visibility = View.GONE
+            if (!docked && !isInPictureInPictureMode) {
+                setLoadingStatus(getString(R.string.phone_player_status_finding))
+                episodeCard.start(cardInfo(index), from = previous, solid = false)
+            }
             updateEpisodeNavigation()
             refreshWatchInfo()
             bumpControls()
@@ -3343,9 +3429,9 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         if (url.isNullOrEmpty()) { failSwitch(); return }
         handler.removeCallbacks(resolveTimeout)
         currentIndex = index
-        episodeText.text = m["episodeLabel"] as? String ?: episodeLabels.getOrNull(index) ?: ""
-        loadingEpisode.text = episodeText.text
-        setLoadingStatus(getString(R.string.phone_player_status_starting))
+        episodeLine = m["episodeLabel"] as? String ?: episodeLabels.getOrNull(index) ?: ""
+        loadingEpisode.text = episodeLine
+        setLoadingStatus(startingStatus((m["positionMs"] as? Number)?.toLong() ?: 0L))
         updateEpisodeNavigation()
         loadStream(
             url = url,
@@ -3475,7 +3561,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         if (failoverInFlight) return
         val ch = PhonePlayerBridge.channel ?: run { finish(); return }
         failoverInFlight = true
-        if (loadingOverlay.visibility == View.VISIBLE) {
+        if (loadingUp()) {
             setLoadingStatus(getString(R.string.phone_player_status_retrying))
         } else {
             setBuffering(true)
@@ -3509,6 +3595,14 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
                     } else if (next == null) {
                         failoverFailed()
                     } else {
+                        val name = (next["label"] as? String).orEmpty().trim()
+                            .ifEmpty { (next["quality"] as? String).orEmpty().trim() }
+                            .ifEmpty { getString(R.string.phone_player_another_server) }
+                        hopToast(getString(
+                            if (forbidden) R.string.phone_player_source_blocked_next
+                            else R.string.phone_player_source_failed_next,
+                            name,
+                        ))
                         playMirror(next, position, generation)
                     }
                 }
@@ -3531,7 +3625,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
     internal fun failoverFailed() {
         failoverInFlight = false
         if (playbackStarted) {
-            toast("All sources failed")
+            toast(getString(R.string.phone_player_all_sources_failed))
             finish()
         } else {
             failSwitch(getString(R.string.phone_player_error_load))
@@ -3550,10 +3644,41 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
 
     /** Dart reporting progress (translation) on the player's own screen. */
     override fun setStatus(text: String) = runOnUiThread {
-        if (uiAlive() && loadingOverlay.visibility == View.VISIBLE) setLoadingStatus(text)
+        if (uiAlive() && loadingUp()) setLoadingStatus(text)
     }
 
     override fun showToast(message: String) = runOnUiThread { toast(message) }
+
+    private var hopToastView: TextView? = null
+
+    /** Dark pill at the top, like the Flutter player's status toast. */
+    internal fun hopToast(message: String) {
+        if (!uiAlive() || !intent.getBooleanExtra(PhonePlayerIntent.EXTRA_SERVER_FAIL_TOAST, false)) return
+        val root = findViewById<ViewGroup>(android.R.id.content) ?: return
+        hopToastView?.let { root.removeView(it) }
+        val pill = TextView(this).apply {
+            text = message
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            maxLines = 2
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xCC000000.toInt())
+                cornerRadius = dpF(20f)
+            }
+            isClickable = false
+        }
+        val lp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        ).apply { topMargin = dp(56); marginStart = dp(24); marginEnd = dp(24) }
+        root.addView(pill, lp)
+        hopToastView = pill
+        handler.postDelayed({
+            if (hopToastView === pill) hopToastView = null
+            (pill.parent as? ViewGroup)?.removeView(pill)
+        }, 2500)
+    }
 
     internal fun toast(message: String) {
         android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
@@ -3583,9 +3708,55 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
             drmKid = m["drmKid"] as? String,
             drmKey = m["drmKey"] as? String,
         )
-        if (loadingOverlay.visibility == View.VISIBLE) {
+        if (loadingUp()) {
             setLoadingStatus(getString(R.string.phone_player_status_starting))
         }
+    }
+
+    /** The qualities inside the playing stream that this phone can decode. */
+    private fun videoChoices(tracks: Tracks): List<Pair<TrackSelectionOverride, VideoRung>> =
+        tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { g ->
+            (0 until g.length).filter { g.isTrackSupported(it) }.map { i ->
+                val f = g.getTrackFormat(i)
+                TrackSelectionOverride(g.mediaTrackGroup, i) to VideoRung(f.width, f.height, f.bitrate)
+            }
+        }
+
+    /** Starts each stream on the saved quality, once. Only picks between the qualities
+     *  inside the stream that is already playing, so the server and link never change. */
+    internal fun applyQualityPreference(tracks: Tracks) {
+        if (qualityPreferenceApplied || tracks.groups.none { it.type == C.TRACK_TYPE_VIDEO }) return
+        qualityPreferenceApplied = true
+        val choices = videoChoices(tracks)
+        val index = pickVideoRung(choices.map { it.second }, preferredQuality) ?: return
+        selectVideoTrack(choices[index].first)
+    }
+
+    private fun selectVideoTrack(pick: TrackSelectionOverride?) {
+        val p = player ?: return
+        audioTried = null // another quality can bring its own audio tracks
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+            .apply { if (pick != null) addOverride(pick) }
+            .build()
+    }
+
+    /** Keeps the show's saved audio track playing. Each track is asked for once, so one
+     *  that cannot play is not retried forever. */
+    internal fun applyAudioPreference(tracks: Tracks) {
+        if (audioPreference.isEmpty()) return
+        val p = player ?: return
+        val choices = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { g ->
+            (0 until g.length).filter { g.isTrackSupported(it) }.map { g to it }
+        }
+        val names = choices.map { (g, i) -> g.getTrackFormat(i).let { AudioName(it.language, it.label) } }
+        val playing = choices.indexOfFirst { (g, i) -> g.isTrackSelected(i) }
+        val (group, index) = choices[pickAudio(names, playing, audioPreference) ?: return]
+        val pick = TrackSelectionOverride(group.mediaTrackGroup, index)
+        if (pick == audioTried) return
+        audioTried = pick
+        setAudioTrack(pick)
     }
 
     /** Built from the player's own tracks: by now it knows about embedded
@@ -3672,20 +3843,39 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
             .setChips(labels, checked) { dialog, which ->
                 dialog.dismiss()
                 p.playbackParameters = PlaybackParameters(rates[which])
+                PhonePlayerBridge.channel?.invokeMethod(
+                    "rememberSpeed", mapOf("sessionId" to sessionId, "speed" to rates[which].toDouble()),
+                )
                 bumpControls()
             }
             .setOnDismissListener { bumpControls() }
             .showForPlayer()
     }
 
+    /** The user's pick, remembered for the show. Auto forgets it. */
     internal fun selectAudioTrack(pick: TrackSelectionOverride?) {
+        val key = pick?.let {
+            val f = it.mediaTrackGroup.getFormat(it.trackIndices.first())
+            AudioName(f.language, f.label).key
+        }.orEmpty()
+        audioPreference = key
+        // A track with no language or title has nothing to be remembered by.
+        if (pick == null || key.isNotEmpty()) {
+            PhonePlayerBridge.channel?.invokeMethod(
+                "rememberAudio", mapOf("sessionId" to sessionId, "choice" to key),
+            )
+        }
+        setAudioTrack(pick)
+        bumpControls()
+    }
+
+    private fun setAudioTrack(pick: TrackSelectionOverride?) {
         val p = player ?: return
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
             .apply { if (pick != null) addOverride(pick) }
             .build()
-        bumpControls()
     }
 
     internal fun selectTextTrack(pick: TrackSelectionOverride?) {
@@ -3866,7 +4056,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         val footer = listOfNotNull(
             PhonePlayerSheet.SheetRow("Search online", icon = R.drawable.sheet_ic_search) {
                 if (subtitleStyleDialog?.isShowing != true) {
-                    subtitleStyleDialog = PhonePlayerBridge.openFlutterSheet(this, "openOnlineSubtitles")
+                    subtitleStyleDialog = PhonePlayerBridge.openFlutterSheet(this, "openOnlineSubtitles", mapOf("index" to currentIndex))
                 }
             },
             PhonePlayerSheet.SheetRow("Load from file", icon = R.drawable.sheet_ic_file) { pickSubtitleFile() },
@@ -3931,7 +4121,8 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         p.playWhenReady = playing
     }
 
-    internal fun attachSubtitle(track: MediaItem.SubtitleConfiguration) {
+    /** [remember] saves its language as this show's choice; only for one the user picked. */
+    internal fun attachSubtitle(track: MediaItem.SubtitleConfiguration, remember: Boolean = true) {
         val p = player ?: return
         if (!canAttachSubtitle()) return
         val selected = track.buildUpon()
@@ -3945,7 +4136,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         subtitlePreferenceApplied = true
         pendingAddonSubtitleId = selected.id
         val choice = selected.language
-        if (!choice.isNullOrEmpty()) {
+        if (remember && !choice.isNullOrEmpty()) {
             PhonePlayerBridge.channel?.invokeMethod(
                 "rememberSubtitle",
                 mapOf("sessionId" to sessionId, "choice" to choice),
@@ -4052,13 +4243,44 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         }
         if (subtitleStyleDialog?.isShowing != true) {
             subtitleStyleDialog = PhonePlayerBridge.openFlutterSheet(
-                this, "openTranslateSubtitles", mapOf("url" to target.uri.toString()),
+                this, "openTranslateSubtitles",
+                mapOf("url" to target.uri.toString(), "index" to currentIndex),
             )
         }
     }
 
+    /**
+     * Auto translate subtitles: once per stream, unless subtitles are off or the
+     * stream already has the wanted language. Only separate subtitle files can
+     * be translated, like the Translate button.
+     */
+    internal fun maybeAutoTranslate(tracks: Tracks) {
+        val to = intent.getStringExtra(PhonePlayerIntent.EXTRA_AUTO_TRANSLATE_TO).orEmpty()
+        if (autoTranslateTried || to.isEmpty() || subtitlePreference == "off") return
+        val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        if (text.isEmpty()) return
+        val name = Locale.forLanguageTag(to).getDisplayLanguage(Locale.ENGLISH)
+        fun wanted(language: String?, label: String?) =
+            languageMatches(language, to) || label?.contains(name, ignoreCase = true) == true
+        val files = player?.currentMediaItem?.localConfiguration?.subtitleConfigurations.orEmpty()
+        if (files.any { wanted(it.language, it.label) } ||
+            text.any { g -> (0 until g.length).any { i -> g.getTrackFormat(i).let { wanted(it.language, it.label) } } }
+        ) return
+        // The preferred track may only just have been asked for, so look for it by language first.
+        val source = files.firstOrNull { subtitlePreference.isNotEmpty() && languageMatches(it.language) }
+            ?: activeExternalSubtitle() ?: return
+        autoTranslateTried = true
+        PhonePlayerBridge.channel?.invokeMethod("autoTranslateSubtitle", mapOf(
+            "sessionId" to sessionId, "index" to currentIndex, "url" to source.uri.toString(), "to" to to,
+        ))
+    }
+
+    /** False when a finished translation is for another episode, or subtitles were turned off meanwhile. */
+    internal fun acceptsSubtitleFor(index: Int, automatic: Boolean): Boolean = index == currentIndex && !switching &&
+        !(automatic && player?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true)
+
     /** A subtitle file Dart downloaded (online search): attach it and show it. */
-    override fun addLocalSubtitle(path: String, label: String, language: String?) {
+    override fun addLocalSubtitle(path: String, label: String, language: String?, remember: Boolean) {
         val file = java.io.File(path)
         if (!file.isFile) return
         attachSubtitle(
@@ -4067,6 +4289,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
                 .setLanguage(language?.takeIf { it.isNotBlank() })
                 .setLabel(label)
                 .build(),
+            remember,
         )
     }
 
@@ -4218,11 +4441,19 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
             .setTitle(getString(R.string.phone_player_title_quality))
             .setItems(labels.toTypedArray()) { _, which ->
                 val pick = picks[which]
-                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
-                    .apply { if (pick != null) addOverride(pick) }
-                    .build()
+                selectVideoTrack(pick)
+                qualityPreferenceApplied = true
+                val quality = pick?.let {
+                    val f = it.mediaTrackGroup.getFormat(it.trackIndices.first())
+                    VideoRung(f.width, f.height, f.bitrate).quality
+                } ?: QUALITY_AUTO
+                // Unknown size: play it, but there is nothing to remember it by.
+                if (pick == null || quality > 0) {
+                    preferredQuality = quality
+                    PhonePlayerBridge.channel?.invokeMethod(
+                        "rememberQuality", mapOf("sessionId" to sessionId, "quality" to quality),
+                    )
+                }
                 bumpControls()
             }
             .setOnDismissListener { bumpControls() }
@@ -4555,7 +4786,7 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         }
         val message = listOf(
             titleText.text.toString(),
-            episodeText.text.toString(),
+            episodeLine,
             "${fmt(pos)} / ${fmt(dur)}",
             source,
             "${speed}x",
@@ -4913,13 +5144,14 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
                     val vertical = ady > kotlin.math.max(slop, vHeight() * PhoneGestureMath.VERTICAL_START_FRACTION) &&
                         ady > adx * PhoneGestureMath.DOMINANCE_RATIO
                     if (horizontal || vertical) {
-                        gestureMode = when {
-                            horizontal -> 1
-                            singleFingerRotation &&
+                        gestureMode = PhoneGestureMath.swipeMode(
+                            horizontal = horizontal,
+                            rotates = singleFingerRotation &&
                                 resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-                                downX >= v.width / 3f && downX <= v.width * 2 / 3f -> 3
-                            else -> 2
-                        }
+                                downX >= v.width / 3f && downX <= v.width * 2 / 3f,
+                            seekOn = intent.getBooleanExtra(PhonePlayerIntent.EXTRA_SWIPE_SEEK, true),
+                            slideOn = intent.getBooleanExtra(PhonePlayerIntent.EXTRA_GESTURE_CONTROLS, true),
+                        )
                         if (gestureMode == 1 || gestureMode == 2) {
                             // Count from where the swipe was recognised, not from the
                             // touch-down: the slop travelled to get here would otherwise
@@ -6130,6 +6362,8 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         episodePanel = null
         subtitleStyleDialog?.dismiss()
         subtitleStyleDialog = null
+        closeDialog?.dismiss()
+        closeDialog = null
         pip.unregister()
         watchDownloadSheet?.dismiss()
         watchDownloadSheet = null
@@ -6176,8 +6410,33 @@ open class PhonePlayerActivity : Activity(), PhonePlayerHost {
         if (inAppMiniPlayerEnabled && (showWatchPage() || minimizeWithMorph())) return
         if (controls.visibility == View.VISIBLE) { hideControls(); return }
         if (showWatchPage()) return
-        @Suppress("DEPRECATION")
-        super.onBackPressed()
+        requestClose()
+    }
+
+    /** Leaves the player the way Settings > Close confirmation says. */
+    internal fun requestClose() {
+        // Nothing is playing yet, or it failed: nothing to confirm.
+        if (!playbackStarted || loadingActions.visibility == View.VISIBLE) { finish(); return }
+        val strings = intent.getBundleExtra(PhonePlayerIntent.EXTRA_CLOSE_STRINGS)
+        fun text(key: String, fallback: String) = strings?.getString(key) ?: fallback
+        when (intent.getStringExtra(PhonePlayerIntent.EXTRA_CLOSE_CONFIRMATION)) {
+            "confirm" -> {
+                if (closeDialog?.isShowing == true) return
+                closeDialog = android.app.AlertDialog.Builder(this, R.style.PhonePlayerDialog)
+                    .setTitle(text("title", "Close video?"))
+                    .setMessage(text("message", "Are you sure you want to close the video?"))
+                    .setPositiveButton(text("close", "Close")) { _, _ -> finish() }
+                    .setNegativeButton(text("cancel", "Cancel"), null)
+                    .showForPlayer()
+            }
+            "double_back" -> {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (lastCloseRequest > 0 && now - lastCloseRequest < 2_000L) { finish(); return }
+                lastCloseRequest = now
+                toast(text("again", "Press BACK again to exit"))
+            }
+            else -> finish()
+        }
     }
 
     internal fun showWatchPage(): Boolean {
