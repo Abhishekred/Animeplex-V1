@@ -31,7 +31,7 @@ class YukiTinyVocaActivity:Activity(){
         download=button("Download voice pack"){install()}
         text=EditText(this).apply{setText("अरे सुनो, आज तुम्हारा दिन कैसा रहा? चलो कुछ अच्छा देखते हैं।");maxLines=6;hint="Hindi text"};body.addView(text)
         style=Spinner(this).apply{adapter=ArrayAdapter(this@YukiTinyVocaActivity,android.R.layout.simple_spinner_dropdown_item,YukiTinyVocaNative.styles.keys.toList())};body.addView(style)
-        preview=button("Play voice preview"){preview()}
+        preview=button("Play voice preview"){startOrStopPreview()}
         select=button("Use Tiny Voca for Yuki"){
             if(YukiTinyVocaNative.installed(this)&&YukiTinyVocaNative.available){
                 speech?.cancel();speaking=false;preview.text="Play voice preview";YukiHimaChoice.set(this,profile,YukiHimaChoice.TINY);YukiService.instance?.releaseHimaForLab();status.text="Tiny Voca selected for this profile. Yuki uses reply emotion automatically."
@@ -55,7 +55,7 @@ class YukiTinyVocaActivity:Activity(){
             downloading=false;refresh();if(!ok)status.text="Download failed or checksum did not match. Retry."
         }}
     }
-    private fun preview(){
+    private fun startOrStopPreview(){
         if(speaking){speech?.cancel();speaking=false;preview.text="Play voice preview";refresh();return}
         val input=text.text.toString().trim();if(input.isBlank()){status.text="Enter some Hindi text";return}
         val preset=YukiTinyVocaNative.styles[style.selectedItem.toString()]?:"conv"
