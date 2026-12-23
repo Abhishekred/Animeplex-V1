@@ -83,10 +83,11 @@ internal object YukiHimaHost {
 internal object YukiHimaChoice {
     val voices = linkedMapOf("Aarohi" to "Meera", "Ira" to "Sneha", "Kavya" to "Nandini", "Meera" to "Meera", "Sneha" to "Sneha")
     const val PHONE = "Phone TTS"
+    const val TINY = "Tiny Voca Hindi"
     fun get(context: Context, profile: String): String =
-        context.getSharedPreferences("yuki", Context.MODE_PRIVATE).getString("himaVoice/" + profile, "Aarohi")?.takeIf { it == PHONE || it in voices } ?: "Aarohi"
+        context.getSharedPreferences("yuki", Context.MODE_PRIVATE).getString("himaVoice/" + profile, "Aarohi")?.takeIf { it == PHONE || it == TINY || it in voices } ?: "Aarohi"
     fun set(context: Context, profile: String, voice: String) {
-        if (voice == PHONE || voice in voices)
+        if (voice == PHONE || voice == TINY || voice in voices)
             context.getSharedPreferences("yuki", Context.MODE_PRIVATE).edit().putString("himaVoice/" + profile, voice).apply()
     }
 }

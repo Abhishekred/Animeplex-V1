@@ -143,6 +143,14 @@ jobs:
           git -C tools/yuki-hima-offline/.build/hima-tts-cpp archive HEAD src LICENSE | tar -x -C android/app/src/main/cpp/hima_upstream
           test -s android/app/src/main/cpp/hima_upstream/src/hima.cpp
 
+      - name: Stage pinned Tiny Voca Hindi runtime (optional offline model)
+        if: github.ref_name == 'experiment/yuki-hima-offline'
+        run: |
+          set -euo pipefail
+          python3 tools/yuki-tiny-voca/prepare.py
+          node tools/yuki-tiny-voca/normalizer.test.cjs
+          curl --fail --retry 3 --location https://raw.githubusercontent.com/ggml-org/ggml/57e2c2ca2a7cae756b1c4dfafa0cdfef9051d234/LICENSE -o android/app/src/main/assets/yuki_tiny_voca/GGML-LICENSE
+
       - name: Fetch Flutter dependencies
         run: flutter pub get
 
@@ -195,6 +203,8 @@ jobs:
               assert "lib/arm64-v8a/libapp.so" in apk.namelist(), "Missing ARM64 Flutter app"
               if os.environ.get("GITHUB_REF_NAME") == "experiment/yuki-hima-offline":
                   assert "lib/arm64-v8a/libyuki_hima_native.so" in apk.namelist(), "Missing native Hima acceleration"
+                  assert "lib/arm64-v8a/libyuki_tiny_voca.so" in apk.namelist(), "Missing native Tiny Voca voice"
+                  assert "assets/yuki_tiny_voca/hindi_norm.js" in apk.namelist(), "Missing Tiny Voca text normalizer"
               print("Verified ARM64-only APK")
           PY
           unzip -p "$apk" AndroidManifest.xml > /dev/null

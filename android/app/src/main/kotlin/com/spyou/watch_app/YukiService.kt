@@ -88,11 +88,13 @@ class YukiService : Service() {
         }
     }
     private var himaSpeech: YukiHimaSpeech? = null
+    private var tinySpeech: YukiTinyVocaSpeech? = null
     private var modelFailedForUtterance = false
-    private fun stopAudio() { stopVoiceInterrupt(); himaSpeech?.cancel(); tts?.stop() }
+    private fun stopAudio() { stopVoiceInterrupt(); himaSpeech?.cancel(); tinySpeech?.cancel(); tts?.stop() }
     internal fun releaseHimaForLab() {
         if (speaking) { stopAudio(); finishSpeech(utterance.toString()) }
         himaSpeech?.close(); himaSpeech = null
+        tinySpeech?.close(); tinySpeech = null
     }
 
     private var recognizer: SpeechRecognizer? = null
@@ -147,7 +149,9 @@ class YukiService : Service() {
         idleWakeAvailable = onDeviceAvailable()
         schedule(300)
         // Prewarm installed native pack before the first reply, without a new download.
-        if (YukiHimaNative.installed(this) && YukiHimaChoice.get(this,profile.orEmpty()) != YukiHimaChoice.PHONE) {
+        if (YukiHimaChoice.get(this,profile.orEmpty()) == YukiHimaChoice.TINY) {
+            YukiTinyVocaNative.warm(this)
+        } else if (YukiHimaNative.installed(this) && YukiHimaChoice.get(this,profile.orEmpty()) in YukiHimaChoice.voices) {
             (himaSpeech ?: YukiHimaSpeech(this).also { himaSpeech=it }).warm()
         }
     }
@@ -462,7 +466,20 @@ class YukiService : Service() {
         val spoken=segment.second.replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"),"").trim().ifBlank{"हम्म"}
         val selected = YukiHimaChoice.get(this, profile.orEmpty())
         val preset = YukiHimaChoice.voices[selected]
-        if (preset != null && !modelFailedForUtterance && !YukiHimaLabActivity.open) {
+        if (selected == YukiHimaChoice.TINY && !modelFailedForUtterance) {
+            val model = tinySpeech ?: YukiTinyVocaSpeech(this).also { tinySpeech = it }
+            model.speak(spoken,YukiTinyVocaNative.style(segment.first),
+                start={onSegmentStart("$id:$index")},
+                done={onSegmentDone("$id:$index")},
+                failure={
+                    if (alive && speaking && id==utterance.toString() && activeSegment==index) {
+                        modelFailedForUtterance=true
+                        overlay?.localReply("Tiny Voca unavailable — using phone voice.")
+                        stopVoiceInterrupt()
+                        speakPhone(id,index,spoken,segment.first)
+                    }
+                })
+        } else if (preset != null && !modelFailedForUtterance && !YukiHimaLabActivity.open) {
             val model = himaSpeech ?: YukiHimaSpeech(this).also { himaSpeech = it }
             model.speak(spoken,preset,
                 start={onSegmentStart("$id:$index")},
@@ -557,7 +574,9 @@ class YukiService : Service() {
         messages.put(org.json.JSONObject().put("role","user").put("content",words))
         chatting=true
         // Load the selected local speech model while the AI reply is being fetched.
-        if (YukiHimaChoice.get(this, profile.orEmpty()) != YukiHimaChoice.PHONE && !YukiHimaLabActivity.open) {
+        if (YukiHimaChoice.get(this, profile.orEmpty()) == YukiHimaChoice.TINY) {
+            YukiTinyVocaNative.warm(this)
+        } else if (YukiHimaChoice.get(this, profile.orEmpty()) in YukiHimaChoice.voices && !YukiHimaLabActivity.open) {
             (himaSpeech ?: YukiHimaSpeech(this).also { himaSpeech = it }).warm()
         }
         network.execute {
@@ -696,7 +715,7 @@ class YukiService : Service() {
     }
     override fun onDestroy() {
         alive = false; cancelCapture(); instance = null; ui.removeCallbacksAndMessages(null)
-        network.shutdownNow(); stopAudio(); himaSpeech?.close(); himaSpeech=null; tts?.shutdown(); tts=null; ttsReady=false
+        network.shutdownNow(); stopAudio(); himaSpeech?.close(); himaSpeech=null; tinySpeech?.close(); tinySpeech=null; tts?.shutdown(); tts=null; ttsReady=false
         overlay?.close(); overlay=null
         super.onDestroy()
     }

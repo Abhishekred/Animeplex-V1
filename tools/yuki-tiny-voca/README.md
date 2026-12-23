@@ -1,0 +1,7 @@
+# Tiny Voca Hindi experimental offline voice
+
+An optional Android ARM64 Yuki voice; Hima and Phone TTS remain selectable and the existing default remains unchanged. Open Yuki pet settings → Tiny Voca Hindi (offline voice). Download the pinned 11,141,472-byte CC-BY model (SHA-256 is checked before installation), preview with one of eight styles, and select it for the current profile. Subsequent synthesis and input normalization happen locally. The AI chat backend itself is unchanged and still requires its existing connection.
+
+Source: RL10x/tiny-voca-hindi `e8acd1f7bd063c898f7c4bd9f6f939f256a22597`; ggml `v0.29.0` commit `57e2c2ca2a7cae756b1c4dfafa0cdfef9051d234`. The experimental unsigned APK CI stages source, normalizer and notices, not model weights. For developer builds: `python3 tools/yuki-tiny-voca/prepare.py` and `node tools/yuki-tiny-voca/normalizer.test.cjs` before building the Android APK. The 24 kHz PCM is rendered to bounded WAV phrases, cancelled on interruption; existing Phone TTS is the fallback before playback if the native voice cannot speak a phrase. Mixed English/unknown Roman words can be imperfectly respelled, and older Android versions fall back when necessary.
+
+Device checklist: download, preview each style; airplane mode preview; choose Tiny Voca for Yuki and test all mood reactions, interruption, profile selection, then switch back to Hima and Phone TTS. Android codec, speech latency, pronunciation and playback still require on-device verification.

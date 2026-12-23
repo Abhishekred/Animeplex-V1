@@ -88,3 +88,7 @@ supabase/.temp/
 
 # Machine-local dependency overrides.
 /pubspec_overrides.yaml
+
+# Runtime files staged from the pinned Tiny Voca upstream by CI.
+/android/app/src/main/cpp/tiny_voca_upstream/
+/android/app/src/main/assets/yuki_tiny_voca/
