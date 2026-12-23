@@ -14,6 +14,7 @@ import '../../core/profiles/viewer_profile.dart';
 import '../../l10n/l10n.dart';
 import '../../core/ui/animation_prefs.dart';
 import '../../core/ui/detail_prefs.dart';
+import '../../core/ui/glass_prefs.dart';
 import 'settings_option_sheet.dart';
 
 /// Theme and colour: accent as preview cards (+ a Custom colour picker), the
@@ -548,6 +549,14 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
           SettingsSectionLabel(context.l10n.display),
           SettingsCard(
             children: [
+              _switchTile(
+                icon: Icons.blur_on_rounded,
+                title: 'Liquid glass headers',
+                subtitle: 'Render mobile header controls in a shared glass layer',
+                value: GlassPrefs.glass,
+                onChanged: GlassPrefs.setGlass,
+                subtitleMaxLines: null,
+              ),
               SettingsTile(
                 icon: Icons.animation_outlined,
                 title: context.l10n.listRemovalAnimation,

@@ -45,6 +45,8 @@ import '../ui/home_rows_prefs.dart';
 import '../tracker/tracker_switch_prefs.dart';
 import '../ui/streaming_prefs.dart';
 import '../ui/nav_prefs.dart';
+import '../ui/glass_prefs.dart';
+import '../ui/performance_prefs.dart';
 import '../playback/search_source_prefs.dart';
 import '../playback/source_health_store.dart';
 import '../../features/player/mpv_player_pool.dart';
@@ -577,6 +579,8 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   sl.registerSingleton<MangayomiLangPrefs>(mangayomiLangPrefs);
   await SearchPrefs.init();
   sl.registerSingleton<SearchPrefs>(SearchPrefs());
+  await GlassPrefs.init();
+  await PerformancePrefs.init();
   await NavPrefs.init();
   sl.registerSingleton<NavPrefs>(NavPrefs());
   // Per-source reliability: orders search healthy-first, recoverably skips dead

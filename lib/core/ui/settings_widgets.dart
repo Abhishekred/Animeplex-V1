@@ -7,6 +7,9 @@ import '../theme/app_text.dart';
 import '../tv/tv_back_button.dart';
 import '../tv/tv_list_focusable.dart';
 import 'settings_search_target.dart';
+import 'floating_glass_header.dart';
+import 'glass_prefs.dart';
+import 'performance_prefs.dart';
 
 /// Compact, flat app bar for pushed settings screens — an 18px title with a
 /// bottom hairline, matching the in-tab section header so drilling deeper keeps
@@ -22,7 +25,7 @@ PreferredSizeWidget settingsAppBar(
   VoidCallback? onBack,
 }) {
   final tvBack = showBack && _isTvDevice();
-  return AppBar(
+  final bar = AppBar(
     // TV settings lists don't clip (the focus outline paints outside a row),
     // so rows scrolled up would show through a clear bar. Paint it solid.
     backgroundColor: _isTvDevice() ? AppColors.bg : null,
@@ -60,6 +63,17 @@ PreferredSizeWidget settingsAppBar(
     bottom: const PreferredSize(
       preferredSize: Size.fromHeight(1),
       child: Divider(height: 1, thickness: 1, color: AppColors.hairline),
+    ),
+  );
+  if (_isTvDevice()) return bar;
+  return PreferredSize(
+    preferredSize: bar.preferredSize,
+    child: ListenableBuilder(
+      listenable: Listenable.merge([GlassPrefs.revision, PerformancePrefs.revision]),
+      builder: (context, _) =>
+          GlassPrefs.glass && !PerformancePrefs.enabled
+              ? floatingGlassPageAppBar(bar)
+              : bar,
     ),
   );
 }
