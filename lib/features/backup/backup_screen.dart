@@ -341,7 +341,11 @@ class _BackupScreenState extends State<BackupScreen> {
             Text(l10n.couldnTReinstall(r.failures.join('\n'))),
           ],
           const SizedBox(height: 8),
-          Text(l10n.reopenZangetsuToSeeRestoredLibrarySources),
+          Text(
+            l10n.reopenZangetsuToSeeRestoredLibrarySources.replaceAll(
+              'Zangetsu', 'AnimePlex',
+            ),
+          ),
         ],
       ),
     );
@@ -412,7 +416,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
                 child: Text(
                   'Save your sources, list and settings — to a file on your '
-                  'device or to your Zangetsu account. Restoring only adds '
+                  'device or to your AnimePlex account. Restoring only adds '
                   'things back; it never deletes what you already have.',
                   style: AppText.caption,
                 ),
