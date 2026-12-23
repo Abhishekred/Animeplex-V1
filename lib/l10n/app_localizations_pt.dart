@@ -1516,7 +1516,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get inAppMiniPlayerSubtitle =>
-      'Keep watching while browsing Zangetsu. Pinch to resize.';
+      'Keep watching while browsing AnimePlex. Pinch to resize.';
 
   @override
   String get autoPictureInPicture => 'Picture-in-picture automático';
@@ -1622,17 +1622,11 @@ class AppLocalizationsPt extends AppLocalizations {
   String get animationStyle => 'Estilo de animação';
 
   @override
-  String get listRemovalAnimation => 'List removal animation';
-
-  @override
-  String get animDisintegrate => 'Disintegrate';
-
-  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       'Desligue o Material You para escolher uma cor manualmente';
 
   @override
-  String get downloadsZangetsu => 'Downloads › Zangetsu';
+  String get downloadsZangetsu => 'Downloads › AnimePlex';
 
   @override
   String get removableDrive => 'Unidade removível';
@@ -3029,6 +3023,9 @@ class AppLocalizationsPt extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
+  String get openInBrowser => 'Abrir no navegador';
+
+  @override
   String get markAsRead => 'Marcar como lido';
 
   @override
@@ -3320,9 +3317,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return '$count episódios marcados como assistidos';
   }
-
-  @override
-  String get openInBrowser => 'Abrir no navegador';
 
   @override
   String get openInBrowserSubtitle =>
@@ -4172,7 +4166,7 @@ class AppLocalizationsPt extends AppLocalizations {
       'O backup na nuvem falhou. Verifique se você está online — se continuar falhando, o armazenamento de backup na nuvem ainda pode não estar configurado.';
 
   @override
-  String get savedToDownloadsZangetsu => 'Salvo em Downloads › Zangetsu';
+  String get savedToDownloadsZangetsu => 'Salvo em Downloads › AnimePlex';
 
   @override
   String restoreFailed(String error) {
@@ -5705,7 +5699,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get keepDownloadsPrivateSubtitle =>
-      'Os novos downloads de vídeo ficam dentro do Zangetsu em vez da pasta Downloads. Eles são apagados quando você desinstala o Zangetsu. Capítulos e exportações não são afetados.';
+      'Os novos downloads de vídeo ficam dentro do AnimePlex em vez da pasta Downloads. Eles são apagados quando você desinstala o AnimePlex. Capítulos e exportações não são afetados.';
 
   @override
   String get mangaPageTranslationTitle => 'Translate page';
@@ -6218,6 +6212,23 @@ class AppLocalizationsPt extends AppLocalizations {
   String get seekbarStyleNormal => 'Normal';
 
   @override
+  String get downloadLiveUpdates => 'Atualizações de download ao vivo';
+
+  @override
+  String get downloadLiveUpdatesSubtitle =>
+      'Mostra o progresso dos downloads ativos nas superfícies do sistema Android compatíveis.';
+
+  @override
+  String get downloadLiveUpdatesSettings =>
+      'Configurações de atualizações ao vivo do sistema';
+
+  @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get settingsAccountConnectivity => 'Conta e ligações';
 
   @override
@@ -6236,7 +6247,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get settingsProfiles => 'Perfis';
 
   @override
-  String get settingsAccountName => 'Conta Zangetsu';
+  String get settingsAccountName => 'Conta AnimePlex';
 
   @override
   String get settingsConnectedServices => 'Serviços conectados';
@@ -6737,17 +6748,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String playerGlassEpisode(String episode) {
     return 'E$episode';
   }
-
-  @override
-  String get downloadLiveUpdates => 'Atualizações de download ao vivo';
-
-  @override
-  String get downloadLiveUpdatesSubtitle =>
-      'Mostra o progresso dos downloads ativos nas superfícies do sistema Android compatíveis.';
-
-  @override
-  String get downloadLiveUpdatesSettings =>
-      'Configurações de atualizações ao vivo do sistema';
 
   @override
   String get playerTorrentFindingPeers => 'Procurando pares…';

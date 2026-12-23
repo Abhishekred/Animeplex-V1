@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_text.dart';
-import '../../core/ui/settings_widgets.dart';
+import '../../core/theme/app_colors.dart';
 
 /// Applies the mobile control colors together so related enable, focus, and
 /// selected states share a palette across Settings screens and modal sheets.
@@ -13,7 +13,7 @@ class SettingsControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final accent = SettingsPresentation.accent(context, scheme.surface);
+    final accent = AppColors.accent;
     final onAccent = accent.computeLuminance() > .179
         ? Colors.black
         : Colors.white;
@@ -136,9 +136,8 @@ class SettingsSlider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final cardSurface = SettingsPresentation.cardColor(context);
-    final accent = SettingsPresentation.accent(context, cardSurface);
-    final secondary = SettingsPresentation.subtitleColor(context);
+    final accent = AppColors.accent;
+    final secondary = AppColors.textSecondary;
     final enabled = onChanged != null;
 
     return Padding(
@@ -220,8 +219,8 @@ class SettingsStatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final surface = SettingsPresentation.cardColor(context);
-    final accent = SettingsPresentation.accent(context, surface);
+    final surface = AppColors.surface;
+    final accent = AppColors.accent;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: accent.withValues(alpha: 0.15),
@@ -276,74 +275,72 @@ class SettingsSheetSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final sheetBg = SettingsPresentation.sheetColor(context);
-    final secondary = SettingsPresentation.subtitleColor(context);
+    final sheetBg = AppColors.surface;
+    final secondary = AppColors.textSecondary;
     const topRadius = BorderRadius.vertical(top: Radius.circular(24));
 
-    return SettingsPresentation(
-      child: SettingsControls(
-        child: Material(
-          color: sheetBg,
-          shape: RoundedRectangleBorder(
-            borderRadius: topRadius,
-            side: BorderSide(color: SettingsPresentation.borderColor(context)),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  margin: const EdgeInsets.only(top: 12, bottom: 8),
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: scheme.onSurface.withValues(alpha: 0.22),
-                    borderRadius: BorderRadius.circular(999),
+    return SettingsControls(
+      child: Material(
+        color: sheetBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: topRadius,
+          side: BorderSide(color: Theme.of(context).dividerColor),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                margin: const EdgeInsets.only(top: 12, bottom: 8),
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: scheme.onSurface.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  4,
+                  20,
+                  subtitle == null ? 10 : 4,
+                ),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    title,
+                    style: AppText.headline.copyWith(
+                      color: scheme.onSurface,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
+              ),
+              if (subtitle != null)
                 Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    20,
-                    4,
-                    20,
-                    subtitle == null ? 10 : 4,
-                  ),
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: Text(
-                      title,
-                      style: AppText.headline.copyWith(
-                        color: scheme.onSurface,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
+                      subtitle!,
+                      style: AppText.body.copyWith(
+                        color: secondary,
+                        fontSize: 13,
                       ),
                     ),
                   ),
                 ),
-                if (subtitle != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(
-                        subtitle!,
-                        style: AppText.body.copyWith(
-                          color: secondary,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                  ),
-                Divider(
-                  color: SettingsPresentation.dividerColor(context),
-                  height: 1,
-                  thickness: 1,
-                ),
-                Flexible(child: body),
-              ],
-            ),
+              Divider(
+                color: Theme.of(context).dividerColor,
+                height: 1,
+                thickness: 1,
+              ),
+              Flexible(child: body),
+            ],
           ),
         ),
       ),
@@ -366,9 +363,9 @@ Future<T?> showSettingsOptionSheet<T>(
     backgroundColor: Colors.transparent,
     builder: (ctx) {
       final scheme = Theme.of(ctx).colorScheme;
-      final sheetBg = SettingsPresentation.sheetColor(ctx);
-      final accent = SettingsPresentation.accent(ctx, sheetBg);
-      final secondary = SettingsPresentation.subtitleColor(ctx);
+      final sheetBg = AppColors.surface;
+      final accent = AppColors.accent;
+      final secondary = AppColors.textSecondary;
 
       return SettingsSheetSurface(
         title: title,
@@ -386,7 +383,7 @@ Future<T?> showSettingsOptionSheet<T>(
               thickness: 1,
               indent: 20,
               endIndent: 20,
-              color: SettingsPresentation.dividerColor(ctx),
+              color: Theme.of(ctx).dividerColor,
             ),
             itemBuilder: (_, index) {
               final option = options[index];

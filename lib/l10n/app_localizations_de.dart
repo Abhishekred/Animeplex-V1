@@ -1505,7 +1505,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get inAppMiniPlayerSubtitle =>
-      'Keep watching while browsing Zangetsu. Pinch to resize.';
+      'Keep watching while browsing AnimePlex. Pinch to resize.';
 
   @override
   String get autoPictureInPicture => 'Auto-Bild-in-Bild';
@@ -1609,17 +1609,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get animationStyle => 'Animationsstil';
 
   @override
-  String get listRemovalAnimation => 'List removal animation';
-
-  @override
-  String get animDisintegrate => 'Disintegrate';
-
-  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       'Material You aus, um selbst eine Farbe zu wählen';
 
   @override
-  String get downloadsZangetsu => 'Downloads › Zangetsu';
+  String get downloadsZangetsu => 'Downloads › AnimePlex';
 
   @override
   String get removableDrive => 'Wechseldatenträger';
@@ -3013,6 +3007,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
+  String get openInBrowser => 'Im Browser öffnen';
+
+  @override
   String get markAsRead => 'Mark as read';
 
   @override
@@ -3307,9 +3304,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return ' $count Folgen als gesehen markiert';
   }
-
-  @override
-  String get openInBrowser => 'Im Browser öffnen';
 
   @override
   String get openInBrowserSubtitle =>
@@ -4166,7 +4160,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get savedToDownloadsZangetsu =>
-      'Unter Downloads gespeichert › Zangetsu';
+      'Unter Downloads gespeichert › AnimePlex';
 
   @override
   String restoreFailed(String error) {
@@ -5702,7 +5696,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get keepDownloadsPrivateSubtitle =>
-      'New video downloads stay inside Zangetsu instead of the Downloads folder. They are deleted when you uninstall Zangetsu. Chapters and exports are unaffected.';
+      'New video downloads stay inside AnimePlex instead of the Downloads folder. They are deleted when you uninstall AnimePlex. Chapters and exports are unaffected.';
 
   @override
   String get mangaPageTranslationTitle => 'Translate page';
@@ -6215,6 +6209,23 @@ class AppLocalizationsDe extends AppLocalizations {
   String get seekbarStyleNormal => 'Normal';
 
   @override
+  String get downloadLiveUpdates => 'Live-Download-Updates';
+
+  @override
+  String get downloadLiveUpdatesSubtitle =>
+      'Zeigt den Fortschritt aktiver Downloads auf unterstützten Android-Systemoberflächen an.';
+
+  @override
+  String get downloadLiveUpdatesSettings =>
+      'Systemeinstellungen für Live-Updates';
+
+  @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get settingsAccountConnectivity => 'Konto und Verbindungen';
 
   @override
@@ -6233,7 +6244,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get settingsProfiles => 'Profile';
 
   @override
-  String get settingsAccountName => 'Zangetsu-Konto';
+  String get settingsAccountName => 'AnimePlex-Konto';
 
   @override
   String get settingsConnectedServices => 'Verbundene Dienste';
@@ -6734,17 +6745,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String playerGlassEpisode(String episode) {
     return 'F$episode';
   }
-
-  @override
-  String get downloadLiveUpdates => 'Live-Download-Updates';
-
-  @override
-  String get downloadLiveUpdatesSubtitle =>
-      'Zeigt den Fortschritt aktiver Downloads auf unterstützten Android-Systemoberflächen an.';
-
-  @override
-  String get downloadLiveUpdatesSettings =>
-      'Systemeinstellungen für Live-Updates';
 
   @override
   String get playerTorrentFindingPeers => 'Peers werden gesucht…';

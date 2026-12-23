@@ -18,13 +18,12 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide AuthState;
 
+import 'core/admin/admin_controls_sync.dart';
 import 'core/analytics/analytics.dart';
 import 'core/app_config.dart';
 import 'core/app_mode.dart';
 import 'core/boot_network.dart';
 import 'core/di/injector.dart';
-import 'core/ui/glass_prefs.dart';
-import 'core/ui/performance_prefs.dart';
 import 'core/ui/splash_style.dart';
 import 'core/hive/safe_box.dart';
 import 'core/discord/discord_rpc.dart';
@@ -84,6 +83,7 @@ import 'features/onboarding/boot_error_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/profiles/profile_launch_gate.dart';
 import 'features/shell/root_shell.dart';
+import 'features/auth/user_account_gate.dart';
 import 'features/watch_together/ui/party_bar.dart';
 import 'features/companion/companion_catalogue.dart';
 import 'features/companion/remote_session.dart';
@@ -95,54 +95,18 @@ bool _authConnectionVerified = false;
 bool _hadStoredAuthSession = false;
 String? _expectedAuthUserId;
 
+/// The AnimePlex build uses its own Supabase Auth project for login/signup.
+ /// Do not consume the old Zangetsu VPS routing manifest or cached issuer:
+ /// it can carry a different API key/authority and override this project.
 Future<AuthRouteDecision> _selectLaunchAuthRoute() async {
-  // Explicit build overrides are for staging and remain authoritative.
-  if (const bool.hasEnvironment('SUPABASE_URL')) {
-    return const AuthRouteDecision(AuthRoute.cloud, changed: false);
+  // Do not retain old VPS login routing on upgraded devices.
+  try {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.remove(AuthRouteResolver.cacheKey);
+  } catch (_) {
+    // The cloud-only route is fixed even when preferences are unavailable.
   }
-  while (true) {
-    final client = http.Client();
-    try {
-      return await AuthRouteResolver(
-        preferences: await SharedPreferences.getInstance(),
-        client: client,
-      ).resolve();
-    } catch (_) {
-      // An unreadable routing cache must never silently select the old authority.
-      final retry = Completer<void>();
-      runApp(
-        MaterialApp(
-          theme: ThemeData.dark(useMaterial3: true),
-          home: Scaffold(
-            body: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('Connection settings unavailable'),
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'Connect to the internet and try again.',
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                  FilledButton(
-                    onPressed: () {
-                      if (!retry.isCompleted) retry.complete();
-                    },
-                    child: const Text('Try again'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-      await retry.future;
-    } finally {
-      client.close();
-    }
-  }
+  return const AuthRouteDecision(AuthRoute.cloud, changed: false);
 }
 
 Future<bool> _verifyLaunchAuthConnection() async {
@@ -281,7 +245,7 @@ Future<void> main() async {
       // When the probe says offline, boot stays local-only; the retry loop,
       // resume sync, and lock-status cache cover the reconnect.
       final bootOffline = await probeBootOffline(
-        host: Uri.tryParse(Environment.vpsSyncUrl)?.host ?? '',
+        host: Uri.parse(Environment.supabaseUrl).host,
       );
       final authDecision = await authRouteFuture;
       AuthRoute.active = authDecision.route;
@@ -550,7 +514,6 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     _watchBoot(_boot);
   }
 
-  bool? _onboardedOverride; // set true once onboarding finishes this session
   bool _handledLaunchTaps = false; // route a notification-tap launch once
   DateTime? _lastSubscriptionCheck;
 
@@ -698,8 +661,6 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     // The UI font is baked into every AppText getter and into ThemeData, so a
     // change has to rebuild MaterialApp — same as an accent change.
     AppFontPrefs.revision.addListener(_onThemeChanged);
-    PerformancePrefs.revision.addListener(_onThemeChanged);
-    GlassPrefs.revision.addListener(_onThemeChanged);
     LocaleController.revision.addListener(_onLocaleChanged);
     ZModePrefs.revision.addListener(_onStreamKindChanged);
     MetadataProviderPrefs.revision.addListener(_onMetadataProviderChanged);
@@ -714,8 +675,6 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     unawaited(_downloadNavigation?.cancel());
     ThemeController.revision.removeListener(_onThemeChanged);
     AppFontPrefs.revision.removeListener(_onThemeChanged);
-    PerformancePrefs.revision.removeListener(_onThemeChanged);
-    GlassPrefs.revision.removeListener(_onThemeChanged);
     LocaleController.revision.removeListener(_onLocaleChanged);
     ZModePrefs.revision.removeListener(_onStreamKindChanged);
     MetadataProviderPrefs.revision.removeListener(_onMetadataProviderChanged);
@@ -746,6 +705,7 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
       _resumeWork?.cancel();
       _resumeWork = Timer(const Duration(milliseconds: 1500), () {
         _syncOnResume();
+        unawaited(AdminControlsSync.refresh());
         unawaited(_checkSubscriptions());
         unawaited(NetworkStatus.refresh());
         if (!isAppleTv && sl.isRegistered<DownloadManager>()) {
@@ -812,6 +772,16 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
       isOffline: () =>
           widget.bootOffline && DateTime.now().isBefore(offlineUntil),
     );
+    // Guest users fetch the same public admin controls as signed-in users.
+    // This is asynchronous and never delays Home or the splash.
+    unawaited(AdminControlsSync.refresh());
+    // Bypass the first-run walkthrough without leaving its onboarding flag
+    // unset. Never block Home if local preferences cannot be written.
+    try {
+      await completeOnboardingSilently().timeout(const Duration(seconds: 2));
+    } catch (e, st) {
+      AppLogger.instance.logError(e, st);
+    }
     // Phone remote wiring. The TV side answers phone requests and brings back
     // its saved Wi-Fi/Bluetooth receiver; the phone side starts its session
     // poller so the remote reconnects to the last TV on its own.
@@ -866,31 +836,29 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
         ),
       );
     }
-    if (isOnboarded()) {
-      // tvOS: Home fetch waits until provider JS is loaded (deferred boot task).
-      if (!isAppleTv) sl<HomeCubit>().load();
-      // CloudStream-style "new episode" check: once the app is up, re-fetch
-      // each subscribed show's episodes (JS or CS) and notify on any increase.
-      // Fire-and-forget + delayed so it doesn't compete with the splash/home.
-      Future.delayed(const Duration(seconds: 6), () async {
-        try {
-          await NotificationService.instance.init();
-          // Mirror CS subs to native + (re)schedule the background worker, then
-          // run the launch/resume sweep: JS sources here, CS via native worker.
-          await _checkSubscriptions(syncCloudStream: true);
-        } catch (_) {}
-      });
-    }
+    // No onboarding screen: prefetch Home and notifications on first launch too.
+    // tvOS: Home fetch waits until provider JS is loaded (deferred boot task).
+    if (!isAppleTv) sl<HomeCubit>().load();
+    // CloudStream-style "new episode" check: once the app is up, re-fetch
+    // each subscribed show's episodes (JS or CS) and notify on any increase.
+    // Fire-and-forget + delayed so it doesn't compete with the splash/home.
+    Future.delayed(const Duration(seconds: 6), () async {
+      try {
+        await NotificationService.instance.init();
+        // Mirror CS subs to native + (re)schedule the background worker, then
+        // run the launch/resume sweep: JS sources here, CS via native worker.
+        await _checkSubscriptions(syncCloudStream: true);
+      } catch (_) {}
+    });
     // FCM broadcasts: subscribe every device to the `all` topic so we can push
     // a custom notification to all users from the Firebase Console. Independent
     // of onboarding + fire-and-forget so it never delays launch.
     unawaited(PushService.instance.init());
     unawaited(ContinueWidgetService.instance.init());
     final elapsed = DateTime.now().difference(start);
-    // The intro animation is 1600ms, so anything past that is just dead
-    // waiting. Give it a hair over (1700) so the logo lands, then go — used
-    // to be 2000ms, which sat there doing nothing for ~400ms.
-    const minSplash = Duration(milliseconds: 1700);
+    // The AnimePlex logo intro is 2400ms, so keep the splash mounted until
+    // the orbit, logo reveal and sheen animation have finished.
+    const minSplash = Duration(milliseconds: 2500);
     if (elapsed < minSplash) await Future.delayed(minSplash - elapsed);
   }
 
@@ -1006,30 +974,10 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     }
   }
 
-  Widget _buildShellHome() {
-    final onboarded = _onboardedOverride ?? isOnboarded();
-    return onboarded
-        ? ProfileLaunchGate(child: RootShell())
-        : OnboardingScreen(
-            onDone: () {
-              setState(() => _onboardedOverride = true);
-              if (isAppleTv) {
-                // The Navigator retains its initial _TvBootGate route. Its
-                // boolean is already true, so parent setState alone cannot
-                // replace the Onboarding child; notify the mounted gate again.
-                _tvShellGate
-                  ..value = false
-                  ..value = true;
-              } else {
-                rootNavigatorKey.currentState?.pushReplacement(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ProfileLaunchGate(child: RootShell()),
-                  ),
-                );
-              }
-            },
-          );
-  }
+  /// Go directly from the branded splash to the app, on every device.
+  Widget _buildShellHome() => const UserAccountGate(
+        child: ProfileLaunchGate(child: RootShell()),
+      );
 
   /// Swaps the splash route for the real shell (phone / Android TV only).
   void _pushShellRouteIfNeeded() {
@@ -1119,7 +1067,7 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
           ],
         ],
         home: _buildHome(),
-        builder: (context, child) {
+        builder: (_, child) {
           final content = shellFeatures
               ? Stack(
                   children: [
@@ -1190,25 +1138,17 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
                 )
               : (child ?? const SizedBox.shrink());
           final isTv = sl.isRegistered<AppMode>() && sl<AppMode>().isTv;
-          return MediaQuery(
-            // Performance mode: anything that honours reduce-motion stops.
-            data: MediaQuery.of(context).copyWith(
-              disableAnimations:
-                  PerformancePrefs.enabled ||
-                  MediaQuery.disableAnimationsOf(context),
-            ),
-            child: PosterCardScope(
-              child: AuthConnectionOverlay(
-                phase: _authConnectionPhase,
-                child: isTv
-                    ? TvViewport(child: content)
-                    : (Platform.isAndroid || Platform.isIOS) && shellFeatures
-                    ? InAppMiniPlayerHost(
-                        dockedPlayer: dockedPlayer,
-                        child: NativePlayerFreeze(child: content),
-                      )
-                    : content,
-              ),
+          return PosterCardScope(
+            child: AuthConnectionOverlay(
+              phase: _authConnectionPhase,
+              child: isTv
+                  ? TvViewport(child: content)
+                  : (Platform.isAndroid || Platform.isIOS) && shellFeatures
+                  ? InAppMiniPlayerHost(
+                      dockedPlayer: dockedPlayer,
+                      child: NativePlayerFreeze(child: content),
+                    )
+                  : content,
             ),
           );
         },

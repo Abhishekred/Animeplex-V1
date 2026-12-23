@@ -6,6 +6,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../../core/ui/app_dialog.dart';
 import '../../core/ui/app_toast.dart';
+import '../../core/ui/floating_glass_header.dart';
 
 import '../../core/announce/announcement.dart';
 import '../../core/app_mode.dart';
@@ -19,7 +20,6 @@ import '../../core/notify/subscription_checker.dart';
 import '../../core/notify/subscription_store.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
-import '../../core/ui/floating_glass_header.dart';
 import '../../core/ui/states.dart';
 import '../announce/announcement_sheet.dart';
 import '../auth/auth_cubit.dart';
@@ -290,23 +290,20 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
       floatingActions: FloatingGlassActionGroup(
         children: [
           if (_signedIn)
-            FloatingGlassClusterAction(
+            FloatingGlassCircleButton(
               icon: Icons.tune_rounded,
-              iconSize: 20,
               tooltip: 'Comment notifications',
               onPressed: _commentSettings,
             ),
           if (announcements.isNotEmpty)
-            FloatingGlassClusterAction(
+            FloatingGlassCircleButton(
               icon: Icons.delete_sweep_rounded,
-              iconSize: 20,
               tooltip: context.l10n.clearAll,
               onPressed: _clearAnnouncements,
             ),
           if (subs.isNotEmpty)
-            FloatingGlassClusterAction(
+            FloatingGlassCircleButton(
               icon: Icons.refresh_rounded,
-              iconSize: 20,
               tooltip: context.l10n.checkNow,
               onPressed: _checkNow,
             ),

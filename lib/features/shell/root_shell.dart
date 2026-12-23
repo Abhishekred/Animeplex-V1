@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import '../assistant/yuki_button.dart';
 import 'dart:async';
+import '../../core/theme/theme_controller.dart';
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -10,6 +13,8 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../search/browse_sources_screen.dart';
 import '../home/home_catalogue_prefs.dart';
+import '../../core/state/active_source_cubit.dart';
+import '../../core/zmode/metadata_provider_prefs.dart';
 import '../../core/app_mode.dart';
 import '../../core/di/injector.dart';
 import '../../core/playback/my_list.dart';
@@ -25,10 +30,9 @@ import '../../core/notify/home_in_app_messaging.dart';
 import '../../core/mode/content_mode.dart';
 import '../../core/mode/content_mode_cubit.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/theme/theme_controller.dart';
 import '../../core/ui/ink_slash.dart';
 import '../../core/ui/liquid_nav_glass.dart';
-import '../../core/ui/performance_prefs.dart';
+import '../../core/admin/catalogue_ui_config.dart';
 import '../../core/zmode/zmode_prefs.dart';
 import '../../l10n/ui_strings.dart';
 import '../../l10n/l10n.dart';
@@ -39,11 +43,13 @@ import '../downloads/downloads_screen.dart';
 import '../history/history_screen.dart';
 import '../profiles/profile_lock_gate.dart';
 import '../profiles/viewer_profiles_screen.dart';
+import '../profiles/viewer_profile_home_screen.dart';
 import '../auth/auth_cubit.dart';
 import '../home/cubit/home_cubit.dart';
 import '../home/home_screen.dart';
 import '../home/my_list_screen.dart';
 import '../home/search_screen.dart';
+import '../settings/settings_route.dart';
 import '../settings/settings_screen.dart';
 import 'dock_icons.dart';
 import 'mode_bar.dart';
@@ -124,10 +130,6 @@ class RootShell extends StatefulWidget {
   State<RootShell> createState() => _RootShellState();
 }
 
-/// Performance mode forces the plain floating dock (no glass shader).
-NavBarStyle _effectiveNavStyleOf(NavPrefs prefs) =>
-    PerformancePrefs.enabled ? NavBarStyle.dock : prefs.style;
-
 class _RootShellState extends State<RootShell>
     with SingleTickerProviderStateMixin {
   /// The tab showing, by identity. Was an int index into a hardcoded five —
@@ -154,7 +156,6 @@ class _RootShellState extends State<RootShell>
   late final NavPrefs _navPrefs = sl.isRegistered<NavPrefs>()
       ? sl<NavPrefs>()
       : NavPrefs();
-  NavBarStyle get _effectiveNavStyle => _effectiveNavStyleOf(_navPrefs);
 
   /// Cached for the scroll callback: don't read local storage during scrolling.
   late bool _keepDockExpanded = _navPrefs.keepDockExpanded;
@@ -162,17 +163,26 @@ class _RootShellState extends State<RootShell>
   /// Double-back-to-exit: timestamp of the last root Back press. A second Back
   /// within 2s exits the app; the first just shows the "press back again" toast.
   DateTime? _lastBackPress;
-  final ValueNotifier<int> _searchFocusSignal = ValueNotifier<int>(0);
+  DateTime? _lastProfileTap;
   final GlobalKey _profileDockKey = GlobalKey();
+  bool _deferTabsForPicker = false;
   late final _homePage = HomeScreen(activeDockTab: _selectedTab);
   late final _deferredHomePage = HomeScreen(
     activeDockTab: _selectedTab,
     deferStartupPrompts: true,
   );
-  late SearchScreen _searchPage = SearchScreen(
-    showBack: false,
-    focusSignal: _searchFocusSignal,
+  late final _profilePage = ViewerProfileHomeScreen(
+    onProfileSelected: () {
+      setState(() => _deferTabsForPicker = true);
+      _onTabSelected(DockTab.home);
+    },
+    onPickerClosed: () {
+      if (mounted && _deferTabsForPicker) {
+        setState(() => _deferTabsForPicker = false);
+      }
+    },
   );
+  SearchScreen _searchPage = const SearchScreen(showBack: false);
 
   /// Tab-switch entrance: the visible page swaps immediately and the INCOMING
   /// tab fades + slides up into place (200ms, ease-out). We never fade the old
@@ -246,8 +256,6 @@ class _RootShellState extends State<RootShell>
     }
   }
 
-  /// The toggle changed: close the mode bar and, as a safety net, bounce off
-  /// any tab that somehow stopped being visible.
   /// Switches the content mode behind an ink slash. Picking the mode that is
   /// already on just reloads it, with no slash.
   Future<void> _pickMode(ContentMode mode, StreamKind kind) async {
@@ -271,6 +279,8 @@ class _RootShellState extends State<RootShell>
     );
   }
 
+  /// The toggle changed: close the mode bar and, as a safety net, bounce off
+  /// any tab that somehow stopped being visible.
   void _onZMode() {
     if (!mounted) return;
     // TV returns [RootShellTv] from [build], but this State is still the
@@ -316,13 +326,80 @@ class _RootShellState extends State<RootShell>
     }
     _switchCtrl.dispose();
     _selectedTab.dispose();
-    _searchFocusSignal.dispose();
     super.dispose();
   }
 
+  /// Open AniList and TMDB metadata rather than installed-source browsing.
+  Future<void> _selectAnimeCatalogue() async {
+    if (sl.isRegistered<MetadataProviderPrefs>()) {
+      final providers = sl<MetadataProviderPrefs>();
+      await providers.setAnime(AnimeProvider.anilist);
+      await providers.setVideo(VideoProvider.tmdb);
+    }
+    if (sl.isRegistered<ContentModeCubit>()) {
+      await sl<ContentModeCubit>().setMode(ContentMode.anime);
+    }
+    await ZModePrefs.setStreamKind(StreamKind.anime);
+    await ZModePrefs.setEnabled(true);
+    await HomeCataloguePrefs.setCatalogue(
+      ContentMode.anime,
+      HomeCatalogueKind.metadata,
+    );
+  }
+
+  /// The tab label indicates the *next* catalogue: Anime -> Movie -> Anime.
+  /// Reuse the active/default provider chosen by app/admin when opening Movie.
+  bool _switchingAnimeMovie = false;
+
+  Future<void> _toggleAnimeMovieCatalogue() async {
+    if (_switchingAnimeMovie) return;
+    _switchingAnimeMovie = true;
+    try {
+      if (HomeCataloguePrefs.catalogueKind == HomeCatalogueKind.metadata) {
+        if (sl.isRegistered<ContentModeCubit>()) {
+          await sl<ContentModeCubit>().setMode(ContentMode.anime);
+        }
+        await ZModePrefs.setStreamKind(StreamKind.movie);
+        await ZModePrefs.setEnabled(true);
+        if (sl.isRegistered<ActiveSourceCubit>()) {
+          final id = sl<ActiveSourceCubit>().state;
+          if (id.isNotEmpty) {
+            await HomeCataloguePrefs.setSourceIdFor(ContentMode.anime, id);
+          }
+        }
+        await HomeCataloguePrefs.setCatalogue(
+          ContentMode.anime,
+          HomeCatalogueKind.source,
+        );
+      } else {
+        await _selectAnimeCatalogue();
+      }
+    } finally {
+      _switchingAnimeMovie = false;
+    }
+  }
+
   void _onTabSelected(DockTab tab, [BuildContext? originContext]) {
-    if (tab == DockTab.search) {
-      _searchFocusSignal.value++;
+    if (tab == DockTab.sources) unawaited(_toggleAnimeMovieCatalogue());
+    if (tab == DockTab.profile) {
+      final now = DateTime.now();
+      final lastTap = _lastProfileTap;
+      _lastProfileTap = now;
+      if (lastTap != null &&
+          now.difference(lastTap) < const Duration(milliseconds: 350)) {
+        _lastProfileTap = null;
+        final tapContext = originContext ?? _profileDockKey.currentContext;
+        final originRect = tapContext != null && tapContext.mounted
+            ? settingsNavigatorOriginRect(tapContext)
+            : null;
+        pushSettingsRoute<void>(
+          context,
+          SettingsScreen.route(showBackButton: true, originRect: originRect),
+        );
+        return;
+      }
+    } else {
+      _lastProfileTap = null;
     }
     if (tab == _tab) return; // Re-tapping the current tab: no transition.
     DockScrollCollapse.reset();
@@ -392,11 +469,7 @@ class _RootShellState extends State<RootShell>
     if (_visitedTabs.contains(DockTab.search)) {
       final sourceId = dockSearchFixedSourceId();
       if (sourceId != _searchPage.fixedSourceId) {
-        _searchPage = SearchScreen(
-          showBack: false,
-          focusSignal: _searchFocusSignal,
-          fixedSourceId: sourceId,
-        );
+        _searchPage = SearchScreen(showBack: false, fixedSourceId: sourceId);
       }
     }
     return [
@@ -417,12 +490,12 @@ class _RootShellState extends State<RootShell>
                   ),
                   DockTab.search => _searchPage,
                   DockTab.myList => const MyListScreen(),
-                  DockTab.profile => const SettingsScreen(showBackButton: false),
+                  DockTab.profile => _profilePage,
                   // Both normally get pushed with a back button; as tabs they own the
                   // whole screen, so their own back affordance is suppressed.
                   DockTab.downloads => const DownloadsScreen(showBack: false),
                   DockTab.history => const HistoryScreen(showBack: false),
-                  DockTab.sources => const BrowseSourcesScreen(),
+                  DockTab.sources => HomeScreen(isTabActive: _tab == DockTab.sources),
                 },
         ),
     ];
@@ -454,6 +527,10 @@ class _RootShellState extends State<RootShell>
           setState(() {});
         },
         child: Scaffold(
+          floatingActionButton: !kIsWeb && defaultTargetPlatform == TargetPlatform.android &&
+                  !_deferTabsForPicker && !sl<ViewerProfileStore>().activeProfile.isKids
+              ? YukiButton(key: ValueKey((sl<ViewerProfileStore>().ownerKey, sl<ViewerProfileStore>().dataProfileId)))
+              : null,
           backgroundColor: AppColors.bg,
           // Content runs under the floating dock (screens keep their own bottom
           // padding so the last row scrolls clear of it).
@@ -467,9 +544,9 @@ class _RootShellState extends State<RootShell>
             ),
             child: Builder(
               builder: (context) {
-                final deferInactiveTabs = ProfileShellScope.shouldDeferTabs(
-                  context,
-                );
+                final deferInactiveTabs =
+                    _deferTabsForPicker ||
+                    ProfileShellScope.shouldDeferTabs(context);
                 final visible = _visibleTabs();
                 return AnimatedBuilder(
                   animation: _switch,
@@ -515,12 +592,14 @@ class _RootShellState extends State<RootShell>
               _selectedTab,
               dockHiddenBySection,
               HomeCataloguePrefs.revision,
-              PerformancePrefs.revision,
+              CatalogueUiConfig.current,
             ]),
             builder: (context, _) {
               // Slide the dock away only when a Settings section is open AND the
               // Profile tab is showing — every other tab keeps its dock.
               final hide = dockHiddenBySection.value && _tab == DockTab.profile;
+              final remoteGlass = _tab == DockTab.home && HomeCataloguePrefs.curatedSelected && CatalogueUiConfig.current.value.glassBottom;
+              final effectiveStyle = remoteGlass ? NavBarStyle.liquid : _navPrefs.style;
               final modesEnabled =
                   ZModePrefs.enabled &&
                   !(HomeCataloguePrefs.stremioSelected &&
@@ -528,7 +607,7 @@ class _RootShellState extends State<RootShell>
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (modesEnabled && _effectiveNavStyle == NavBarStyle.dock)
+                  if (modesEnabled && effectiveStyle == NavBarStyle.dock)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: BlocBuilder<ContentModeCubit, ContentMode>(
@@ -593,28 +672,33 @@ class _RootShellState extends State<RootShell>
                           valueListenable: dockCollapsedByScroll,
                           builder: (context, collapsed, child) {
                             final tabs = _visibleTabs();
-                            final effectiveCollapsed =
-                                collapsed && !_keepDockExpanded;
-                            if (_effectiveNavStyle == NavBarStyle.liquid) {
+                            if (effectiveStyle == NavBarStyle.liquid) {
                               return _LiquidNavDock(
                                 tabs: tabs,
                                 active: _tab,
-                                collapsed: effectiveCollapsed,
-                                glassTint: _navPrefs.glassTint,
-                                glassVisibility: _navPrefs.glassVisibility,
+                                collapsed: collapsed && !_keepDockExpanded,
+                                glassTint: remoteGlass ? 0 : _navPrefs.glassTint,
+                                glassVisibility: remoteGlass ? 0 : _navPrefs.glassVisibility,
                                 glassQuality: _navPrefs.glassQuality,
-                                glassBlurEnabled: _navPrefs.glassBlurEnabled,
+                                glassBlurEnabled: remoteGlass || _navPrefs.glassBlurEnabled,
                                 onSelected: _onTabSelected,
+                                movieToggleNext:
+                                    HomeCataloguePrefs.catalogueKind ==
+                                    HomeCatalogueKind.metadata,
                                 modesEnabled: modesEnabled,
                                 onModeSelected: (mode, kind) =>
                                     unawaited(_pickMode(mode, kind)),
                               );
                             }
                             return _FloatingDock(
-                              collapsed: effectiveCollapsed,
+                              collapsed: collapsed && !_keepDockExpanded,
                               tabs: tabs,
                               active: _tab,
                               onSelected: _onTabSelected,
+                              movieToggleNext:
+                                  HomeCataloguePrefs.catalogueKind ==
+                                  HomeCatalogueKind.metadata,
+                              profileTabKey: _profileDockKey,
                               centre: modesEnabled
                                   ? BlocBuilder<ContentModeCubit, ContentMode>(
                                       bloc: sl<ContentModeCubit>(),
@@ -624,9 +708,9 @@ class _RootShellState extends State<RootShell>
                                           mode,
                                           ZModePrefs.streamKind,
                                         ),
-                                        onTap: () => setState(() {
-                                          _modeBarOpen = !_modeBarOpen;
-                                        }),
+                                        onTap: () => setState(
+                                          () => _modeBarOpen = !_modeBarOpen,
+                                        ),
                                       ),
                                     )
                                   : null,
@@ -657,6 +741,7 @@ class _LiquidNavDock extends StatelessWidget {
     required this.glassQuality,
     required this.glassBlurEnabled,
     required this.onSelected,
+    required this.movieToggleNext,
     required this.modesEnabled,
     required this.onModeSelected,
   });
@@ -668,7 +753,8 @@ class _LiquidNavDock extends StatelessWidget {
   final double glassVisibility;
   final GlassQuality glassQuality;
   final bool glassBlurEnabled;
-  final ValueChanged<DockTab> onSelected;
+  final void Function(DockTab, [BuildContext? originContext]) onSelected;
+  final bool movieToggleNext;
   final bool modesEnabled;
   final void Function(ContentMode, StreamKind) onModeSelected;
 
@@ -699,6 +785,13 @@ class _LiquidNavDock extends StatelessWidget {
       }
       return Icon(Icons.person_outline_rounded, color: color);
     }
+    if (tab == DockTab.sources && movieToggleNext) {
+      return Icon(
+        selected ? Icons.local_movies_rounded : Icons.local_movies_outlined,
+        color: color,
+        size: 23,
+      );
+    }
     final glyph = dockGlyphFor(tab);
     if (glyph != null) {
       return DockIcon(glyph, color: color, filled: selected, size: 23);
@@ -711,11 +804,13 @@ class _LiquidNavDock extends StatelessWidget {
     BuildContext context,
     DockTab tab, {
     required bool selected,
-  }) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap: () => onSelected(tab),
-    onLongPress: () => unawaited(openProfileSwitcher(context)),
-    child: _icon(tab, selected: selected),
+  }) => Builder(
+    builder: (itemContext) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onSelected(tab, itemContext),
+      onLongPress: () => unawaited(openProfileSwitcher(context)),
+      child: _icon(tab, selected: selected),
+    ),
   );
 
   @override
@@ -745,8 +840,12 @@ class _LiquidNavDock extends StatelessWidget {
           activeIcon: tab == DockTab.profile
               ? _profileIconTab(context, tab, selected: true)
               : _icon(tab, selected: true),
-          label: tab.localizedLabel(context),
-          semanticLabel: tab.localizedLabel(context),
+          label: tab == DockTab.sources && movieToggleNext
+              ? 'Movie'
+              : tab.localizedLabel(context),
+          semanticLabel: tab == DockTab.sources && movieToggleNext
+              ? 'Movie'
+              : tab.localizedLabel(context),
         ),
     ];
     // 12 on a phone, as before; on a tablet the dock keeps a phone-like width
@@ -886,14 +985,9 @@ class _LiquidGlassTabBar extends StatelessWidget {
       final expandedWidth = modesEnabled
           ? constraints.maxWidth
           : math.max(compactWidth, constraints.maxWidth - 64);
-      // System reduce-motion and Performance mode only (main.dart folds the
-      // latter into this flag). "Animate lists" is about list reveals, not the dock.
-      final reduceMotion = MediaQuery.disableAnimationsOf(context);
       return TweenAnimationBuilder<double>(
         tween: Tween(end: collapsed ? 1 : 0),
-        duration: reduceMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 260),
+        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
         builder: (context, progress, _) {
           final height =
@@ -967,6 +1061,8 @@ class _FloatingDock extends StatelessWidget {
     required this.tabs,
     required this.active,
     required this.onSelected,
+    required this.movieToggleNext,
+    this.profileTabKey,
     this.collapsed = false,
     this.centre,
   });
@@ -981,6 +1077,8 @@ class _FloatingDock extends StatelessWidget {
   final List<DockTab> tabs;
   final DockTab active;
   final ValueChanged<DockTab> onSelected;
+  final bool movieToggleNext;
+  final Key? profileTabKey;
 
   /// The Z Mode centre button. Not a [DockTab] — it isn't reorderable,
   /// hideable, or counted toward the tab limit. Null when Z Mode is off.
@@ -989,15 +1087,20 @@ class _FloatingDock extends StatelessWidget {
   Widget _item(BuildContext context, DockTab t, double labels) =>
       t == DockTab.profile
       ? _ProfileDockItem(
+          key: profileTabKey,
           selected: active == t,
           onTap: () => onSelected(t),
           labelOpacity: labels,
         )
       : _DockItem(
           labelOpacity: labels,
-          label: t.localizedLabel(context),
+          label: t == DockTab.sources && movieToggleNext
+              ? 'Movie'
+              : t.localizedLabel(context),
           glyph: dockGlyphFor(t),
-          icon: _iconFor(t),
+          icon: t == DockTab.sources && movieToggleNext
+              ? (Icons.local_movies_outlined, Icons.local_movies_rounded)
+              : _iconFor(t),
           selected: active == t,
           onTap: () => onSelected(t),
         );
@@ -1162,7 +1265,7 @@ class _FloatingDock extends StatelessWidget {
 (IconData, IconData)? _iconFor(DockTab t) => switch (t) {
   DockTab.downloads => (Icons.download_outlined, Icons.download_rounded),
   DockTab.history => (Icons.history_outlined, Icons.history_rounded),
-  DockTab.sources => (Icons.extension_outlined, Icons.extension_rounded),
+  DockTab.sources => (Icons.play_circle_outline_rounded, Icons.play_circle_rounded),
   _ => null,
 };
 
@@ -1358,6 +1461,7 @@ Future<void> _switchProfile(
 /// the gear used to.
 class _ProfileDockItem extends StatelessWidget {
   const _ProfileDockItem({
+    super.key,
     required this.selected,
     required this.onTap,
     this.labelOpacity = 1,

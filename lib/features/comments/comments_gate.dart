@@ -3,9 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/environment.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import 'comments_cubit.dart';
@@ -73,28 +71,16 @@ class _VerifyBodyState extends State<_VerifyBody> {
   String? _error;
   bool _waiting = false;
 
-  Future<void> _go(String provider) async {
-    setState(() => _error = null);
+  Future<void> _verify() async {
+    if (_waiting) return;
+    setState(() { _error = null; _waiting = true; });
     try {
-      final code = await widget.cubit.startLink(provider);
-      final url = provider == 'discord'
-          ? '${Environment.vpsSyncUrl}/comments-verify/discord/start?code=$code'
-          : 'https://t.me/$kCommentsTelegramBot?start=$code';
-      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-      if (!mounted) return;
-      setState(() => _waiting = true);
-      final ok = await widget.cubit.waitForVerified();
-      if (!mounted) return;
-      if (ok) {
-        Navigator.of(context).pop();
-      } else {
-        setState(() {
-          _waiting = false;
-          _error = 'That link expired. Start again.';
-        });
-      }
+      await widget.cubit.verifyAnimePlexAccount();
+      if (mounted) Navigator.of(context).pop();
     } on CommentsException catch (e) {
       if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _waiting = false);
     }
   }
 
@@ -105,31 +91,17 @@ class _VerifyBodyState extends State<_VerifyBody> {
     children: [
       _title(
         'Verify to comment',
-        'Link a Discord or Telegram account once. We only keep a private '
-            'fingerprint of it, to stop ban evasion.',
+        'Use your confirmed AnimePlex account email. Your email is never '
+            'shown on comments; a private fingerprint helps prevent ban evasion.',
       ),
-      if (_waiting) ...[
-        const Center(child: CircularProgressIndicator()),
-        const SizedBox(height: 12),
-        Center(
-          child: Text(
-            'Finish in Discord or Telegram, then come back.',
-            style: AppText.caption.copyWith(color: AppColors.textSecondary),
-          ),
-        ),
-      ] else ...[
+      if (_waiting)
+        const Center(child: CircularProgressIndicator())
+      else
         FilledButton.icon(
-          onPressed: () => _go('discord'),
-          icon: const Icon(Icons.forum_rounded),
-          label: const Text('Verify with Discord'),
+          onPressed: _verify,
+          icon: const Icon(Icons.verified_user_outlined),
+          label: const Text('Verify AnimePlex account'),
         ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: () => _go('telegram'),
-          icon: const Icon(Icons.send_rounded),
-          label: const Text('Verify with Telegram'),
-        ),
-      ],
       if (_error != null) ...[
         const SizedBox(height: 12),
         Text(_error!, style: AppText.caption.copyWith(color: AppColors.accent)),

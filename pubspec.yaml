@@ -102,6 +102,7 @@ dependencies:
       ref: dbfb861dec95fd73fd649bf84b9f2e004eb7e02f
 
   file_picker: ^12.1.2
+  webview_flutter: ^4.10.0
 
   # Image caching
   cached_network_image: ^3.4.1

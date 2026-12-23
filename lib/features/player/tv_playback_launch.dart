@@ -1,11 +1,10 @@
-// Adapted from PR #232 by Goutam Bohra (frmewtwo).
-
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/theme_controller.dart';
 import '../../core/di/injector.dart';
 import '../../core/metadata/title_logo_service.dart';
+import '../../l10n/l10n.dart';
 import '../../core/models/episode.dart';
 import '../../core/models/media_item.dart';
 import '../../core/models/video_source.dart';
@@ -18,9 +17,6 @@ import '../../core/tv/tv_load_error_dialog.dart';
 import '../../core/tv/tv_playback_failure.dart';
 import '../../core/zmode/playback_resolver.dart';
 import '../../core/zmode/source_matcher.dart';
-import '../../core/nuvio/nuvio_models.dart';
-import '../../core/nuvio/nuvio_picker_rows.dart';
-import '../../l10n/l10n.dart';
 import '../../core/zmode/zmode_ids.dart';
 import '../shell/tv_source_picker.dart';
 import 'playback_loading_title.dart';
@@ -70,7 +66,7 @@ Future<bool> ensureTvPlaybackSourcesOrPrompt(
     '[tv-playback] ensureTvPlaybackSourcesOrPrompt → BLOCKED · $failure',
   );
   if (!context.mounted) return false;
-  await showTvPlaybackLoadError(context, failure: failure, pinnedSourceId: nuvioPinnedForTv(showUrl));
+  await showTvPlaybackLoadError(context, failure: failure);
   return false;
 }
 
@@ -259,7 +255,6 @@ Future<void> launchTvPlayback({
         dismissLoading?.call();
         await showTvPlaybackLoadError(
           context,
-          pinnedSourceId: nuvioPinnedForTv(showUrl),
           failure:
               TvAvNativePlayer.lastFailure ??
               resolveFailure ??
@@ -304,7 +299,6 @@ Future<void> launchTvPlayback({
         dismissLoading?.call();
         await showTvPlaybackLoadError(
           context,
-          pinnedSourceId: nuvioPinnedForTv(showUrl),
           failure:
               TvNativePlayer.lastFailure ??
               resolveFailure ??
@@ -375,7 +369,6 @@ Future<void> launchTvPlayback({
         if (!isZm && context.mounted) {
           await showTvPlaybackLoadError(
             context,
-            pinnedSourceId: nuvioPinnedForTv(showUrl),
             failure: TvPlaybackLoadFailure(
               TvPlaybackLoadFailureKind.generic,
               mode: mode,
@@ -453,7 +446,6 @@ Future<void> launchTvPlayback({
     if (context.mounted) {
       await showTvPlaybackLoadError(
         context,
-        pinnedSourceId: nuvioPinnedForTv(showUrl),
         failure: classifyPlaybackError(e, mode: mode),
       );
     }
@@ -464,7 +456,6 @@ Future<void> launchTvPlayback({
     if (context.mounted) {
       await showTvPlaybackLoadError(
         context,
-        pinnedSourceId: nuvioPinnedForTv(showUrl),
         failure: classifyPlaybackError(e, mode: mode),
       );
     }
@@ -521,7 +512,6 @@ Future<void> _handleTvPlaybackFailure(
     context,
     errorCode: errorCode,
     showTitle: showTitle,
-    pinnedSourceId: nuvioPinnedForTv(showUrl),
   );
   debugPrint('[tv-playback] _handleTvPlaybackFailure · action=$action');
   switch (action) {
@@ -531,7 +521,7 @@ Future<void> _handleTvPlaybackFailure(
       );
       await launchAgain();
     case TvPlaybackErrorAction.selectSource:
-      await _pickSourceAndRelaunch(context, showUrl, showTitle, launchAgain);
+      await _pickSourceAndRelaunch(context, showUrl, launchAgain);
     case TvPlaybackErrorAction.close:
       break;
   }
@@ -543,30 +533,23 @@ Future<void> _handleTvPlaybackFailure(
 Future<void> _pickSourceAndRelaunch(
   BuildContext context,
   String? showUrl,
-  String showTitle,
   Future<void> Function() launchAgain,
 ) async {
   if (!context.mounted) return;
   final currentId = sl.isRegistered<SourceRepository>()
       ? sl<SourceRepository>().sourceId
       : '';
-  final canonical = showUrl == null ? null : ZmodeIds.parseShow(showUrl);
   await showDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (ctx) => TvSourcePicker(
       currentId: currentId,
-      extraMovieRows: nuvioPickerRows(canonical),
       onPick: (id) async {
         // Make the picked source preferred for this title's kind so the
         // resolver ranks it first (the failed one is already dead).
         final c = showUrl != null ? ZmodeIds.parseShow(showUrl) : null;
         if (c != null && sl.isRegistered<SourceMatcher>()) {
-          if (isNuvioId(id)) {
-            await sl<SourceMatcher>().pinTitleToSource(c, id, title: showTitle);
-          } else {
-            await sl<SourceMatcher>().selectSource(c.kind, id);
-          }
+          await sl<SourceMatcher>().selectSource(c.kind, id);
         }
         Navigator.of(ctx).pop();
         await launchAgain();

@@ -1505,7 +1505,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get inAppMiniPlayerSubtitle =>
-      'Keep watching while browsing Zangetsu. Pinch to resize.';
+      'Keep watching while browsing AnimePlex. Pinch to resize.';
 
   @override
   String get autoPictureInPicture => 'Gambar dalam gambar otomatis';
@@ -1609,17 +1609,11 @@ class AppLocalizationsId extends AppLocalizations {
   String get animationStyle => 'Gaya animasi';
 
   @override
-  String get listRemovalAnimation => 'List removal animation';
-
-  @override
-  String get animDisintegrate => 'Disintegrate';
-
-  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       'Matikan Material You untuk memilih warna sendiri';
 
   @override
-  String get downloadsZangetsu => 'Unduhan › Zangetsu';
+  String get downloadsZangetsu => 'Unduhan › AnimePlex';
 
   @override
   String get removableDrive => 'Drive yang bisa dilepas';
@@ -3012,6 +3006,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
+  String get openInBrowser => 'Buka di browser';
+
+  @override
   String get markAsRead => 'Tandai sudah dibaca';
 
   @override
@@ -3303,9 +3300,6 @@ class AppLocalizationsId extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return '$count episode ditandai sudah ditonton';
   }
-
-  @override
-  String get openInBrowser => 'Buka di browser';
 
   @override
   String get openInBrowserSubtitle => 'Baca bab ini di situs milik sumber';
@@ -4151,7 +4145,7 @@ class AppLocalizationsId extends AppLocalizations {
       'Cadangan cloud gagal. Pastikan kamu online — kalau terus gagal, penyimpanan cadangan cloud mungkin belum disiapkan.';
 
   @override
-  String get savedToDownloadsZangetsu => 'Disimpan ke Unduhan › Zangetsu';
+  String get savedToDownloadsZangetsu => 'Disimpan ke Unduhan › AnimePlex';
 
   @override
   String restoreFailed(String error) {
@@ -5678,7 +5672,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get keepDownloadsPrivateSubtitle =>
-      'Unduhan video baru tetap di dalam Zangetsu, bukan di folder Unduhan. Unduhan itu dihapus saat kamu mencopot Zangetsu. Bab dan hasil ekspor tidak terpengaruh.';
+      'Unduhan video baru tetap di dalam AnimePlex, bukan di folder Unduhan. Unduhan itu dihapus saat kamu mencopot AnimePlex. Bab dan hasil ekspor tidak terpengaruh.';
 
   @override
   String get mangaPageTranslationTitle => 'Translate page';
@@ -6191,6 +6185,23 @@ class AppLocalizationsId extends AppLocalizations {
   String get seekbarStyleNormal => 'Normal';
 
   @override
+  String get downloadLiveUpdates => 'Pembaruan unduhan langsung';
+
+  @override
+  String get downloadLiveUpdatesSubtitle =>
+      'Tampilkan progres unduhan aktif di tampilan sistem Android yang didukung.';
+
+  @override
+  String get downloadLiveUpdatesSettings =>
+      'Pengaturan Pembaruan Langsung sistem';
+
+  @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get settingsAccountConnectivity => 'Akun & konektivitas';
 
   @override
@@ -6209,7 +6220,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get settingsProfiles => 'Profil';
 
   @override
-  String get settingsAccountName => 'Akun Zangetsu';
+  String get settingsAccountName => 'Akun AnimePlex';
 
   @override
   String get settingsConnectedServices => 'Layanan terhubung';
@@ -6708,17 +6719,6 @@ class AppLocalizationsId extends AppLocalizations {
   String playerGlassEpisode(String episode) {
     return 'E$episode';
   }
-
-  @override
-  String get downloadLiveUpdates => 'Pembaruan unduhan langsung';
-
-  @override
-  String get downloadLiveUpdatesSubtitle =>
-      'Tampilkan progres unduhan aktif di tampilan sistem Android yang didukung.';
-
-  @override
-  String get downloadLiveUpdatesSettings =>
-      'Pengaturan Pembaruan Langsung sistem';
 
   @override
   String get playerTorrentFindingPeers => 'Mencari peer…';

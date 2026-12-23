@@ -1,5 +1,4 @@
-// Adapted from PR #232 by Goutam Bohra (frmewtwo).
-import '../../core/ui/performance_prefs.dart';
+import '../../core/ui/sized_cached_image.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -30,7 +29,6 @@ import 'letterbox_detector.dart';
 import '../../core/ui/backdrop_focus.dart';
 import '../../core/ui/image_fade.dart';
 import '../../core/ui/detail_prefs.dart';
-import '../../core/ui/floating_glass_header.dart';
 import '../../core/ui/poster_palette.dart';
 import '../../core/ui/mobile_hero_art.dart';
 import '../player/engine/z_player.dart';
@@ -996,14 +994,6 @@ class _DetailViewState extends State<_DetailView>
   // ── Scroll-driven app-bar title fade. PRESERVED EFFECT — reads the outer
   // NestedScrollView offset (Sozo Read's pattern). The title fades in as the
   // hero scrolls past and STAYS in while the body scrolls. ──────────────────
-  double get _headerScrollProgress {
-    if (!_scrollController.hasClients) return 0;
-    const fadeDistance = 64.0;
-    final collapseOffset = _heroHeight - kToolbarHeight;
-    return (1 - (collapseOffset - _scrollController.offset) / fadeDistance)
-        .clamp(0.0, 1.0);
-  }
-
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final shouldShow =
@@ -1181,64 +1171,25 @@ class _DetailViewState extends State<_DetailView>
   );
 
   void _share(MediaDetail detail, String sourceName) {
-    // Native OS share sheet with a Zangetsu deep link: on tap it opens the app
-    // straight to this title (on its source) if installed, else the Zangetsu
-    // site to download. The link carries the item, so sourceName is unused now.
+    // The bottom Share button uses our own AnimePlex HTTPS landing domain.
+    // The landing page opens animeplex://open for users with the app installed.
+    // The title metadata comes from widget.item.
     SharePlus.instance.share(
       ShareParams(text: ShareLink.shareText(widget.item)),
     );
   }
 
-  /// Globe — open the source's web page in the system browser. Falls back to
-  /// a snackbar when no usable URL can be derived.
-  Future<void> _openSourceSite() async {
-    final url = _sourceWebUrl();
-    if (url == null) {
-      _snack(context.l10n.noWebPageForThisSource);
-      return;
+  /// Open AnimePlex's official Instagram profile, from any title detail page.
+  Future<void> _openInstagram() async {
+    final uri = Uri.parse(
+      'https://www.instagram.com/abhi._shek_07?hvrq=dWx0eTVqd3VlZDZ5',
+    );
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) _snack('Could not open Instagram');
+    } catch (_) {
+      if (mounted) _snack('Could not open Instagram');
     }
-    final ok = await launchUrl(
-      Uri.parse(url),
-      mode: LaunchMode.externalApplication,
-    );
-    if (!ok && mounted) _snack(context.l10n.couldNotOpenSourceSite);
-  }
-
-  /// Best-effort web URL for the title. Absolute item URLs (CloudStream/JS)
-  /// pass through; Aniyomi items store a relative path, so join it onto the
-  /// source's base site (mirroring the native `baseUrl + anime.url`).
-  String? _sourceWebUrl() {
-    final u = widget.item.url.trim();
-    if (u.isEmpty) return null;
-    if (u.startsWith('http://') || u.startsWith('https://')) return u;
-    // Z Mode: the item is a metadata title (`zm://anime/mal:123`) and its
-    // sourceId is the pseudo id `zm`, so the join below found no base URL and
-    // the globe only ever said "no web page for this source". The title does
-    // live on a real source — the one Auto Resolve matched — so open that.
-    final c = ZmodeIds.parseShow(u);
-    if (c != null) return _matchedSourceWebUrl(c);
-    final base = sl<SourceRepository>().baseUrlFor(widget.item.sourceId).trim();
-    if (base.isEmpty) return null;
-    if (base.endsWith('/') && u.startsWith('/')) return base + u.substring(1);
-    return base + u;
-  }
-
-  /// The matched source's own page for a Z Mode title, or null when nothing
-  /// has matched it yet — in which case the existing snackbar is the honest
-  /// answer, because there genuinely is no page to open.
-  ///
-  /// The join is [source_actions.joinChapterUrl] rather than a second copy of
-  /// the one above: it is already tested, and it refuses a `showUrl` carrying
-  /// javascript:/file:/intent:, which matters because that value comes from a
-  /// third-party extension.
-  String? _matchedSourceWebUrl(ZCanonical c) {
-    if (!sl.isRegistered<MatchStore>()) return null;
-    final m = sl<MatchStore>().bestFor(c);
-    if (m == null) return null;
-    return source_actions.joinChapterUrl(
-      sl<SourceRepository>().baseUrlFor(m.sourceId),
-      m.showUrl,
-    );
   }
 
   bool get _subscribed =>
@@ -1669,13 +1620,6 @@ class _DetailViewState extends State<_DetailView>
         manager: manager,
         ref: ref,
         title: title,
-        nuvioHints: nuvioLinksAvailable ? StremioNuvioHints(
-          tmdbId: detail.tmdbId, imdbId: detail.imdbId, malId: detail.malId,
-          isTv: detail.tmdbIsTv ? true : null,
-          season: episodes[index].season,
-          episode: seasonEpisodeOf(episodes, episodes[index]) ?? episodes[index].number?.toInt(),
-          title: detail.title,
-        ) : null,
         bannerUrl: detail.banner ?? detail.cover,
         bannerHeaders: detail.coverHeaders,
       );
@@ -3190,19 +3134,13 @@ class _DetailViewState extends State<_DetailView>
                 // pushed down with it, so the whole page stretches.
                 expandedHeight: _heroHeight + pull,
                 pinned: true,
+                // iOS-style chip with its own background (no top fade needed).
+                // Padded to sit 14px off the edge, mirroring the top-right
+                // trailer controls.
                 leadingWidth: 62,
-                leading: Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 14),
-                  child: AnimatedBuilder(
-                    animation: _scrollController,
-                    builder: (context, _) {
-                      final progress = _headerScrollProgress;
-                      return FloatingGlassMotion(
-                        scrollProgress: progress,
-                        child: _DetailBackButton(scrollProgress: progress),
-                      );
-                    },
-                  ),
+                leading: const Padding(
+                  padding: EdgeInsets.only(left: 14),
+                  child: _DetailBackButton(),
                 ),
                 // Opaque while adaptive colour is on, painted in the same wash as the
                 // body, so the pinned bar hides scrolled content instead of letting
@@ -3288,20 +3226,6 @@ class _DetailViewState extends State<_DetailView>
                         Positioned.fill(
                           child: _HeroFade(
                             tint: ThemeController.adaptiveColour ? _tint : null,
-                          ),
-                        ),
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          right: 0,
-                          child: AnimatedBuilder(
-                            animation: _scrollController,
-                            builder: (context, _) => FloatingGlassTopScrim(
-                              scrollProgress: _headerScrollProgress,
-                              color: ThemeController.adaptiveColour
-                                  ? (_tint.value ?? AppColors.bg)
-                                  : AppColors.bg,
-                            ),
                           ),
                         ),
                         // Title and genres on the banner. They fade away as the
@@ -3486,10 +3410,10 @@ class _DetailViewState extends State<_DetailView>
                         onTap: () => _share(detail, sourceName),
                       ),
                       _IconAction(
-                        icon: Icons.public_rounded,
-                        label: context.l10n.web,
-                        tooltip: context.l10n.openSourceSite,
-                        onTap: _openSourceSite,
+                        iconWidget: const _InstagramGlyph(),
+                        label: 'Instagram',
+                        tooltip: 'Open Instagram',
+                        onTap: _openInstagram,
                       ),
                       // Novel only — a manga chapter is images, not text, and
                       // there's nothing to put in an EPUB.

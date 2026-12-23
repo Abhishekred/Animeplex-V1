@@ -1,4 +1,3 @@
-// Adapted from PR #232 by Goutam Bohra (frmewtwo).
 part of 'detail_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -412,13 +411,6 @@ class _DetailScreenTvState extends State<DetailScreenTv> {
         manager: manager,
         ref: ref,
         title: title,
-        nuvioHints: nuvioLinksAvailable ? StremioNuvioHints(
-          tmdbId: detail.tmdbId, imdbId: detail.imdbId, malId: detail.malId,
-          isTv: detail.tmdbIsTv ? true : null,
-          season: episodes[index].season,
-          episode: seasonEpisodeOf(episodes, episodes[index]) ?? episodes[index].number?.toInt(),
-          title: detail.title,
-        ) : null,
         bannerUrl: detail.banner ?? detail.cover,
         bannerHeaders: detail.coverHeaders,
       );

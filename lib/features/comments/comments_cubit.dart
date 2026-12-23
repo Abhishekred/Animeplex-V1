@@ -38,6 +38,14 @@ class CommentsAccountCubit extends Cubit<CommentsAccountState> {
 
   Future<String> startLink(String provider) => _api.startLink(provider);
 
+  Future<CommentsMe> verifyAnimePlexAccount() async {
+    await _api.startLink('animeplex');
+    final me = await refresh();
+    if (me == null) throw state.error ?? const CommentsException('ERROR');
+    if (!me.verified) throw const CommentsException('NOT_VERIFIED');
+    return me;
+  }
+
   /// Sets the username; the server's refusal (taken, not allowed...) is rethrown.
   Future<void> setUsername(String name) async {
     await _api.setUsername(name);

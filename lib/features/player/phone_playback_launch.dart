@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../core/theme/theme_controller.dart';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -25,6 +26,7 @@ import '../../core/download/download_record.dart';
 import '../downloads/episode_download_source_sheet.dart'
     show matchDownloadEpisode, resolveEpisodeDownloadShowId;
 import '../../core/repository/catalogue_repository.dart';
+import '../../core/repository/curated_catalogue.dart';
 import '../../core/discord/discord_rpc.dart';
 import '../../core/discord/discord_presence.dart';
 import '../../core/share/share_link.dart';
@@ -72,7 +74,6 @@ import 'player_screen.dart'
 import 'subtitle_style.dart';
 import 'watch_page_info.dart';
 import 'in_app_mini_player.dart';
-import '../../core/theme/theme_controller.dart';
 import '../../l10n/l10n.dart';
 import '../../core/ui/performance_prefs.dart';
 import '../detail/cubit/detail_cubit.dart' show seasonOf;
@@ -366,12 +367,13 @@ Map<String, dynamic> phonePlayerArgs({
   required int seekSeconds,
   bool isMovie = false,
   bool stremioSubtitles = false,
+  bool catalogueFallback = false,
   bool autoPlayerFallback = false,
   bool serverFailToast = false,
   bool ambientPlayer = true,
   bool ambientLandscape = false,
   String defaultAspect = 'fit',
-  String seekbarStyle = PlaybackPrefs.seekbarStyleNormal,
+  String seekbarStyle = PlaybackPrefs.seekbarStyleWavy,
   String playerUiStyle = PlaybackPrefs.playerUiClassic,
   String playerGlassBlur = PlaybackPrefs.playerGlassAuto,
   String playerSheetSide = PlaybackPrefs.playerSheetBottom,
@@ -379,7 +381,7 @@ Map<String, dynamic> phonePlayerArgs({
   List<String>? glassEpisodeLabels,
   Map<String, String>? glassStrings,
   bool megaSkip = true,
-  int megaSkipSeconds = 85,
+  int megaSkipSeconds = PlaybackPrefs.megaSkipDefault,
   String? subtitleFontPath,
   String? cover,
   Map<String, String>? coverHeaders,
@@ -389,6 +391,7 @@ Map<String, dynamic> phonePlayerArgs({
   bool portraitVideoEdgeToEdge = false,
   bool playerRespectNotch = false,
   Map<String, List<String>>? controlLayout,
+  bool adminControlsLocked = false,
   Map<String, dynamic>? watchData,
   String? showDescription,
   List<String>? availableCategories,
@@ -400,8 +403,8 @@ Map<String, dynamic> phonePlayerArgs({
   Map<String, String>? nextUpStrings,
   int sessionId = 0,
 }) {
-  final mime = source == null ? null : phoneMimeFor(source);
   final uiStyle = PlaybackPrefs.normalizePlayerUiStyle(playerUiStyle);
+  final mime = source == null ? null : phoneMimeFor(source);
   return <String, dynamic>{
     'playerUiStyle': uiStyle,
     'playerGlassBlur': PlaybackPrefs.normalizePlayerGlassBlur(playerGlassBlur),
@@ -415,6 +418,7 @@ Map<String, dynamic> phonePlayerArgs({
       'glassStrings': ?glassStrings,
     },
     if (stremioSubtitles) 'stremioSubtitles': true,
+    if (catalogueFallback) 'catalogueFallback': true,
     if (autoPlayerFallback) 'autoPlayerFallback': true,
     if (serverFailToast) 'serverFailToast': true,
     'ambientPlayer': ambientPlayer,
@@ -494,6 +498,7 @@ Map<String, dynamic> phonePlayerArgs({
     'portraitVideoEdgeToEdge': portraitVideoEdgeToEdge,
     'playerRespectNotch': playerRespectNotch,
     'controlLayout': ?controlLayout,
+    'adminControlsLocked': adminControlsLocked,
     'watchData': ?watchData,
     'showDescription': ?showDescription,
     'availableCategories': availableCategories ?? const <String>[],
@@ -656,7 +661,6 @@ Future<bool> launchPhonePlayback({
     forceInitialResume: forceInitialResume,
     onDocked: onDocked,
     onMinimizing: onMinimizing,
-    glassL10n: nextUpL10nFor(context),
     nextUpPalette: nextUpPaletteFor(context),
     nextUpStrings: nextUpStringsMap(nextUpL10nFor(context)),
   );
@@ -987,7 +991,6 @@ class PhoneNativePlayer {
     bool forceInitialResume = false,
     ({Widget content, VoidCallback restore})? Function()? onDocked,
     void Function(bool reveal)? onMinimizing,
-    AppLocalizations? glassL10n,
     NextUpThemePalette? nextUpPalette,
     Map<String, String>? nextUpStrings,
   }) async {
@@ -1055,12 +1058,14 @@ class PhoneNativePlayer {
     _simklPlayback = null;
     _simklIndex = -1;
     final subFontPath = await _stageSubtitleFont(prefs.subtitleFont);
+    final glassL10n = rootNavigatorKey.currentContext?.l10n;
     final args = phonePlayerArgs(
       title: _showTitle,
       episodeLabel: _episodeLabel(ep),
       episodeLabels: [for (final e in _episodes) _episodeLabel(e)],
       isMovie: _isMovie,
       stremioSubtitles: _sourceId == stremioSourceId,
+      catalogueFallback: _sourceId == CuratedCatalogue.id,
       autoPlayerFallback:
           engineFallback != null &&
           onEngineFallback != null &&
@@ -1163,6 +1168,7 @@ class PhoneNativePlayer {
       loadingLogo: loadingLogo,
       playerOrientation: prefs.playerOrientation,
       portraitVideoEdgeToEdge: prefs.portraitVideoEdgeToEdge,
+      adminControlsLocked: prefs.playerControlsLocked,
       playerRespectNotch: prefs.playerRespectNotch,
       controlLayout: {
         'top': prefs.playerBarTop ?? PlayerControlsConfig.defaultTop,
@@ -2357,19 +2363,13 @@ class PhoneNativePlayer {
         List<VideoSource> arrivals = const [];
         if (refresh) {
           try {
-            if (sl.isRegistered<CatalogueRepository>()) {
-              arrivals = await sl<CatalogueRepository>()
-                  .sources(
-                    tvEpisodeUrl(ep.url, requestCategory),
-                    sourceId: _sourceId,
-                    fast: false,
-                  )
-                  .timeout(const Duration(seconds: 15));
-            } else {
-              arrivals = await _resolveSources(
-                ep,
-              ).timeout(const Duration(seconds: 15));
-            }
+            final url = tvEpisodeUrl(ep.url, requestCategory);
+            final resolving = sl.isRegistered<CatalogueRepository>()
+                ? sl<CatalogueRepository>().sources(url, sourceId: _sourceId, fast: false)
+                : _resolveSources(ep);
+            arrivals = CuratedCatalogue.owns(url)
+                ? await resolving
+                : await resolving.timeout(const Duration(seconds: 15));
           } catch (_) {
             return const <Map>[];
           }
@@ -2437,13 +2437,6 @@ class PhoneNativePlayer {
               (args?['positionMs'] as num?)?.toInt() ?? payload['positionMs'];
           return payload;
         }
-      case 'setAmbientLandscape':
-        {
-          final value = _callArgs(call)?['value'] as bool?;
-          if (value == null) return null;
-          await sl<PlaybackPrefs>().setAmbientLandscape(value);
-          return null;
-        }
       case 'setAutoplayNext':
         {
           final value = _callArgs(call)?['value'] as bool?;
@@ -2458,8 +2451,16 @@ class PhoneNativePlayer {
           await sl<PlaybackPrefs>().setAmbientPlayer(value);
           return null;
         }
+      case 'setAmbientLandscape':
+        {
+          final value = _callArgs(call)?['value'] as bool?;
+          if (value == null) return null;
+          await sl<PlaybackPrefs>().setAmbientLandscape(value);
+          return null;
+        }
       case 'saveControlLayout':
         {
+          if (sl<PlaybackPrefs>().playerControlsLocked) return false;
           final layout = phoneControlLayoutForSave(
             _callArgs(call),
             sessionId: _sessionId,

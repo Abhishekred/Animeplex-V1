@@ -1509,7 +1509,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get inAppMiniPlayerSubtitle =>
-      'Keep watching while browsing Zangetsu. Pinch to resize.';
+      'Keep watching while browsing AnimePlex. Pinch to resize.';
 
   @override
   String get autoPictureInPicture => 'صورة داخل صورة تلقائيًا';
@@ -1613,17 +1613,11 @@ class AppLocalizationsAr extends AppLocalizations {
   String get animationStyle => 'نمط الحركة';
 
   @override
-  String get listRemovalAnimation => 'List removal animation';
-
-  @override
-  String get animDisintegrate => 'Disintegrate';
-
-  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       'أوقف Material You لتختار اللون بنفسك';
 
   @override
-  String get downloadsZangetsu => 'التنزيلات › Zangetsu';
+  String get downloadsZangetsu => 'التنزيلات › AnimePlex';
 
   @override
   String get removableDrive => 'وحدة تخزين قابلة للإزالة';
@@ -3006,6 +3000,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
+  String get openInBrowser => 'فتح في المتصفّح';
+
+  @override
   String get markAsRead => 'وضع علامة مقروء';
 
   @override
@@ -3306,9 +3303,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return 'وُضعت علامة «تمت المشاهدة» على $count حلقة';
   }
-
-  @override
-  String get openInBrowser => 'فتح في المتصفّح';
 
   @override
   String get openInBrowserSubtitle => 'اقرأ هذا الفصل على موقع المصدر نفسه';
@@ -4173,7 +4167,7 @@ class AppLocalizationsAr extends AppLocalizations {
       'فشل النسخ الاحتياطي في السحابة. تحقق من اتصالك — إن استمر الفشل، فقد لا يكون مخزن النسخ الاحتياطي في السحابة مُهيّأً بعد.';
 
   @override
-  String get savedToDownloadsZangetsu => 'حُفظ في التنزيلات › Zangetsu';
+  String get savedToDownloadsZangetsu => 'حُفظ في التنزيلات › AnimePlex';
 
   @override
   String restoreFailed(String error) {
@@ -5738,7 +5732,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get keepDownloadsPrivateSubtitle =>
-      'تبقى تنزيلات الفيديو الجديدة داخل Zangetsu بدل مجلد التنزيلات. وتُحذف عند إلغاء تثبيت Zangetsu. أما الفصول والملفات المصدَّرة فلا تتأثر.';
+      'تبقى تنزيلات الفيديو الجديدة داخل AnimePlex بدل مجلد التنزيلات. وتُحذف عند إلغاء تثبيت AnimePlex. أما الفصول والملفات المصدَّرة فلا تتأثر.';
 
   @override
   String get mangaPageTranslationTitle => 'Translate page';
@@ -6251,6 +6245,22 @@ class AppLocalizationsAr extends AppLocalizations {
   String get seekbarStyleNormal => 'عادي';
 
   @override
+  String get downloadLiveUpdates => 'تحديثات التنزيل المباشرة';
+
+  @override
+  String get downloadLiveUpdatesSubtitle =>
+      'اعرض تقدّم التنزيلات النشطة على واجهات نظام Android المدعومة.';
+
+  @override
+  String get downloadLiveUpdatesSettings => 'إعدادات التحديثات المباشرة للنظام';
+
+  @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get settingsAccountConnectivity => 'الحساب والاتصال';
 
   @override
@@ -6269,7 +6279,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get settingsProfiles => 'الملفات الشخصية';
 
   @override
-  String get settingsAccountName => 'حساب Zangetsu';
+  String get settingsAccountName => 'حساب AnimePlex';
 
   @override
   String get settingsConnectedServices => 'الخدمات المتصلة';
@@ -6768,16 +6778,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String playerGlassEpisode(String episode) {
     return 'الحلقة $episode';
   }
-
-  @override
-  String get downloadLiveUpdates => 'تحديثات التنزيل المباشرة';
-
-  @override
-  String get downloadLiveUpdatesSubtitle =>
-      'اعرض تقدّم التنزيلات النشطة على واجهات نظام Android المدعومة.';
-
-  @override
-  String get downloadLiveUpdatesSettings => 'إعدادات التحديثات المباشرة للنظام';
 
   @override
   String get playerTorrentFindingPeers => 'جارٍ البحث عن أقران…';

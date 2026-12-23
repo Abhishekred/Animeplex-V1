@@ -247,6 +247,8 @@ class CommentsException implements Exception {
   String get message => switch (code) {
     'NOT_SIGNED_IN' => 'Sign in to join the comments.',
     'NOT_VERIFIED' => 'Verify your account to comment.',
+    'EMAIL_CONFIRMATION_REQUIRED' => 'Confirm your AnimePlex account email, then try again.',
+    'VERIFICATION_NOT_CONFIGURED' => 'This verification method is not available.',
     'USERNAME_REQUIRED' => 'Pick a username to comment.',
     'RULES_NOT_ACCEPTED' => 'Accept the comment rules first.',
     'KIDS_PROFILE' => "Kids profiles can't comment.",

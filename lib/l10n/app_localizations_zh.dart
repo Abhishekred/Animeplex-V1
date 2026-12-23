@@ -1458,7 +1458,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get inAppMiniPlayerSubtitle =>
-      'Keep watching while browsing Zangetsu. Pinch to resize.';
+      'Keep watching while browsing AnimePlex. Pinch to resize.';
 
   @override
   String get autoPictureInPicture => '自动画中画';
@@ -1555,17 +1555,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get animationStyle => '动画风格';
 
   @override
-  String get listRemovalAnimation => 'List removal animation';
-
-  @override
-  String get animDisintegrate => 'Disintegrate';
-
-  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       '关闭 Material You 后可自选颜色';
 
   @override
-  String get downloadsZangetsu => '下载 › 斩月';
+  String get downloadsZangetsu => '下载 › AnimePlex';
 
   @override
   String get removableDrive => '可移动存储';
@@ -2911,6 +2905,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
+  String get openInBrowser => '在浏览器中打开';
+
+  @override
   String get markAsRead => 'Mark as read';
 
   @override
@@ -3199,9 +3196,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return '已观看 $count 集';
   }
-
-  @override
-  String get openInBrowser => '在浏览器中打开';
 
   @override
   String get openInBrowserSubtitle =>
@@ -4026,7 +4020,7 @@ class AppLocalizationsZh extends AppLocalizations {
       '云备份失败。请检查您的网络连接是否正常——如果备份持续失败，则可能是云备份存储尚未设置完成。';
 
   @override
-  String get savedToDownloadsZangetsu => '已保存至下载 › 斩月';
+  String get savedToDownloadsZangetsu => '已保存至下载 › AnimePlex';
 
   @override
   String restoreFailed(String error) {
@@ -5516,7 +5510,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get keepDownloadsPrivateSubtitle =>
-      'New video downloads stay inside Zangetsu instead of the Downloads folder. They are deleted when you uninstall Zangetsu. Chapters and exports are unaffected.';
+      'New video downloads stay inside AnimePlex instead of the Downloads folder. They are deleted when you uninstall AnimePlex. Chapters and exports are unaffected.';
 
   @override
   String get mangaPageTranslationTitle => 'Translate page';
@@ -6029,6 +6023,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get seekbarStyleNormal => '普通';
 
   @override
+  String get downloadLiveUpdates => '下载实时更新';
+
+  @override
+  String get downloadLiveUpdatesSubtitle => '在支持的 Android 系统界面上显示进行中的下载进度。';
+
+  @override
+  String get downloadLiveUpdatesSettings => '系统实时更新设置';
+
+  @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get settingsAccountConnectivity => '账号与连接';
 
   @override
@@ -6047,7 +6056,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsProfiles => '个人资料';
 
   @override
-  String get settingsAccountName => 'Zangetsu 账号';
+  String get settingsAccountName => 'AnimePlex 账号';
 
   @override
   String get settingsConnectedServices => '已连接的服务';
@@ -6537,15 +6546,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String playerGlassEpisode(String episode) {
     return '第$episode集';
   }
-
-  @override
-  String get downloadLiveUpdates => '下载实时更新';
-
-  @override
-  String get downloadLiveUpdatesSubtitle => '在支持的 Android 系统界面上显示进行中的下载进度。';
-
-  @override
-  String get downloadLiveUpdatesSettings => '系统实时更新设置';
 
   @override
   String get playerTorrentFindingPeers => '正在查找对等节点…';
@@ -8032,7 +8032,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
       '關閉 Material You 後可自選顏色';
 
   @override
-  String get downloadsZangetsu => '下載 › 斬月';
+  String get downloadsZangetsu => '下載 › AnimePlex';
 
   @override
   String get removableDrive => '可移除磁碟';
@@ -9259,6 +9259,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get webView => 'WebView';
 
   @override
+  String get openInBrowser => '在瀏覽器開啟';
+
+  @override
   String get copyLink => '複製連結';
 
   @override
@@ -9450,9 +9453,6 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String markedEpisodesAsWatched(int count) {
     return '已觀看 $count 集';
   }
-
-  @override
-  String get openInBrowser => '在瀏覽器開啟';
 
   @override
   String downloadChaptersQuestion(int count) {
@@ -10233,7 +10233,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
       '雲端備份失敗。請檢查您的網路連線是否正常—如果備份持續失敗，則可能是雲端備份儲存尚未設定完成。';
 
   @override
-  String get savedToDownloadsZangetsu => '已儲存至下載 › 斬月';
+  String get savedToDownloadsZangetsu => '已儲存至下載 › AnimePlex';
 
   @override
   String restoreFailed(String error) {
@@ -11512,6 +11512,15 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get seekbarStyleNormal => '一般';
 
   @override
+  String get downloadLiveUpdates => '下載即時更新';
+
+  @override
+  String get downloadLiveUpdatesSubtitle => '在支援的 Android 系統介面上顯示進行中的下載進度。';
+
+  @override
+  String get downloadLiveUpdatesSettings => '系統即時更新設定';
+
+  @override
   String get settingsAccountConnectivity => '帳號與連線';
 
   @override
@@ -11530,7 +11539,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get settingsProfiles => '個人檔案';
 
   @override
-  String get settingsAccountName => 'Zangetsu 帳號';
+  String get settingsAccountName => 'AnimePlex 帳號';
 
   @override
   String get settingsConnectedServices => '已連線的服務';
@@ -12000,15 +12009,6 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String playerGlassEpisode(String episode) {
     return '第$episode集';
   }
-
-  @override
-  String get downloadLiveUpdates => '下載即時更新';
-
-  @override
-  String get downloadLiveUpdatesSubtitle => '在支援的 Android 系統介面上顯示進行中的下載進度。';
-
-  @override
-  String get downloadLiveUpdatesSettings => '系統即時更新設定';
 
   @override
   String get playerTorrentFindingPeers => '正在尋找對等節點…';

@@ -1508,7 +1508,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get inAppMiniPlayerSubtitle =>
-      'Keep watching while browsing Zangetsu. Pinch to resize.';
+      'Keep watching while browsing AnimePlex. Pinch to resize.';
 
   @override
   String get autoPictureInPicture => 'Otomatik resim içinde resim';
@@ -1613,17 +1613,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get animationStyle => 'Animasyon stili';
 
   @override
-  String get listRemovalAnimation => 'List removal animation';
-
-  @override
-  String get animDisintegrate => 'Disintegrate';
-
-  @override
   String get turnOffMaterialYouToPickAColourYourself =>
       'Kendi rengini seçmek için Material You\'u kapat';
 
   @override
-  String get downloadsZangetsu => 'İndirilenler › Zangetsu';
+  String get downloadsZangetsu => 'İndirilenler › AnimePlex';
 
   @override
   String get removableDrive => 'Çıkarılabilir sürücü';
@@ -3008,6 +3002,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get webView => 'WebView';
 
   @override
+  String get openInBrowser => 'Tarayıcıda aç';
+
+  @override
   String get markAsRead => 'Okundu işaretle';
 
   @override
@@ -3298,9 +3295,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String markedEpisodesAsWatched(int count) {
     return '$count bölüm izlendi olarak işaretlendi';
   }
-
-  @override
-  String get openInBrowser => 'Tarayıcıda aç';
 
   @override
   String get openInBrowserSubtitle => 'Bu bölümü kaynağın kendi sitesinde oku';
@@ -4147,7 +4141,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get savedToDownloadsZangetsu =>
-      'İndirilenler › Zangetsu\'ya kaydedildi';
+      'İndirilenler › AnimePlex\'ya kaydedildi';
 
   @override
   String restoreFailed(String error) {
@@ -5673,7 +5667,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get keepDownloadsPrivateSubtitle =>
-      'Yeni video indirmeleri İndirilenler klasörü yerine Zangetsu içinde kalır. Zangetsu\'yu kaldırdığında silinirler. Kitap bölümleri ve dışa aktarmalar etkilenmez.';
+      'Yeni video indirmeleri İndirilenler klasörü yerine AnimePlex içinde kalır. AnimePlex\'yu kaldırdığında silinirler. Kitap bölümleri ve dışa aktarmalar etkilenmez.';
 
   @override
   String get mangaPageTranslationTitle => 'Translate page';
@@ -6186,6 +6180,22 @@ class AppLocalizationsTr extends AppLocalizations {
   String get seekbarStyleNormal => 'Normal';
 
   @override
+  String get downloadLiveUpdates => 'Canlı indirme güncellemeleri';
+
+  @override
+  String get downloadLiveUpdatesSubtitle =>
+      'Etkin indirmelerin ilerlemesini desteklenen Android sistem alanlarında gösterir.';
+
+  @override
+  String get downloadLiveUpdatesSettings => 'Sistem Canlı Güncelleme ayarları';
+
+  @override
+  String get listRemovalAnimation => 'List removal animation';
+
+  @override
+  String get animDisintegrate => 'Disintegrate';
+
+  @override
   String get settingsAccountConnectivity => 'Hesap ve bağlantılar';
 
   @override
@@ -6204,7 +6214,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get settingsProfiles => 'Profiller';
 
   @override
-  String get settingsAccountName => 'Zangetsu hesabı';
+  String get settingsAccountName => 'AnimePlex hesabı';
 
   @override
   String get settingsConnectedServices => 'Bağlı hizmetler';
@@ -6703,16 +6713,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String playerGlassEpisode(String episode) {
     return 'B$episode';
   }
-
-  @override
-  String get downloadLiveUpdates => 'Canlı indirme güncellemeleri';
-
-  @override
-  String get downloadLiveUpdatesSubtitle =>
-      'Etkin indirmelerin ilerlemesini desteklenen Android sistem alanlarında gösterir.';
-
-  @override
-  String get downloadLiveUpdatesSettings => 'Sistem Canlı Güncelleme ayarları';
 
   @override
   String get playerTorrentFindingPeers => 'Eşler aranıyor…';

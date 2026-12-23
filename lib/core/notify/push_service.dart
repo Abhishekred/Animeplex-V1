@@ -9,6 +9,7 @@ import '../../features/comments/open_comment_thread.dart';
 import '../announce/announcement.dart';
 import '../di/injector.dart';
 import 'notification_service.dart';
+import 'push_web_link.dart';
 
 /// Firebase Cloud Messaging — broadcast a custom notification to every user for
 /// free (FCM is $0 on all Firebase plans, unmetered).
@@ -68,9 +69,10 @@ class PushService {
       if (n != null && !_isComment(m)) {
         NotificationService.instance.showMessage(
           id: m.hashCode & 0x7fffffff,
-          title: n.title ?? 'Zangetsu',
+          title: n.title ?? 'AnimePlex',
           body: n.body ?? '',
-          imageUrl: n.android?.imageUrl,
+          imageUrl: notificationWebUri(n.android?.imageUrl ?? m.data['image'])?.toString(),
+          payload: pushLinkPayload(m.data['url'] ?? m.data['link']),
         );
       }
       if (_isComment(m)) unawaited(refreshCommentUnread());
@@ -99,6 +101,7 @@ class PushService {
     if (was) unawaited(_register());
     sl<AuthCubit>().stream.listen((a) {
       if (a.isLoggedIn && !was) unawaited(_register());
+      if (!a.isLoggedIn && was) commentUnread.value = 0;
       was = a.isLoggedIn;
     });
   }
@@ -106,7 +109,12 @@ class PushService {
   /// Updates the bell's dot from the server.
   Future<void> refreshCommentUnread() async {
     try {
-      commentUnread.value = (await sl<CommentNotificationsApi>().list()).unread;
+      if (!_loggedIn) return;
+      final user = sl<AuthCubit>().state.user?.id;
+      final page = await sl<CommentNotificationsApi>().list();
+      if (_loggedIn && user == sl<AuthCubit>().state.user?.id) {
+        commentUnread.value = page.unread;
+      }
     } catch (_) {}
   }
 
@@ -142,7 +150,12 @@ class PushService {
   /// A tap on a notification: a comment one opens that title's Comments; the
   /// rest are recorded as announcements.
   void _opened(RemoteMessage m) {
-    if (!_isComment(m)) return _record(m);
+    if (!_isComment(m)) {
+      _record(m);
+      unawaited(openPushWebLink(m.data['url'] ?? m.data['link']));
+      return;
+    }
+    if (!_loggedIn) return;
     openCommentThread(
       m.data['subject_key'],
       commentId: int.tryParse(m.data['comment_id'] ?? ''),
@@ -160,20 +173,16 @@ class PushService {
       final store = sl<AnnouncementStore>();
       final id = 'push_${m.messageId ?? m.hashCode}';
       if (store.has(id)) return;
-      final rawLink = m.data['url'] ?? m.data['link'];
-      final link = rawLink is String &&
-              (rawLink.startsWith('http://') || rawLink.startsWith('https://'))
-          ? rawLink
-          : null;
+      final link = notificationWebUri(m.data['url'] ?? m.data['link'])?.toString();
       unawaited(store.saveNew(
         Announcement(
           id: id,
-          title: n.title ?? 'Zangetsu',
+          title: n.title ?? 'AnimePlex',
           body: n.body ?? '',
           actionLabel: link != null ? 'Open' : null,
           actionUrl: link,
           date: _today(m.sentTime),
-          imageUrl: n.android?.imageUrl,
+          imageUrl: notificationWebUri(n.android?.imageUrl ?? m.data['image'])?.toString(),
         ),
         m.sentTime?.millisecondsSinceEpoch ??
             DateTime.now().millisecondsSinceEpoch,
