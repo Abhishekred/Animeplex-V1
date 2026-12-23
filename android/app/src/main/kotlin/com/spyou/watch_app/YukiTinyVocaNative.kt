@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal object YukiTinyVocaNative {
     const val SIZE = 11141472L
     private const val HASH = "649259b3bc566e978c7b37c4cb3ce5744b2dadfb9dbeaa61697096250e3fda39"
-    private const val URL_MODEL = "https://huggingface.co/RL10x/tiny-voca-hindi/resolve/e8acd1f7bd063c898f7c4bd9f6f939f256a22597/tts_hi_q8_0.gguf"
+    private const val URL_MODEL = "https://animeplex-voice-models.ttest.workers.dev/v1.0.0/tts_hi_q8_0.gguf"
     val available: Boolean by lazy { runCatching { System.loadLibrary("yuki_tiny_voca"); true }.getOrDefault(false) }
     val executor = Executors.newSingleThreadExecutor()
     private val downloads = Executors.newSingleThreadExecutor()
@@ -31,6 +31,8 @@ internal object YukiTinyVocaNative {
         else -> "conv"
     }
     fun file(context: Context) = File(context.filesDir, "yuki-tiny-$HASH.gguf")
+    private fun partialFile(context: Context) = File(context.filesDir, "yuki-tiny-$HASH.part")
+    fun partialBytes(context: Context): Long = partialFile(context).length().coerceIn(0L, SIZE)
     fun installed(context: Context) = file(context).let { it.isFile && it.length()==SIZE }
     external fun nativeWarm(path: String, threads: Int): Boolean
     external fun nativeRender(path: String, threads: Int, text: ByteArray, style: String, seed: Long, speed: Float): ByteArray?
@@ -44,41 +46,55 @@ internal object YukiTinyVocaNative {
         val app=context.applicationContext
         downloads.execute {
             if(installed(app)){done(true);return@execute}
-            var tmp:File?=null
+            val tmp=partialFile(app)
             var conn:HttpURLConnection?=null
             val ok=runCatching {
                 check(available && active())
-                tmp=File.createTempFile("yuki-tiny-", ".part", app.filesDir)
-                val digest=MessageDigest.getInstance("SHA-256")
-                // Follow only HTTPS redirects; the final bytes must match the pinned hash.
-                var url=URL(URL_MODEL)
-                repeat(6) {
-                    if(conn==null) {
-                        check(url.protocol=="https" && active())
-                        val c=url.openConnection() as HttpURLConnection
-                        c.instanceFollowRedirects=false;c.connectTimeout=15000;c.readTimeout=30000
-                        if(c.responseCode in 300..399) {
-                            val target=c.getHeaderField("Location");c.disconnect();url=URL(url,requireNotNull(target))
-                        } else { conn=c }
+                if(tmp.length()>SIZE)check(tmp.delete())
+                var count=tmp.length()
+                if(count<SIZE) {
+                    val c=(URL(URL_MODEL).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects=false;connectTimeout=15000;readTimeout=30000
+                        setRequestProperty("Accept-Encoding","identity")
+                        if(count>0)setRequestProperty("Range","bytes=$count-")
                     }
+                    conn=c
+                    when(c.responseCode) {
+                        206 -> {
+                            check(count>0 && c.getHeaderField("Content-Range")=="bytes $count-${SIZE-1}/$SIZE")
+                            check(c.getHeaderField("Content-Length")?.toLongOrNull()==SIZE-count)
+                        }
+                        200 -> {
+                            check(c.getHeaderField("Content-Length")?.toLongOrNull()==SIZE)
+                            // A server may ignore Range. Only a validated full response can reset the checkpoint.
+                            count=0L
+                        }
+                        else -> error("Voice pack unavailable")
+                    }
+                    var previous=(count*100/SIZE).toInt();progress(previous)
+                    c.inputStream.use { input -> FileOutputStream(tmp,count>0).use { out ->
+                        val bytes=ByteArray(64*1024)
+                        try {
+                            while(true) {
+                                check(active());val n=input.read(bytes);if(n<0)break
+                                check(count+n<=SIZE);out.write(bytes,0,n);count+=n
+                                val pct=(count*100/SIZE).toInt();if(pct!=previous){previous=pct;progress(pct)}
+                            }
+                        } finally {out.flush();out.fd.sync()}
+                    } }
                 }
-                val c=checkNotNull(conn);check(c.responseCode==200)
-                var count=0L;var previous=-1
-                c.inputStream.use { input -> FileOutputStream(checkNotNull(tmp)).use { out ->
+                check(active() && count==SIZE && tmp.length()==SIZE)
+                val digest=MessageDigest.getInstance("SHA-256")
+                tmp.inputStream().use { input ->
                     val bytes=ByteArray(64*1024)
-                    while(true) {
-                        check(active());val n=input.read(bytes);if(n<0)break
-                        count+=n;check(count<=SIZE);digest.update(bytes,0,n);out.write(bytes,0,n)
-                        val pct=(count*100/SIZE).toInt();if(pct!=previous){previous=pct;progress(pct)}
-                    }
-                    out.flush();out.fd.sync()
-                } }
+                    while(true){check(active());val n=input.read(bytes);if(n<0)break;digest.update(bytes,0,n)}
+                }
                 val hash=digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
-                check(active() && count==SIZE && hash==HASH)
-                check(checkNotNull(tmp).renameTo(file(app)))
+                if(hash!=HASH){tmp.delete();error("Checksum mismatch")}
+                check(active() && tmp.renameTo(file(app)))
                 true
             }.getOrDefault(false)
-            conn?.disconnect();tmp?.delete();done(ok)
+            conn?.disconnect();done(ok)
         }
     }
 }

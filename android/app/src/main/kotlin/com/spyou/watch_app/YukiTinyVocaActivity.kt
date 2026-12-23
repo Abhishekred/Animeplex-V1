@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class YukiTinyVocaActivity:Activity(){
     private val active=AtomicBoolean(true)
     private var downloading=false
+    private val downloadActive=AtomicBoolean(false)
     private lateinit var status:TextView
     private lateinit var download:Button
     private lateinit var preview:Button
@@ -28,7 +29,7 @@ class YukiTinyVocaActivity:Activity(){
         body.addView(label("Tiny Voca Hindi · Offline voice",24f))
         body.addView(label("Female voice · 11.1 MB download · 8 moods · runs locally on ARM64"))
         status=label("");body.addView(status)
-        download=button("Download voice pack"){install()}
+        download=button("Download voice pack"){if(downloading){downloadActive.set(false);download.isEnabled=false;status.text="Pausing download…"}else install()}
         text=EditText(this).apply{setText("अरे सुनो, आज तुम्हारा दिन कैसा रहा? चलो कुछ अच्छा देखते हैं।");maxLines=6;hint="Hindi text"};body.addView(text)
         style=Spinner(this).apply{adapter=ArrayAdapter(this@YukiTinyVocaActivity,android.R.layout.simple_spinner_dropdown_item,YukiTinyVocaNative.styles.keys.toList())};body.addView(style)
         preview=button("Play voice preview"){startOrStopPreview()}
@@ -43,16 +44,18 @@ class YukiTinyVocaActivity:Activity(){
     }
     private fun refresh(){
         val supported=YukiTinyVocaNative.available;val installed=YukiTinyVocaNative.installed(this)
-        download.isEnabled=supported&&!installed&&!downloading
+        val saved=YukiTinyVocaNative.partialBytes(this)
+        download.isEnabled=supported&&!installed&&(!downloading||downloadActive.get())
+        download.text=when{installed->"Voice pack installed";downloading->"Pause download";saved>0->"Resume voice pack";else->"Download voice pack"}
         preview.isEnabled=supported&&installed&&!downloading
         select.isEnabled=supported&&installed&&!downloading
-        if(!downloading&&!speaking)status.text=when{!supported->"Native voice not available on this device.";installed->if(YukiHimaChoice.get(this,profile)==YukiHimaChoice.TINY)"Installed · active for Yuki" else "Installed · ready for preview";else->"Download once to use this voice offline."}
+        if(!downloading&&!speaking)status.text=when{!supported->"Native voice not available on this device.";installed->if(YukiHimaChoice.get(this,profile)==YukiHimaChoice.TINY)"Installed · active for Yuki" else "Installed · ready for preview";saved>0->"Download paused · ${saved*100/YukiTinyVocaNative.SIZE}% saved";else->"Download once to use this voice offline."}
     }
     private fun install(){
-        downloading=true;refresh();status.text="Downloading model…"
-        YukiTinyVocaNative.download(this,{active.get()},{pct->runOnUiThread{if(active.get())status.text="Downloading… $pct%"}}){ok->runOnUiThread{
+        downloadActive.set(true);downloading=true;refresh();status.text="Downloading model…"
+        YukiTinyVocaNative.download(this,{active.get()&&downloadActive.get()},{pct->runOnUiThread{if(active.get()&&downloadActive.get())status.text="Downloading… $pct%"}}){ok->runOnUiThread{
             if(!active.get())return@runOnUiThread
-            downloading=false;refresh();if(!ok)status.text="Download failed or checksum did not match. Retry."
+            val paused=!downloadActive.getAndSet(false);downloading=false;refresh();if(!ok)status.text=if(paused)"Download paused. Tap Resume voice pack." else "Download interrupted or checksum did not match. Saved progress can be resumed."
         }}
     }
     private fun startOrStopPreview(){
@@ -64,5 +67,5 @@ class YukiTinyVocaActivity:Activity(){
         engine.speak(input,preset,{status.text="Playing offline"},{speaking=false;preview.text="Play voice preview";refresh()},{message->speaking=false;preview.text="Play voice preview";refresh();status.text=message})
     }
     override fun onPause(){speech?.cancel();speaking=false;if(::preview.isInitialized)preview.text="Play voice preview";super.onPause()}
-    override fun onDestroy(){active.set(false);speech?.close();speech=null;super.onDestroy()}
+    override fun onDestroy(){active.set(false);downloadActive.set(false);speech?.close();speech=null;super.onDestroy()}
 }

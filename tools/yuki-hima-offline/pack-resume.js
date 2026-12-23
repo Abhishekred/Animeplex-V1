@@ -32,7 +32,7 @@ async function resumePiece(p,onBytes){
  }
  if(!response.ok||!response.body)throw Error("Download failed: "+p.file);
  const range=response.headers.get("Content-Range");
- if(response.status===206&&(!offset||(range&&!range.startsWith("bytes "+offset+"-"))))throw Error("Unexpected download range");
+ if(response.status===206&&(!offset||range!==("bytes "+offset+"-"+(p.gz-1)+"/"+p.gz)))throw Error("Unexpected download range");
  let skip=response.status===200?offset:0;
  const reader=response.body.getReader();
  try {

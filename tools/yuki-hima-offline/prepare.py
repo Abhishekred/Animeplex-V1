@@ -14,7 +14,7 @@ SRC = BUILD / "hima-tts-cpp"
 SITE = BUILD / "site"
 CPP_REV = "2a5310be358ae92f41437549ef8c3765c51bfb2c"
 HF_REV = "767a265cd86cb745284f00f4b0f6d810c7173dc4"
-MODEL_URL = "https://huggingface.co/Prahaladha/hima-tts-web/resolve/" + HF_REV + "/"
+MODEL_URL = "https://animeplex-voice-models.ttest.workers.dev/v1.0.0/"
 EXPECTED = "8272d24c6e504fbb9f08a8cd6452234b50bd613183c2e5aaf5fc8e7a84c67ecd"
 
 def run(*args, cwd=None):
@@ -105,8 +105,7 @@ def main():
         shutil.copy2(SRC / "web/out" / name, SITE / name)
     shutil.copy2(SRC / "LICENSE", SITE / "UPSTREAM-LICENSE")
     worker = (SRC / "web/worker.js").read_text().replace("__HF_REV__", HF_REV)
-    # The lab deliberately serves all model pieces locally; no speech text or runtime
-    # model download goes to an outside origin.
+    # The dev lab serves local pieces; Android runtime downloads only pinned model files from the mirror gateway.
     start = worker.index("const MODELS = ")
     end = worker.index(";", start)
     runtime_only = "--runtime-only" in sys.argv
@@ -117,7 +116,8 @@ def main():
     (SITE / "worker.js").write_text(patch_worker(worker))
     for name in ("index.html", "lab.js", "auto.html", "auto.js"):
         shutil.copy2(ROOT / name, SITE / name)
-    download("manifest.json", models / "manifest.json")
+    # The pinned manifest ships with the app build; download endpoints serve only the model bytes.
+    shutil.copy2(ROOT / "manifest.json", models / "manifest.json")
     manifest = json.loads((models / "manifest.json").read_text())
     selected = manifest["files"]["hi-voices.bin"]
     if selected["sha256"] != EXPECTED:

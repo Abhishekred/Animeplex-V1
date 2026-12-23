@@ -41,7 +41,7 @@ internal object YukiHimaHost {
                         addHeader("Cross-Origin-Resource-Policy", "same-origin")
                         addHeader("X-Content-Type-Options", "nosniff")
                         addHeader("Referrer-Policy", "no-referrer")
-                        val connect = if (session.uri == "/auto.html") "'self'" else "'self' https://huggingface.co https://*.huggingface.co https://*.hf.co"
+                        val connect = if (session.uri == "/auto.html") "'self'" else "'self' https://animeplex-voice-models.ttest.workers.dev"
                         addHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src $connect; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
                     }
                 } catch (_: Exception) { newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found") }
