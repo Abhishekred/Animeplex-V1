@@ -1,15 +1,14 @@
-import 'dart:convert';
-
 import 'package:dio/dio.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../app_config.dart';
+import '../environment.dart';
 import 'announcement.dart';
 
-/// Fetches the developer announcements feed (a public JSON file in the app repo)
+/// Fetches active announcements published from the AnimePlex admin panel.
 /// and records any not-yet-seen announcements that target the running version.
 ///
-/// Read-only and fail-safe: offline, GitHub down, or malformed JSON all resolve
+/// Read-only and fail-safe: offline, Supabase down, or malformed JSON all resolve
 /// to "nothing new" — it never throws and never blocks launch.
 class AnnouncementService {
   AnnouncementService(this._dio, this._store);
@@ -22,24 +21,32 @@ class AnnouncementService {
   /// the store. Returns `[]` on any error.
   Future<List<Announcement>> check() async {
     try {
-      final res = await _dio.get<String>(
+      final res = await _dio.get<List<dynamic>>(
         kAnnouncementsUrl,
+        queryParameters: const {
+          'select': 'id,title,body,type,action_url,action_label,image_url,min_version,max_version,created_at',
+          'is_active': 'eq.true',
+          'order': 'created_at.desc',
+          'limit': '1000',
+        },
         options: Options(
-          // raw.githubusercontent serves .json as text/plain, so take the raw
-          // body and decode it ourselves rather than trusting content-type.
-          responseType: ResponseType.plain,
+          headers: const {
+            'apikey': Environment.supabaseAnonKey,
+            'Accept': 'application/json',
+          },
           receiveTimeout: const Duration(seconds: 12),
           sendTimeout: const Duration(seconds: 12),
         ),
       );
-      final list = _extractList(res.data);
+      final list = res.data ?? const [];
       if (list.isEmpty) return const [];
 
       final current = _normalize((await PackageInfo.fromPlatform()).version);
       final fresh = <Announcement>[];
       var stamp = DateTime.now().millisecondsSinceEpoch;
-      for (final raw in list) {
-        if (raw is! Map) continue;
+      for (final row in list) {
+        if (row is! Map) continue;
+        final raw = announcementFeedEntry(row);
         final a = Announcement.fromJson(raw);
         if (a == null) continue;
         if (_store.has(a.id)) continue; // already recorded on a prior run
@@ -57,21 +64,6 @@ class AnnouncementService {
     } catch (_) {
       return const [];
     }
-  }
-
-  List _extractList(String? body) {
-    if (body == null || body.trim().isEmpty) return const [];
-    dynamic data;
-    try {
-      data = jsonDecode(body);
-    } catch (_) {
-      return const [];
-    }
-    if (data is Map && data['announcements'] is List) {
-      return data['announcements'] as List;
-    }
-    if (data is List) return data;
-    return const [];
   }
 
   /// A version-targeted announcement shows only when the running version is
@@ -102,4 +94,24 @@ class AnnouncementService {
     }
     return 0;
   }
+}
+
+/// Adapt database columns to the app's existing announcement and version format.
+/// A missing label gets the existing admin convention, "Open".
+Map<String, dynamic> announcementFeedEntry(Map row) {
+  final link = (row['action_url'] ?? '').toString().trim();
+  final label = (row['action_label'] ?? '').toString().trim();
+  final date = (row['created_at'] ?? '').toString();
+  final image = (row['image_url'] ?? '').toString().trim();
+  return {
+    'id': row['id'],
+    'title': row['title'],
+    'body': row['body'],
+    'type': row['type'],
+    'date': date.length >= 10 ? date.substring(0, 10) : null,
+    'action': link.isEmpty ? null : {'label': label.isEmpty ? 'Open' : label, 'url': link},
+    'imageUrl': image.startsWith('https://') ? image : null,
+    'minVersion': row['min_version'],
+    'maxVersion': row['max_version'],
+  };
 }

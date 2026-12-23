@@ -1,3 +1,5 @@
+import 'environment.dart';
+
 /// User-facing product name.
 const String kAppName = 'AnimePlex';
 
@@ -42,11 +44,10 @@ const String kLogIntakeUrl = 'https://animeplex-logs.ttest.workers.dev';
 const String kProfilePickerArtworkManifestUrl =
     'https://pub-31b012ff212e4f15934133826c1d9570.r2.dev/profile-picker/manifest.json';
 
-/// Developer announcements feed (a plain JSON file in the public app repo).
-/// The app READS this on launch to show in-app announcements — never writes.
-/// Edit + push that file to broadcast a message to every user.
+/// Public, read-only feed of active announcements from the AnimePlex admin.
+/// Drafts and identity fields are protected by Supabase RLS/column grants.
 const String kAnnouncementsUrl =
-    'https://raw.githubusercontent.com/Spyou/Zangetsu/main/announcements.json';
+    '${Environment.supabaseUrl}/rest/v1/app_announcements';
 
 /// TMDB API key for movie/TV trailer lookups (TrailerService). Anime trailers
 /// use AniList and need no key. Supply via `--dart-define=TMDB_API_KEY=...`,
