@@ -6,8 +6,9 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hive/hive.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
-    show AuthException, UserAttributes;
+    show AuthException, UserAttributes, SignOutScope;
 
+import '../../core/notify/push_service.dart';
 import '../../core/supabase/auth_user.dart';
 import '../../core/supabase/supabase_service.dart';
 
@@ -456,14 +457,38 @@ class AuthCubit extends Cubit<AuthState> {
     }
   }
 
+  bool _loggingOut = false;
+
   Future<void> logout() async {
+    if (_loggingOut) return;
+    _loggingOut = true;
+    final owner = state.user?.id;
     try {
-      await _sb.client.auth.signOut();
-    } catch (_) {
-      /* ignore — clear locally regardless */
+      await PushService.instance.unregisterAccount().timeout(
+        const Duration(seconds: 4),
+        onTimeout: () {},
+      );
+      if (state.user?.id != owner) return;
+      final current = _sb.client.auth.currentSession?.user.id;
+      if (current != null && owner != null && current != owner) return;
+      try {
+        // The SDK removes the local session before revoking it on the server.
+        await _sb.client.auth.signOut(scope: SignOutScope.local)
+            .timeout(const Duration(seconds: 5));
+      } catch (_) {
+        // A failed server revoke must not block a completed local sign-out.
+      }
+      if (state.user?.id != null && state.user?.id != owner) return;
+      if (_sb.client.auth.currentSession != null) {
+        // Do not tell the rest of the app to wipe data while auth is still live.
+        emit(state.copyWith(error: () => 'Could not sign out. Please try again.'));
+        return;
+      }
+      _clearCachedUser();
+      if (!isClosed) emit(const AuthState(status: AuthStatus.unauthenticated));
+    } finally {
+      _loggingOut = false;
     }
-    _clearCachedUser();
-    emit(const AuthState(status: AuthStatus.unauthenticated));
   }
 
   Future<bool> updateName(String name) async {

@@ -161,6 +161,9 @@ jobs:
       - name: Test assistant movie title matching
         run: flutter test test/features/assistant/yuki_title_test.dart
 
+      - name: Test logout, reading backup and profile lock isolation
+        run: flutter test test/features/auth/reconnect_revalidate_test.dart test/core/profiles/synced_profile_lock_store_test.dart test/core/profiles/profile_local_data_test.dart test/core/ui/steady_gif_test.dart test/core/announce/announcement_feed_test.dart test/core/backup/account_scope_backup_test.dart
+
       - name: Prepare Android release build
         run: flutter build apk --release --target-platform android-arm64 --config-only
 

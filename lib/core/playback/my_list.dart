@@ -334,6 +334,8 @@ class MyListStore {
     final uid = _currentUserId();
     if (uid == null) return (pushed: 0, failed: 0);
     final profileId = _profileId;
+    bool sameScope() => _currentUserId() == uid && _profileId == profileId;
+    final entries = _allFor(profileId).toList(growable: false);
     final cloudKeys = <String>{};
     final deletedKeys = <String>{};
     var readOk = true;
@@ -354,8 +356,10 @@ class MyListStore {
       readOk = false;
     }
     if (!readOk) return (pushed: 0, failed: 1);
+    if (!sameScope()) return (pushed: 0, failed: 1);
     var pushed = 0, failed = 0;
-    for (final m in _allFor(profileId)) {
+    for (final m in entries) {
+      if (!sameScope()) return (pushed: pushed, failed: failed + 1);
       final key = _key(m, profileId);
       if (cloudKeys.contains(key)) continue; // already in cloud — don't clobber
       if (deletedKeys.contains(_deleteKey(m.sourceId, m.id)) &&
@@ -364,12 +368,13 @@ class MyListStore {
       }
       try {
         await _remote.upsert(_cloudRow(uid, m, profileId));
+        if (!sameScope()) return (pushed: pushed, failed: failed + 1);
         pushed++;
       } catch (_) {
         failed++;
       }
     }
-    return (pushed: pushed, failed: failed);
+    return (pushed: pushed, failed: sameScope() ? failed : failed + 1);
   }
 
   /// One-time-per-account backfill: push the local list up BEFORE the first

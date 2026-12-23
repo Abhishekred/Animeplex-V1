@@ -17,6 +17,7 @@ class SyncedProfileLockStore extends ProfileLockStore {
     this.onGrantsChanged,
     this.isolateGuestData,
     this.isOffline,
+    this.hasLocalData,
   }) : _remote = remote,
        _currentUserId = currentUserId,
        _secure = storage ?? const FlutterSecureStorage();
@@ -27,6 +28,7 @@ class SyncedProfileLockStore extends ProfileLockStore {
   final void Function(Map<String, String>)? onGrantsChanged;
   final Future<void> Function()? isolateGuestData;
   final bool Function()? isOffline;
+  final Future<bool> Function(String profileId)? hasLocalData;
   final _grants = <String, ({String token, int version, DateTime expires})>{};
   final _versions = <String, int>{};
   final _recoveryCodes = <String, String>{};
@@ -655,9 +657,34 @@ class SyncedProfileLockStore extends ProfileLockStore {
     }
   }
 
+  /// `synced_profile_status_<owner>_<profile>`: true when the profile it names
+  /// has no data left on this phone.
+  ///
+  /// Owner and profile are joined by `_`, which an id may also contain, so
+  /// every split point is tried and the note only counts as empty when none of
+  /// them has data. Anything unreadable counts as not empty.
+  Future<bool> _isEmptyForeignStatus(String key) async {
+    final check = hasLocalData;
+    if (check == null) return false;
+    final rest = key.substring('synced_profile_status_'.length);
+    var splits = 0;
+    for (var i = rest.indexOf('_'); i >= 0; i = rest.indexOf('_', i + 1)) {
+      splits++;
+      final String profileId;
+      try {
+        profileId = Uri.decodeComponent(rest.substring(i + 1));
+      } on ArgumentError {
+        return false;
+      }
+      if (await check(profileId)) return false;
+    }
+    return splits > 0;
+  }
+
   Future<void> requireBackupAccess() async {
     final owner = _checkOwner();
     final saved = await _secure.readAll();
+    if (_checkOwner() != owner) throw const ProfileLockException('session_changed');
     final prefix = owner == null ? null : _key('status', '');
     for (final entry in saved.entries) {
       if (entry.key.startsWith('profile_lock_')) {
@@ -669,9 +696,17 @@ class SyncedProfileLockStore extends ProfileLockStore {
         throw const ProfileLockException('invalid_response');
       }
       if (prefix == null || !entry.key.startsWith(prefix)) {
+        // A note from a different account alone shouldn't block backup when
+        // that profile's local data is demonstrably gone. A stale unlocked
+        // note is NOT sufficient: another device may have since set a PIN.
+        if (owner != null && await _isEmptyForeignStatus(entry.key)) {
+          if (_checkOwner() != owner) throw const ProfileLockException('session_changed');
+          continue;
+        }
         throw const ProfileLockException('backup_other_account');
       }
     }
+    if (_checkOwner() != owner) throw const ProfileLockException('session_changed');
     if (owner == null) return;
     final status = await _request('status');
     final profiles = status['profiles'];
@@ -687,6 +722,7 @@ class SyncedProfileLockStore extends ProfileLockStore {
         Map<String, dynamic>.from(value),
       );
     }
+    if (_checkOwner() != owner) throw const ProfileLockException('session_changed');
     await _request('backup_access');
   }
 }

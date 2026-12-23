@@ -546,6 +546,23 @@ void main() {
     },
   );
 
+  test('an old foreign note is skipped only when its local data is gone', () async {
+    remote.locked = false;
+    var hasData = true;
+    final locks = SyncedProfileLockStore(
+      remote: remote,
+      currentUserId: () => owner,
+      storage: storage,
+      hasLocalData: (_) async => hasData,
+    );
+    await locks.isLocked('private');
+    owner = 'account-b';
+    await expectLater(locks.requireBackupAccess(), throwsA(isA<ProfileLockException>()));
+    hasData = false;
+    await locks.requireBackupAccess();
+    expect(storage.values.keys, contains('synced_profile_status_account-a_private'));
+  });
+
   test('offline backup cannot trust a stale unlocked profile status', () async {
     remote.locked = false;
     final locks = SyncedProfileLockStore(

@@ -57,6 +57,7 @@ import '../profiles/viewer_profile.dart';
 import '../profiles/profile_lock_store.dart';
 import '../profiles/profile_lock_remote.dart';
 import '../profiles/synced_profile_lock_store.dart';
+import '../profiles/profile_local_data.dart';
 import '../profiles/profile_avatar_uploader.dart';
 import '../search/title_suggestion_service.dart';
 import '../ui/animation_prefs.dart';
@@ -377,6 +378,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
         }
       },
       isolateGuestData: () => sl<ViewerProfileStore>().isolateGuestData(),
+      hasLocalData: profileHasLocalData,
     ),
   );
   String currentProfileId() => sl<ViewerProfileStore>().dataProfileId;
@@ -959,7 +961,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
         mangayomi: mangayomiManager,
       ),
       LibraryBackup(),
-      SettingsBackup(),
+      SettingsBackup(profileOwner: () => currentUserId() ?? 'local'),
       notifications: NotificationsBackup(
         subscriptions: () => sl<SubscriptionStore>(),
         announcements: () => sl<AnnouncementStore>(),
@@ -968,6 +970,7 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
         onSubscriptionsChanged: CsNotify.sync,
       ),
       stremio: () => sl<StremioBackup>(),
+      authorizationScope: () => '${currentUserId() ?? 'local'}:${currentProfileId()}',
       authorize: () => (sl<ProfileLockStore>() as SyncedProfileLockStore)
           .requireBackupAccess(),
     ),

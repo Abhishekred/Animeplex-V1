@@ -490,6 +490,8 @@ class WatchHistory {
     final uid = _currentUserId();
     if (uid == null) return (pushed: 0, failed: 0);
     final profileId = _profileId;
+    bool sameScope() => _currentUserId() == uid && _profileId == profileId;
+    final entries = _entriesFor(profileId).toList(growable: false);
     // What the cloud already has, and how fresh — so we don't clobber newer.
     final cloudTimes = <String, int>{};
     var readOk = true;
@@ -504,13 +506,16 @@ class WatchHistory {
     } catch (_) {
       readOk = false; // couldn't read cloud — treat as incomplete below
     }
+    if (!sameScope()) return (pushed: 0, failed: 1);
     var pushed = 0, failed = 0;
-    for (final e in _entriesFor(profileId)) {
+    for (final e in entries) {
+      if (!sameScope()) return (pushed: pushed, failed: failed + 1);
       final key = _key(e.sourceId, e.showId, profileId);
       final cloudT = cloudTimes[key];
       if (cloudT != null && cloudT >= e.updatedAt) continue; // cloud same/newer
       try {
         await _remote.upsert(_rowFor(uid, e, profileId));
+        if (!sameScope()) return (pushed: pushed, failed: failed + 1);
         pushed++;
         if (_matchesLocalEntry(key, e)) await _clearPending(key, profileId);
       } catch (_) {
@@ -518,7 +523,7 @@ class WatchHistory {
       }
     }
     if (!readOk) failed++;
-    return (pushed: pushed, failed: failed);
+    return (pushed: pushed, failed: sameScope() ? failed : failed + 1);
   }
 
   /// One-time-per-account backfill: push the local history up BEFORE the first

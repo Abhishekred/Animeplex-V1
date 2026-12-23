@@ -22,6 +22,13 @@ import 'package:hive/hive.dart';
 /// closed box and [build] skips it silently, so a lazily-opened box would look
 /// backed up and quietly save nothing.
 class SettingsBackup {
+  SettingsBackup({this.profileOwner});
+
+  final String Function()? profileOwner;
+
+  bool _ownsProfileMetadata(String key, String owner) => const [
+    'profiles:', 'active:', 'pending:', 'recoverable:', 'dismissed-recovery:',
+  ].any((prefix) => key == '$prefix$owner');
   static const List<String> boxNames = [
     'playback_prefs', // player, subtitle style, DNS, speed, etc.
     'app_prefs', // active source + app-level prefs
@@ -55,12 +62,16 @@ class SettingsBackup {
   /// Closed boxes are silently skipped.
   Map<String, dynamic> build() {
     final out = <String, dynamic>{};
+    final owner = profileOwner?.call();
     for (final name in boxNames) {
       final box = _boxFor(name);
       if (box == null) continue;
-      out[name] = Map<String, dynamic>.from(
-        (box.toMap() as Map).map((k, v) => MapEntry(k.toString(), v)),
-      );
+      out[name] = <String, dynamic>{
+        for (final entry in (box.toMap() as Map).entries)
+          if (name != 'viewer_profiles' || owner == null ||
+              _ownsProfileMetadata(entry.key.toString(), owner))
+            entry.key.toString(): entry.value,
+      };
     }
     return out;
   }
@@ -69,6 +80,7 @@ class SettingsBackup {
   /// Closed boxes and unknown box names are silently skipped.
   /// Never calls `clear()` — only `putAll`.
   Future<void> merge(Map<String, dynamic> data) async {
+    final owner = profileOwner?.call();
     for (final entry in data.entries) {
       final kv = entry.value;
       if (kv is! Map) continue;
@@ -77,6 +89,11 @@ class SettingsBackup {
       // Per-key put (not putAll): a Box<Map> rejects a Map<String,dynamic> whose
       // static value type isn't Map, whereas put() checks each value at runtime.
       for (final e in kv.entries) {
+        if (entry.key == 'viewer_profiles' && owner != null &&
+            !_ownsProfileMetadata(e.key.toString(), owner)) continue;
+        if (owner != null && profileOwner?.call() != owner) {
+          throw StateError('Account changed during restore');
+        }
         await box.put(e.key, e.value);
       }
     }

@@ -22,10 +22,12 @@ class BackupService {
     this._settings, {
     DateTime Function()? now,
     Future<void> Function()? authorize,
+    String Function()? authorizationScope,
     StremioBackup Function()? stremio,
     NotificationsBackup? notifications,
   }) : _now = now ?? DateTime.now,
        _authorize = authorize,
+       _authorizationScope = authorizationScope,
        _stremio = stremio,
        _notifications = notifications;
   final StremioBackup Function()? _stremio;
@@ -36,10 +38,21 @@ class BackupService {
   final DateTime Function() _now;
   final Future<void> Function()? _authorize;
   bool _authorized = false;
+  final String Function()? _authorizationScope;
+  String? _authorizedScope;
+
+  void _requireScope(String? scope) {
+    if (_authorizationScope?.call() != scope) {
+      throw StateError('Account or profile changed during backup');
+    }
+  }
 
   Future<void> authorize() async {
     _authorized = false;
+    final scope = _authorizationScope?.call();
     await _authorize?.call();
+    _requireScope(scope);
+    _authorizedScope = scope;
     _authorized = true;
   }
 
@@ -50,6 +63,7 @@ class BackupService {
       );
     }
     _authorized = false;
+    if (_authorize != null) _requireScope(_authorizedScope);
     final out = <BackupBundle, Map<String, dynamic>>{};
     if (bundles.contains(BackupBundle.sources)) {
       out[BackupBundle.sources] = _sources.build();
@@ -72,14 +86,17 @@ class BackupService {
     String? password,
     bool forFile = false,
   }) async {
+    final scope = _authorizationScope?.call();
     final payload = build(bundles);
     if (bundles.contains(BackupBundle.sources) && _stremio != null) {
       final envelope = await _stremio().encode(
         password: password,
         forFile: forFile,
       );
+      _requireScope(scope);
       (payload['bundles']['sources'] as Map)['stremio'] = envelope;
     }
+    _requireScope(scope);
     return payload;
   }
 
@@ -89,6 +106,7 @@ class BackupService {
     String? password,
   }) async {
     await authorize();
+    final scope = _authorizedScope;
     _authorized = false;
     final data = unwrapPayload(
       payload,
@@ -112,6 +130,7 @@ class BackupService {
     final failures = <String>[];
     final restored = <BackupBundle>{};
     for (final b in bundles) {
+      _requireScope(scope);
       final d = data[b];
       if (d == null) continue;
       switch (b) {
