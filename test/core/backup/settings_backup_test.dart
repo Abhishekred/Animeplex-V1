@@ -105,6 +105,7 @@ void _driftGuard() {
       // Device-specific: holds a SAF content:// URI that is meaningless (and
       // unwritable) on another device.
       'download_prefs': 'device-specific download location',
+      'torbox_prefs': 'device-local TorBox enablement requires its secure API key',
       // Reference source ids the restoring device may not have installed.
       'pinned_sources': 'source ids',
       // Carried by the Notifications bundle instead (NotificationsBackup).
@@ -140,6 +141,8 @@ void _driftGuard() {
       'episode_meta': 'cache',
       'cf_clearance': 'cache',
       'genre_catalog': 'cache',
+      'stats_genres': 'derived title genre cache',
+      'stremio_home_cache': 'legacy encrypted preview box; deleted on bootstrap',
       // Icon URLs picked back up the next time a repo index is read.
       'source_icons': 'cache',
       'source_origins': 'cache',
