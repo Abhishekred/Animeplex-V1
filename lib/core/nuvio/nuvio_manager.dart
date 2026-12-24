@@ -15,6 +15,11 @@ import '../profiles/profile_sources.dart';
 import 'nuvio_models.dart';
 import 'nuvio_script_store.dart';
 
+// Keep provider-specific namespaces here: the AnimePlex profile module is
+// intentionally independent of the upstream Nuvio schema.
+const _nuvioNamespace = 'nuvio';
+const _nuvioRepoNamespace = 'nuviorepo';
+
 typedef NuvioSettingsLayout =
     Future<List<Map<String, dynamic>>> Function(
       String script,
@@ -168,7 +173,7 @@ class NuvioManager extends ChangeNotifier {
       _scrapers?.values.map(NuvioScraper._fromMap) ?? const [];
 
   bool _repoVisible(String url) =>
-      profiles?.isVisible(ProfileSources.nsNuvioRepo, nuvioRepoSourceId(url)) ??
+      profiles?.isVisible(_nuvioRepoNamespace, nuvioRepoSourceId(url)) ??
       true;
 
   List<NuvioRepo> get repos =>
@@ -181,7 +186,7 @@ class NuvioManager extends ChangeNotifier {
       for (final row in _scrapers?.values ?? const <Map>[])
         if (_repoVisible(row['repoUrl'] as String) &&
             scope.isVisible(
-              ProfileSources.nsNuvio,
+              _nuvioNamespace,
               nuvioScraperSourceId(row['uid'] as String),
             ))
           NuvioScraper._fromMap({
@@ -189,7 +194,7 @@ class NuvioManager extends ChangeNotifier {
             'userEnabled': scope.effective() == kDefaultProfileId
                 ? row['userEnabled']
                 : !scope.isOff(
-                    ProfileSources.nsNuvio,
+                    _nuvioNamespace,
                     nuvioScraperSourceId(row['uid'] as String),
                   ),
           }),
@@ -281,13 +286,13 @@ class NuvioManager extends ChangeNotifier {
     final scope = profiles;
     if (scope != null) {
       await scope.addOwner(
-        ProfileSources.nsNuvioRepo,
+        _nuvioRepoNamespace,
         nuvioRepoSourceId(url),
         alreadyOnDevice: before != null,
       );
       for (final scraper in _allScrapers.where((s) => s.repoUrl == url)) {
         await scope.addOwner(
-          ProfileSources.nsNuvio,
+          _nuvioNamespace,
           nuvioScraperSourceId(scraper.uid),
           alreadyOnDevice: before != null,
         );
@@ -394,13 +399,13 @@ class NuvioManager extends ChangeNotifier {
     final scope = profiles;
     if (scope != null && _repos!.containsKey(hiveKey(url))) {
       final owners = scope.owners(
-        ProfileSources.nsNuvioRepo,
+        _nuvioRepoNamespace,
         nuvioRepoSourceId(url),
       );
       await scope.importLists({
         'version': 1,
         'owners': {
-          ProfileSources.nsNuvio: {
+          _nuvioNamespace: {
             for (final entry in rows.entries)
               if (!_scrapers!.containsKey(entry.key))
                 nuvioScraperSourceId(entry.value['uid'] as String): owners,
@@ -477,7 +482,7 @@ class NuvioManager extends ChangeNotifier {
     await _prefs!.deleteAll(uids.map(_settingsKey));
     if (profiles case final scope?) {
       for (final uid in uids) {
-        await scope.dropKey(ProfileSources.nsNuvio, nuvioScraperSourceId(uid));
+        await scope.dropKey(_nuvioNamespace, nuvioScraperSourceId(uid));
       }
     }
   }
@@ -492,12 +497,12 @@ class NuvioManager extends ChangeNotifier {
     if (scope != null) {
       for (final scraper in installed) {
         final id = nuvioScraperSourceId(scraper.uid);
-        if (scope.isVisible(ProfileSources.nsNuvio, id)) {
-          await scope.removeOwner(ProfileSources.nsNuvio, id);
+        if (scope.isVisible(_nuvioNamespace, id)) {
+          await scope.removeOwner(_nuvioNamespace, id);
         }
       }
       if (!await scope.removeOwner(
-        ProfileSources.nsNuvioRepo,
+        _nuvioRepoNamespace,
         nuvioRepoSourceId(manifestUrl),
       )) {
         _changed();
@@ -536,7 +541,7 @@ class NuvioManager extends ChangeNotifier {
       if (!scrapers.any((s) => s.uid == uid)) return;
       if (scope.effective() != kDefaultProfileId) {
         await scope.setOff(
-          ProfileSources.nsNuvio,
+          _nuvioNamespace,
           nuvioScraperSourceId(uid),
           !v,
         );

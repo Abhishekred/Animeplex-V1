@@ -255,6 +255,7 @@ class SettingsTile extends StatelessWidget {
         }
         return _row(context, onTap: tap, wrapTrailing: false);
       },
+      id: searchId,
       focus: isTv && tap != null,
     );
   }

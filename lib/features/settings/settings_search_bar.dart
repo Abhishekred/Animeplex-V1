@@ -8,6 +8,7 @@ import '../../core/ui/liquid_nav_glass.dart';
 import '../../core/ui/nav_prefs.dart';
 import '../../core/ui/performance_prefs.dart';
 import '../../core/ui/settings_widgets.dart';
+import '../../core/ui/settings_animation_policy.dart';
 import '../../l10n/l10n.dart';
 import 'settings_scaffold.dart';
 
