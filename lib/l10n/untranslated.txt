@@ -105,7 +105,6 @@
     "keepDockExpanded",
     "keepDockExpandedSubtitle",
     "favourites",
-    "overview",
     "director",
     "writer",
     "allowNotificationsForAlerts",
@@ -261,6 +260,7 @@
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
     "performanceModeTurnOn",
+    "nuvioSearchPlugins",
     "torboxInstantBadge"
   ],
 
@@ -405,7 +405,6 @@
     "navTabsSwitcherWhy",
     "navTabsOpensOn",
     "searchMovesToHomeInZMode",
-    "overview",
     "director",
     "writer",
     "openInBrowserSubtitle",
@@ -427,7 +426,6 @@
     "downloadFinalizing",
     "zMode",
     "zModeSubtitle",
-    "metadata",
     "metadataSubtitle",
     "animeMetadata",
     "animeMetadataSubtitle",
@@ -640,6 +638,7 @@
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
     "performanceModeTurnOn",
+    "nuvioSearchPlugins",
     "torboxInstantBadge"
   ],
 
@@ -784,7 +783,6 @@
     "navTabsSwitcherWhy",
     "navTabsOpensOn",
     "searchMovesToHomeInZMode",
-    "overview",
     "director",
     "writer",
     "openInBrowserSubtitle",
@@ -806,7 +804,6 @@
     "downloadFinalizing",
     "zMode",
     "zModeSubtitle",
-    "metadata",
     "metadataSubtitle",
     "animeMetadata",
     "animeMetadataSubtitle",
@@ -1019,6 +1016,7 @@
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
     "performanceModeTurnOn",
+    "nuvioSearchPlugins",
     "torboxInstantBadge"
   ],
 
@@ -1163,7 +1161,6 @@
     "navTabsSwitcherWhy",
     "navTabsOpensOn",
     "searchMovesToHomeInZMode",
-    "overview",
     "director",
     "writer",
     "openInBrowserSubtitle",
@@ -1185,7 +1182,6 @@
     "downloadFinalizing",
     "zMode",
     "zModeSubtitle",
-    "metadata",
     "metadataSubtitle",
     "animeMetadata",
     "animeMetadataSubtitle",
@@ -1398,6 +1394,7 @@
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
     "performanceModeTurnOn",
+    "nuvioSearchPlugins",
     "torboxInstantBadge"
   ],
 
@@ -1507,7 +1504,6 @@
     "keepDockExpanded",
     "keepDockExpandedSubtitle",
     "favourites",
-    "overview",
     "director",
     "writer",
     "allowNotificationsForAlerts",
@@ -1663,6 +1659,7 @@
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
     "performanceModeTurnOn",
+    "nuvioSearchPlugins",
     "torboxInstantBadge"
   ],
 
@@ -1807,7 +1804,6 @@
     "navTabsSwitcherWhy",
     "navTabsOpensOn",
     "searchMovesToHomeInZMode",
-    "overview",
     "director",
     "writer",
     "openInBrowserSubtitle",
@@ -1829,7 +1825,6 @@
     "downloadFinalizing",
     "zMode",
     "zModeSubtitle",
-    "metadata",
     "metadataSubtitle",
     "animeMetadata",
     "animeMetadataSubtitle",
@@ -2042,6 +2037,7 @@
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
     "performanceModeTurnOn",
+    "nuvioSearchPlugins",
     "torboxInstantBadge"
   ],
 
@@ -2186,7 +2182,6 @@
     "navTabsSwitcherWhy",
     "navTabsOpensOn",
     "searchMovesToHomeInZMode",
-    "overview",
     "director",
     "writer",
     "openInBrowserSubtitle",
@@ -2208,7 +2203,6 @@
     "downloadFinalizing",
     "zMode",
     "zModeSubtitle",
-    "metadata",
     "metadataSubtitle",
     "animeMetadata",
     "animeMetadataSubtitle",
@@ -2421,6 +2415,7 @@
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
     "performanceModeTurnOn",
+    "nuvioSearchPlugins",
     "torboxInstantBadge"
   ],
 
@@ -2530,7 +2525,6 @@
     "keepDockExpanded",
     "keepDockExpandedSubtitle",
     "favourites",
-    "overview",
     "director",
     "writer",
     "allowNotificationsForAlerts",
@@ -2686,6 +2680,7 @@
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
     "performanceModeTurnOn",
+    "nuvioSearchPlugins",
     "torboxInstantBadge"
   ],
 
@@ -2795,7 +2790,6 @@
     "keepDockExpanded",
     "keepDockExpandedSubtitle",
     "favourites",
-    "overview",
     "director",
     "writer",
     "allowNotificationsForAlerts",
@@ -2951,6 +2945,7 @@
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
     "performanceModeTurnOn",
+    "nuvioSearchPlugins",
     "torboxInstantBadge"
   ],
 
@@ -3095,7 +3090,6 @@
     "navTabsSwitcherWhy",
     "navTabsOpensOn",
     "searchMovesToHomeInZMode",
-    "overview",
     "director",
     "writer",
     "openInBrowserSubtitle",
@@ -3117,7 +3111,6 @@
     "downloadFinalizing",
     "zMode",
     "zModeSubtitle",
-    "metadata",
     "metadataSubtitle",
     "animeMetadata",
     "animeMetadataSubtitle",
@@ -3330,6 +3323,7 @@
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
     "performanceModeTurnOn",
+    "nuvioSearchPlugins",
     "torboxInstantBadge"
   ],
 
@@ -3474,7 +3468,6 @@
     "navTabsSwitcherWhy",
     "navTabsOpensOn",
     "searchMovesToHomeInZMode",
-    "overview",
     "director",
     "writer",
     "openInBrowserSubtitle",
@@ -3496,7 +3489,6 @@
     "downloadFinalizing",
     "zMode",
     "zModeSubtitle",
-    "metadata",
     "metadataSubtitle",
     "animeMetadata",
     "animeMetadataSubtitle",
@@ -3709,6 +3701,7 @@
     "performanceModeDialogTitle",
     "performanceModeDialogBody",
     "performanceModeTurnOn",
+    "nuvioSearchPlugins",
     "torboxInstantBadge"
   ]
 }
