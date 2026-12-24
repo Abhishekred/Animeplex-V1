@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'manage_source_route.dart';
+import '../../core/ui/floating_glass_header.dart';
 import '../../core/ui/settings_widgets.dart';
 
 import '../../core/app_mode.dart';
@@ -17,6 +18,7 @@ import '../../core/theme/app_text.dart';
 import '../../core/tv/tv_list_focusable.dart';
 import '../../core/tv/tv_focusable.dart';
 import '../../l10n/l10n.dart';
+import '../../core/ui/global_messenger.dart';
 
 /// "Test sources" — probes every enabled source concurrently and shows, per
 /// source, whether it's Working / Slow / Dead (with the reason). A probe asks
@@ -238,7 +240,7 @@ class _SourceHealthScreenState extends State<SourceHealthScreen> {
         opened = true;
         if (eps.isNotEmpty) {
           ok = true;
-          note = '${eps.length} to play';
+          note = globalL10n.srcToPlay(eps.length);
           break;
         }
       } catch (_) {
@@ -246,9 +248,7 @@ class _SourceHealthScreenState extends State<SourceHealthScreen> {
       }
     }
     if (!ok) {
-      note = opened
-          ? 'opens, but lists nothing to play'
-          : "can't open titles";
+      note = opened ? globalL10n.srcOpensNothing : globalL10n.srcCantOpen;
     }
     if (!mounted || gen != _runGen) return;
     setState(() {
@@ -319,26 +319,29 @@ class _SourceHealthScreenState extends State<SourceHealthScreen> {
         .length;
     return Scaffold(
       backgroundColor: AppColors.bg,
-      appBar: settingsAppBar(
-        context.l10n.sourceHealth,
-        actions: [
-          IconButton(
-            tooltip: 'Deep test (opens a title from each source)',
-            icon: const Icon(Icons.biotech_outlined),
-            color: _deep ? AppColors.accent : AppColors.textPrimary,
-            // Live even mid-run. The screen kicks off a test on open, and
-            // disabling this until that finished meant waiting out the whole
-            // list before you could ask for the deeper one. Safe now that a new
-            // run supersedes the old via [_runGen] instead of racing it.
-            onPressed: () => _runTests(deep: true),
-          ),
-          IconButton(
-            tooltip: context.l10n.reTest,
-            icon: const Icon(Icons.refresh_rounded),
-            color: AppColors.textPrimary,
-            onPressed: _testing ? null : () => _runTests(),
-          ),
-        ],
+      appBar: floatingGlassPageAppBar(
+        settingsAppBar(
+          context.l10n.sourceHealth,
+          actions: [
+            IconButton(
+              tooltip: context.l10n.srcDeepTest,
+              icon: const Icon(Icons.biotech_outlined),
+              color: _deep ? AppColors.accent : AppColors.textPrimary,
+              // Live even mid-run. The screen kicks off a test on open, and
+              // disabling this until that finished meant waiting out the whole
+              // list before you could ask for the deeper one. Safe now that a new
+              // run supersedes the old via [_runGen] instead of racing it.
+              onPressed: () => _runTests(deep: true),
+            ),
+            IconButton(
+              tooltip: context.l10n.reTest,
+              icon: const Icon(Icons.refresh_rounded),
+              color: AppColors.textPrimary,
+              onPressed: _testing ? null : () => _runTests(),
+            ),
+          ],
+        ),
+        keepBottom: false,
       ),
       body: _results.isEmpty
           ? Center(
@@ -358,14 +361,15 @@ class _SourceHealthScreenState extends State<SourceHealthScreen> {
                     padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
                     child: Text(
                       _testing
-                          ? '${_deep ? 'Deep t' : 'T'}esting '
-                              '${_results.length} source'
-                              '${_results.length == 1 ? '' : 's'}…'
-                          : '$working of $done returned results.'
-                              '${unusable > 0 ? ' $unusable opened nothing '
-                                  'playable.' : ''}'
-                              ' Amber answered but may give you nothing;'
-                              ' only red is treated as dead.',
+                          ? _deep
+                                ? context.l10n.srcDeepTesting(_results.length)
+                                : context.l10n.srcTesting(_results.length)
+                          : [
+                              context.l10n.srcHealthSummary(working, done),
+                              if (unusable > 0)
+                                context.l10n.srcHealthUnplayable(unusable),
+                              context.l10n.srcHealthNote,
+                            ].join(' '),
                       style: AppText.caption,
                     ),
                   ),
@@ -420,7 +424,9 @@ class _SourceHealthScreenState extends State<SourceHealthScreen> {
     setState(() {});
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
-      ..showSnackBar(SnackBar(content: Text('${r.name} removed from search')));
+      ..showSnackBar(
+        SnackBar(content: Text(context.l10n.srcRemovedFromSearch(r.name))),
+      );
   }
 }
 
@@ -440,7 +446,7 @@ class _HealthRow extends StatelessWidget {
 
   final _ProbeResult result;
   final ({Color color, IconData icon, String label}) Function(SourceOutcome)
-      present;
+  present;
   final bool searchIncluded;
   final VoidCallback? onDisable;
 
@@ -470,14 +476,14 @@ class _HealthRow extends StatelessWidget {
 
   bool get _playbackDead => playbackFails >= SourceHealthStore.deadAfterTitles;
 
-  String? get _meta {
+  String? _meta(AppLocalizations l10n) {
     if (result.running) return null;
     // Real playback attempts outrank the probe: the probe only opens a title,
     // it never asks for a playable link.
     if (_playbackDead) {
       // Short on purpose: this shares one line with the status pill, and the
       // longer phrasing truncated to "No video from 6 recent ti…" on a phone.
-      return 'No video · $playbackFails titles';
+      return l10n.srcNoVideoTitles(playbackFails);
     }
     // The deep check answers the question the search probe can't ("can I
     // actually open anything?"), so when it ran it's the more useful line.
@@ -486,7 +492,7 @@ class _HealthRow extends StatelessWidget {
     // No timing — response speed was misleading (context.l10n.slow sources are fine). Just
     // surface the result count when the source returned hits.
     final c = result.resultCount;
-    if (c != null && c > 0) return '$c result${c == 1 ? '' : 's'}';
+    if (c != null && c > 0) return l10n.srcResults(c);
     return null;
   }
 
@@ -504,9 +510,7 @@ class _HealthRow extends StatelessWidget {
         icon: Icons.error_outline_rounded,
         label: context.l10n.notUsable,
       );
-    } else if (p != null &&
-        result.deepOk == null &&
-        o == SourceOutcome.ok) {
+    } else if (p != null && result.deepOk == null && o == SourceOutcome.ok) {
       // Only the SEARCH probe has run — the deep check is opt-in behind the
       // microscope because it runs the JS engine on the UI isolate. So all this
       // green actually proves is that search answered. Saying "Working" claims
@@ -545,11 +549,11 @@ class _HealthRow extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        if (_meta != null) ...[
+                        if (_meta(context.l10n) != null) ...[
                           Text('  ·  ', style: AppText.caption),
                           Flexible(
                             child: Text(
-                              _meta!,
+                              _meta(context.l10n)!,
                               style: AppText.caption,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,

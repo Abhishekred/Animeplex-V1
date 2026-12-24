@@ -187,6 +187,7 @@ android {
                 signingConfigs.getByName("debug")
         }
         release {
+            if (isNightly) applicationIdSuffix = ".nightly"
             // Do not use the default debug key for the manual-signing APK.
             signingConfig = when {
                 isUnsignedApk -> null

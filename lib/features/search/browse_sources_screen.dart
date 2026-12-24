@@ -6,11 +6,14 @@ import 'package:flutter/material.dart';
 import '../../core/mode/content_mode.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import '../../core/ui/floating_glass_header.dart';
 import '../../l10n/l10n.dart';
 import '../home/search_screen.dart';
 import 'browse_source_screen.dart';
 import 'browse_sources_list.dart';
 import '../sources/providers_hub_screen.dart';
+import '../sources/sources_search_field.dart';
+import '../sources/sources_ui.dart' show sourcesTabBar;
 
 /// Entry point for browsing installed sources without disturbing Home's
 /// active source, reached from Home's header action while Z Mode is on (see
@@ -33,6 +36,7 @@ class BrowseSourcesScreen extends StatefulWidget {
 class _BrowseSourcesScreenState extends State<BrowseSourcesScreen>
     with SingleTickerProviderStateMixin {
   final _controller = TextEditingController();
+  final ValueNotifier<double> _scrollOffset = ValueNotifier<double>(0);
   String _query = '';
 
   /// Phone-only. On TV this build hands off to [BrowseSourcesScreenTv], which
@@ -57,6 +61,7 @@ class _BrowseSourcesScreenState extends State<BrowseSourcesScreen>
   @override
   void dispose() {
     _controller.dispose();
+    _scrollOffset.dispose();
     _tabOrNull?.dispose();
     super.dispose();
   }
@@ -71,137 +76,107 @@ class _BrowseSourcesScreenState extends State<BrowseSourcesScreen>
     }
     return Scaffold(
       backgroundColor: AppColors.bg,
-      appBar: AppBar(
-        backgroundColor: AppColors.bg,
-        surfaceTintColor: Colors.transparent,
-        title: Text(context.l10n.sources, style: AppText.headline),
-        actions: [
-          IconButton(
-            key: const ValueKey('browse-sources-providers'),
-            icon: const Icon(Icons.tune_rounded),
-            tooltip: context.l10n.providers,
-            onPressed: _openProviders,
-          ),
-          IconButton(
-            icon: const Icon(Icons.search_rounded),
-            tooltip: context.l10n.search,
-            // forceMode: the tab this was opened from, so the search fans out
-            // over that tab's sources instead of Home's global content mode —
-            // see [SearchScreen.forceMode].
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => SearchScreen(
-                  forceSources: true,
-                  forceMode: _modeOf(SourceListKind.values[_tab.index]),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: TabBar(
-                controller: _tab,
-                dividerColor: Colors.transparent,
-                dividerHeight: 0,
-                indicatorSize: TabBarIndicatorSize.tab,
-                indicator: BoxDecoration(
-                  color: AppColors.accentSoft,
-                  borderRadius: BorderRadius.circular(12),
+          ValueListenableBuilder<double>(
+            valueListenable: _scrollOffset,
+            builder: (context, offset, _) => FloatingGlassHeaderBar(
+              titleContent: Text(
+                context.l10n.sources,
+                maxLines: 1,
+                style: AppText.headline.copyWith(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w700,
                 ),
-                labelColor: AppColors.accent,
-                unselectedLabelColor: AppColors.textSecondary,
-                labelStyle: AppText.body.copyWith(fontWeight: FontWeight.w600),
-                overlayColor: WidgetStateProperty.all(Colors.transparent),
-                tabs: [
-                  Tab(height: 44, text: context.l10n.modeStreaming),
-                  Tab(height: 44, text: context.l10n.modeManga),
-                  Tab(height: 44, text: context.l10n.modeNovel),
-                ],
               ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: AppColors.surface2,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppColors.hairline),
-              ),
-              child: Row(
-                children: [
-                  const SizedBox(width: 12),
-                  const Icon(
-                    Icons.search,
-                    size: 20,
-                    color: AppColors.textTertiary,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _controller,
-                      onChanged: (v) => setState(() => _query = v),
-                      style: AppText.body.copyWith(
-                        color: AppColors.textPrimary,
-                      ),
-                      cursorColor: AppColors.accent,
-                      decoration: InputDecoration(
-                        hintText: context.l10n.searchSources,
-                        hintStyle: AppText.body.copyWith(
-                          color: AppColors.textTertiary,
-                        ),
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          vertical: 15,
-                        ),
+              scrollProgress: (offset / 48.0).clamp(0.0, 1.0),
+              actions: [
+                FloatingGlassClusterAction(
+                  buttonKey: const ValueKey('browse-sources-providers'),
+                  icon: Icons.tune_rounded,
+                  iconSize: 20,
+                  tooltip: context.l10n.providers,
+                  onPressed: _openProviders,
+                ),
+                FloatingGlassClusterAction(
+                  icon: Icons.search_rounded,
+                  iconSize: 21,
+                  tooltip: context.l10n.search,
+                  // forceMode: the tab this was opened from, so the search fans out
+                  // over that tab's sources instead of Home's global content mode —
+                  // see [SearchScreen.forceMode].
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => SearchScreen(
+                        forceSources: true,
+                        forceMode: _modeOf(SourceListKind.values[_tab.index]),
                       ),
                     ),
                   ),
-                  if (_query.isNotEmpty)
-                    IconButton(
-                      icon: const Icon(
-                        Icons.close_rounded,
-                        size: 18,
-                        color: AppColors.textTertiary,
-                      ),
-                      tooltip: context.l10n.clear,
-                      onPressed: () => setState(() {
-                        _controller.clear();
-                        _query = '';
-                      }),
-                    )
-                  else
-                    const SizedBox(width: 12),
-                ],
-              ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          sourcesTabBar([
+            context.l10n.modeStreaming,
+            context.l10n.modeManga,
+            context.l10n.modeNovel,
+          ], controller: _tab),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: SourcesSearchField(
+              controller: _controller,
+              hint: context.l10n.searchSources,
+              onChanged: (v) => setState(() => _query = v),
             ),
           ),
           Expanded(
-            child: TabBarView(
-              controller: _tab,
-              children: [
-                for (final k in SourceListKind.values)
-                  BrowseSourcesList(
-                    kind: k,
-                    query: _query,
-                    onBrowse: (id, name) => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            BrowseSourceScreen(sourceId: id, title: name),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                if (notification.metrics.axis == Axis.vertical) {
+                  final next = notification.metrics.pixels.clamp(0.0, 120.0);
+                  if (next != _scrollOffset.value) {
+                    _scrollOffset.value = next;
+                  }
+                }
+                return false;
+              },
+              child: TabBarView(
+                controller: _tab,
+                children: [
+                  for (final k in SourceListKind.values)
+                    // The other tabs stay alive, and a source can be in two of
+                    // them: only the visible one may fly its logo.
+                    ListenableBuilder(
+                      listenable: _tab,
+                      builder: (_, child) => HeroMode(
+                        enabled: _tab.index == k.index,
+                        child: child!,
+                      ),
+                      child: BrowseSourcesList(
+                        kind: k,
+                        query: _query,
+                        topFade: ValueListenableBuilder<double>(
+                          valueListenable: _scrollOffset,
+                          builder: (context, offset, _) =>
+                              FloatingGlassTopScrim(
+                                scrollProgress: (offset / 48.0).clamp(0.0, 1.0),
+                                height: 18,
+                                featherOnly: true,
+                                color: AppColors.bg,
+                              ),
+                        ),
+                        onBrowse: (id, name) => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                BrowseSourceScreen(sourceId: id, title: name),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

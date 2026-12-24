@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:watch_app/core/profiles/profile_sources.dart';
 import 'package:watch_app/core/hive/safe_box.dart';
 import 'package:watch_app/core/hive/source_icon_store.dart';
+import 'package:watch_app/core/hive/source_origin_store.dart';
 import 'package:watch_app/core/lnreader/novel_cloudflare.dart';
 
 import 'package:dio/dio.dart';
@@ -579,6 +580,9 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
   final mangayomiLangPrefs = MangayomiLangPrefs();
   await mangayomiLangPrefs.init();
   sl.registerSingleton<MangayomiLangPrefs>(mangayomiLangPrefs);
+  final cloudStreamLangPrefs = CloudStreamLangPrefs();
+  await cloudStreamLangPrefs.init();
+  sl.registerSingleton<CloudStreamLangPrefs>(cloudStreamLangPrefs);
   await SearchPrefs.init();
   sl.registerSingleton<SearchPrefs>(SearchPrefs());
   await GlassPrefs.init();
@@ -1023,6 +1027,9 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       if (!Hive.isBoxOpen(SourceIconStore.boxName)) {
         await openBoxSafely<String>(SourceIconStore.boxName);
       }
+      if (!Hive.isBoxOpen(SourceOriginStore.boxName)) {
+        await openBoxSafely<String>(SourceOriginStore.boxName);
+      }
       final box = Hive.box<dynamic>(AniyomiExtensionService.installedBoxName);
       if (box.isEmpty) {
         return; // nothing installed yet
@@ -1086,6 +1093,9 @@ Future<void> initDependencies({bool Function()? isOffline}) async {
       }
       if (!Hive.isBoxOpen(SourceIconStore.boxName)) {
         await openBoxSafely<String>(SourceIconStore.boxName);
+      }
+      if (!Hive.isBoxOpen(SourceOriginStore.boxName)) {
+        await openBoxSafely<String>(SourceOriginStore.boxName);
       }
       final box = Hive.box<dynamic>(MihonExtensionService.installedBoxName);
       if (box.isEmpty) {

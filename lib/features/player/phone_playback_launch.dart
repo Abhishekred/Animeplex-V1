@@ -625,6 +625,7 @@ Future<bool> launchPhonePlayback({
   bool mpvEngine = false,
   ({Widget content, VoidCallback restore})? Function()? onDocked,
   void Function(bool reveal)? onMinimizing,
+  Map<String, Object> Function()? cardHandoff,
 }) async {
   return PhoneNativePlayer.play(
     mpvEngine: mpvEngine,
@@ -661,6 +662,7 @@ Future<bool> launchPhonePlayback({
     forceInitialResume: forceInitialResume,
     onDocked: onDocked,
     onMinimizing: onMinimizing,
+    cardHandoff: cardHandoff,
     nextUpPalette: nextUpPaletteFor(context),
     nextUpStrings: nextUpStringsMap(nextUpL10nFor(context)),
   );
@@ -991,6 +993,7 @@ class PhoneNativePlayer {
     bool forceInitialResume = false,
     ({Widget content, VoidCallback restore})? Function()? onDocked,
     void Function(bool reveal)? onMinimizing,
+    Map<String, Object> Function()? cardHandoff,
     NextUpThemePalette? nextUpPalette,
     Map<String, String>? nextUpStrings,
   }) async {
@@ -1186,6 +1189,7 @@ class PhoneNativePlayer {
           isMovie: _isMovie,
         ),
         'still': PerformancePrefs.enabled,
+        ...?cardHandoff?.call(),
         'coverHeaders': _coverHeaders ?? const <String, String>{},
         'canDownload':
             _allowDownloads &&

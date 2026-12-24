@@ -6,6 +6,7 @@ import '../../core/playback/playback_prefs.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/settings_search_target.dart';
+import '../../core/ui/settings_widgets.dart';
 import '../player/wavy_seekbar.dart';
 
 /// Two side-by-side visual progress-bar preview cards (`Wavy` vs `Normal`)
@@ -42,14 +43,18 @@ class SeekbarStylePicker extends StatelessWidget {
                 width: 34,
                 height: 34,
                 alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(
+                decoration: SettingsPresentation.useMobile(context)
+                    ? SettingsPresentation.badge(context)
+                    : BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                child: Icon(
                   Icons.waves_rounded,
-                  color: AppColors.textSecondary,
-                  size: 19,
+                  color: SettingsPresentation.useMobile(context)
+                      ? SettingsPresentation.accent(context, SettingsPresentation.cardColor(context))
+                      : AppColors.textSecondary,
+                  size: SettingsPresentation.useMobile(context) ? 21 : 19,
                 ),
               ),
               const SizedBox(width: 14),

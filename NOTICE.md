@@ -209,6 +209,11 @@ Connected services logos
 AnimePlex adapts GPL-3.0 pet artwork, simulation and local pack components from
 AntiGem via the [CodePlex snapshot](https://github.com/Abhishekred/Codeplex/tree/0490de2e9761bccd97d94af470a1d5d83099b7ed).
 See [the pet notice](android/app/src/main/assets/yuki/PET-NOTICE.txt) for source and scope.
+Source provider logos (Sources tab and Providers page)
+  From each project's GitHub profile picture, background removed:
+  recloudstream, mihonapp, LNReader, NuvioMedia, mangayomi-forked.
+  Aniyomi: launcher icon from https://github.com/aniyomiorg/aniyomi
+  The marks belong to their respective owners and identify integrations.
 
 TorBox Instant architecture reference
 ------------------------------------
