@@ -121,27 +121,22 @@ jobs:
           MOTIONS
           cp /usr/share/common-licenses/Apache-2.0 motions/LICENSE-APACHE-2.0.txt
 
-      - name: Set up Emscripten for experimental voice lab
-        if: github.ref_name == 'experiment/yuki-hima-offline'
-        uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: '3.1.74'
-
-      - name: Bundle pinned Hima voice runtime (no model weights)
+      - name: Stage Hima native library and lightweight voice lab shell
         if: github.ref_name == 'experiment/yuki-hima-offline'
         run: |
           set -euo pipefail
           node --check tools/yuki-hima-offline/lab.js
           node --check tools/yuki-hima-offline/auto.js
           node --test tools/yuki-hima-offline/latency.test.cjs tools/yuki-hima-offline/resume.test.cjs tools/yuki-hima-offline/pcm.test.cjs
-          python3 -m py_compile tools/yuki-hima-offline/prepare.py
-          python3 tools/yuki-hima-offline/prepare.py --runtime-only
-          mkdir -p android/app/src/main/assets/yuki_hima
-          cp -R tools/yuki-hima-offline/.build/site/. android/app/src/main/assets/yuki_hima/
-          test -s android/app/src/main/assets/yuki_hima/hima.wasm
+          mkdir -p android/app/src/main/assets/yuki_hima/models
+          cp tools/yuki-hima-offline/{index.html,lab.js,auto.html,auto.js} android/app/src/main/assets/yuki_hima/
+          cp tools/yuki-hima-offline/manifest.json android/app/src/main/assets/yuki_hima/models/
+          git clone --filter=blob:none --no-checkout https://github.com/Prahaladha-Reddy/hima-tts-cpp.git /tmp/hima-native
+          git -C /tmp/hima-native checkout --detach 2a5310be358ae92f41437549ef8c3765c51bfb2c
           mkdir -p android/app/src/main/cpp/hima_upstream
-          git -C tools/yuki-hima-offline/.build/hima-tts-cpp archive HEAD src LICENSE | tar -x -C android/app/src/main/cpp/hima_upstream
-          test -s android/app/src/main/cpp/hima_upstream/src/hima.cpp
+          git -C /tmp/hima-native archive HEAD src LICENSE | tar -x -C android/app/src/main/cpp/hima_upstream
+          cp /tmp/hima-native/LICENSE android/app/src/main/assets/yuki_hima/UPSTREAM-LICENSE
+          test ! -f android/app/src/main/assets/yuki_hima/hima.wasm
 
       - name: Stage pinned Tiny Voca Hindi runtime (optional offline model)
         if: github.ref_name == 'experiment/yuki-hima-offline'
@@ -151,15 +146,18 @@ jobs:
           node tools/yuki-tiny-voca/normalizer.test.cjs
           curl --fail --retry 3 --location https://raw.githubusercontent.com/ggml-org/ggml/57e2c2ca2a7cae756b1c4dfafa0cdfef9051d234/LICENSE -o android/app/src/main/assets/yuki_tiny_voca/GGML-LICENSE
 
-      - name: Stage optional extra offline voice runtimes (no model weights)
+      - name: Stage lightweight voice shell and signed native Indic engine
         if: github.ref_name == 'experiment/yuki-hima-offline'
         run: |
           set -euo pipefail
           python3 tools/yuki-extra-voices/prepare_indic.py
-          python3 tools/yuki-extra-voices/prepare_web.py
+          mkdir -p android/app/src/main/assets/yuki_extra
+          cp tools/yuki-extra-voices/site/{index.html,voice.mjs,laghu.mjs} android/app/src/main/assets/yuki_extra/
           node --check tools/yuki-extra-voices/site/voice.mjs
           node --check tools/yuki-extra-voices/site/laghu.mjs
-          test -s android/app/src/main/assets/yuki_extra/laghu_frontend.zip
+          node --test tools/yuki-extra-voices/runtime-manifest.test.cjs
+          test -s android/app/src/main/assets/yuki_runtime_manifest.json
+          test ! -d android/app/src/main/assets/yuki_extra/vendor
 
       - name: Fetch Flutter dependencies
         run: flutter pub get

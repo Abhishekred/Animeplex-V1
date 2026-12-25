@@ -26,16 +26,16 @@ class YukiTinyVocaActivity:Activity(){
         val scroll=ScrollView(this);scroll.addView(body);setContentView(scroll)
         fun label(value:String,size:Float=16f)=TextView(this).apply{setText(value);textSize=size}
         fun button(value:String,action:()->Unit)=Button(this).apply{setText(value);setOnClickListener{action()};body.addView(this)}
-        body.addView(label("Tiny Voca Hindi · Offline voice",24f))
-        body.addView(label("Female voice · 11.1 MB download · 8 moods · runs locally on ARM64"))
+        body.addView(label("Avni · Offline voice",24f))
+        body.addView(label("Tiny Voca Hindi · Female voice · 11.1 MB model download · 8 moods · signed native runtime"))
         status=label("");body.addView(status)
         download=button("Download voice pack"){if(downloading){downloadActive.set(false);download.isEnabled=false;status.text="Pausing download…"}else install()}
         text=EditText(this).apply{setText("अरे सुनो, आज तुम्हारा दिन कैसा रहा? चलो कुछ अच्छा देखते हैं।");maxLines=6;hint="Hindi text"};body.addView(text)
         style=Spinner(this).apply{adapter=ArrayAdapter(this@YukiTinyVocaActivity,android.R.layout.simple_spinner_dropdown_item,YukiTinyVocaNative.styles.keys.toList())};body.addView(style)
         preview=button("Play voice preview"){startOrStopPreview()}
-        select=button("Use Tiny Voca for Yuki"){
+        select=button("Use Avni for Yuki"){
             if(YukiTinyVocaNative.installed(this)&&YukiTinyVocaNative.available){
-                speech?.cancel();speaking=false;preview.text="Play voice preview";YukiHimaChoice.set(this,profile,YukiHimaChoice.TINY);YukiService.instance?.releaseHimaForLab();status.text="Tiny Voca selected for this profile. Yuki uses reply emotion automatically."
+                speech?.cancel();speaking=false;preview.text="Play voice preview";YukiHimaChoice.set(this,profile,YukiHimaChoice.TINY);YukiService.instance?.releaseHimaForLab();status.text="Avni selected for this profile. Yuki uses reply emotion automatically."
             }
         }
         button("Back to Yuki"){finish()}

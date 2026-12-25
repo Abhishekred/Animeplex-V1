@@ -114,9 +114,9 @@ class YukiPetSettingsActivity : Activity() {
         body.addView(line("ZIP packs with pack.json or pet.json, or a local animated GIF. Imports stay on this device.",14f))
         body.addView(button("Import ZIP / sprite pack"){document(ZIP,arrayOf("application/zip","application/octet-stream","application/x-zip-compressed"))})
         body.addView(button("Import GIF"){document(GIF,arrayOf("image/gif"))})
-        body.addView(button("More offline voices (experimental)"){startActivity(Intent(this,YukiExtraVoiceActivity::class.java).putExtra(PROFILE,intent.getStringExtra(PROFILE)))})
-        body.addView(button("Tiny Voca Hindi (offline voice)"){startActivity(Intent(this,YukiTinyVocaActivity::class.java).putExtra(PROFILE,intent.getStringExtra(PROFILE)))})
-        body.addView(button("Offline Voice Lab (experimental)"){startActivity(Intent(this,YukiHimaLabActivity::class.java).putExtra(PROFILE,intent.getStringExtra(PROFILE)))})
+        body.addView(button("More offline voices (Naina, Tara, Mehak, Siya)"){startActivity(Intent(this,YukiExtraVoiceActivity::class.java).putExtra(PROFILE,intent.getStringExtra(PROFILE)))})
+        body.addView(button("Avni · Tiny Voca Hindi"){startActivity(Intent(this,YukiTinyVocaActivity::class.java).putExtra(PROFILE,intent.getStringExtra(PROFILE)))})
+        body.addView(button("Anaya · Hima Voice Lab"){startActivity(Intent(this,YukiHimaLabActivity::class.java).putExtra(PROFILE,intent.getStringExtra(PROFILE)))})
         body.addView(button("Back to Yuki"){finish()})
     }
     private fun controls(info:PackInfo?){

@@ -35,7 +35,7 @@ internal class YukiExtraWebSpeech(context:Context) {
     private fun touch(){ui.removeCallbacks(timer);ui.postDelayed(timer,180000)}
     fun speak(p:YukiExtraVoicePacks.Pack,voice:String,text:String,mood:String,start:()->Unit,done:()->Unit,failure:(String)->Unit){
         cancel()
-        if(!YukiExtraVoicePacks.installed(app,p)||text.isBlank()||text.length>2500){failure("Voice pack missing");return}
+        if(!YukiExtraVoicePacks.installed(app,p)||!YukiRuntimePacks.available(app,p.id)||text.isBlank()||text.length>2500){failure("Voice pack missing");return}
         val parts=YukiHimaNative.split(text)
         if(parts.isEmpty()){failure("Empty speech");return}
         current=Request(++id,p,voice,text,mood,start,done,failure,parts)
@@ -60,7 +60,8 @@ internal class YukiExtraWebSpeech(context:Context) {
                     val src=if(rel.startsWith("model/")){
                         val name=rel.removePrefix("model/");check(name in p.files)
                         File(YukiExtraVoicePacks.root(app,p),name).inputStream()
-                    }else app.assets.open("yuki_extra/"+rel)
+                    }else if(rel in setOf("index.html","voice.mjs","laghu.mjs")) app.assets.open("yuki_extra/"+rel)
+                    else YukiRuntimePacks.open(app,p.id,rel)
                     newChunkedResponse(Response.Status.OK,mime(rel),src).apply {
                         addHeader("Cache-Control","no-store")
                         addHeader("Cross-Origin-Opener-Policy","same-origin")

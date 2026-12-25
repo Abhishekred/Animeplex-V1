@@ -1,0 +1,261 @@
+{
+  "hima": {
+    "name": "hima-runtime-v1.zip",
+    "bytes": 216019,
+    "sha256": "3012e1a372a62242c8c440a0808ba613e09d2094fccb065b726374090f12242e",
+    "files": {
+      "UPSTREAM-LICENSE": {
+        "bytes": 1071,
+        "sha256": "d3f4e68f6f51930354ce3295c397f4ea825ec7669f96e613102e2eba39b8739e"
+      },
+      "hima.js": {
+        "bytes": 70040,
+        "sha256": "c0225601e1b2c80d1f934c8a69966c41a5891172cf4fd3fe7e2e5dfb9328021a"
+      },
+      "hima.wasm": {
+        "bytes": 659988,
+        "sha256": "ec5841a05143f0ed3f01b1052f02e4070c55a09b76ee7b2d78c26fe6496f7baa"
+      },
+      "worker.js": {
+        "bytes": 10558,
+        "sha256": "860e4856ca3549a2ecd5e0f1b378295ce43c654eef076c0fe95036635422e6e7"
+      }
+    }
+  },
+  "onnx-common": {
+    "name": "onnx-common-runtime-v1.zip",
+    "bytes": 8875359,
+    "sha256": "840981c94daad424149cd621bc4091304323a97fb01439d51370d97c2309fef9",
+    "files": {
+      "mithi/vendor/ort/ort-wasm-simd-threaded.mjs": {
+        "bytes": 24618,
+        "sha256": "745eb7c0ce6f18a6aa521971b2877babc7ffb27eecb58ab3bc6e5ef4692672e8"
+      },
+      "mithi/vendor/ort/ort-wasm-simd-threaded.wasm": {
+        "bytes": 11246032,
+        "sha256": "207d02be4591c156b0a98f024f3d58005b5b04c92274d759fb390338c63559ea"
+      },
+      "mithi/vendor/ort/ort.wasm.min.mjs": {
+        "bytes": 48904,
+        "sha256": "f53ed4792e758e7232f779d479eb8931b97ff3ab2e3b9a33ee00d1251ffdaad6"
+      },
+      "mithi/vendor/pyodide/pyodide-lock.json": {
+        "bytes": 106335,
+        "sha256": "cd50b49de944c579045e122fe8628b31f9ce446379f032f36c05e273d38766e0"
+      },
+      "mithi/vendor/pyodide/pyodide.asm.js": {
+        "bytes": 1229099,
+        "sha256": "919560652ed3dad3707cb3a394785da1e046fb13dc0defa162058ff230cb7eed"
+      },
+      "mithi/vendor/pyodide/pyodide.asm.wasm": {
+        "bytes": 10088051,
+        "sha256": "b7e66a19427a55010ac3367c1b6c64b893f9826f783412945fdf0c3337f3bc94"
+      },
+      "mithi/vendor/pyodide/pyodide.mjs": {
+        "bytes": 13779,
+        "sha256": "7f24c6655a79eacf0061d3d4e6a60dc0b1938812d15c52d7ff8b37d9e0689e51"
+      },
+      "mithi/vendor/pyodide/python_stdlib.zip": {
+        "bytes": 2341872,
+        "sha256": "72894522b791858b9d613ac786b951d8b5094035dcf376313ea24a466810f336"
+      },
+      "mithi/vendor/pyodide/regex-2024.4.16-cp312-cp312-pyodide_2024_0_wasm32.whl": {
+        "bytes": 894030,
+        "sha256": "a7fc7d2a10de187ae4309b5280d372b24824ff64d43712dd1372a47e7113cfed"
+      }
+    }
+  },
+  "mithi": {
+    "name": "mithi-runtime-v1.zip",
+    "bytes": 2555525,
+    "sha256": "c93e52b52a063620cf70c95dd4c82d99d67ea846550173523dca20be8dda89fd",
+    "files": {
+      "mithi/decoder_worker.mjs": {
+        "bytes": 823,
+        "sha256": "d41edb9d9a36209d514d81022418922e800a1d186e67c87a2e5d3f4b176cf8a0"
+      },
+      "mithi/engine.mjs": {
+        "bytes": 19324,
+        "sha256": "a1edcbfc67c3e74b4d479fee05b0167369a91f105833a5d8867ef14c3a55038a"
+      },
+      "mithi/espeak_g2p.mjs": {
+        "bytes": 1913,
+        "sha256": "295da3b36de81df971c456b0523117b7d0ef31710a5f2b4660759f40ceeeebca"
+      },
+      "mithi/mithi_en.zip": {
+        "bytes": 1425823,
+        "sha256": "a3d205b89d8ab5abaace1767b0c3fcd62ac2c031fe215f138e635c90c80f0cc9"
+      },
+      "mithi/mithi_py.zip": {
+        "bytes": 135234,
+        "sha256": "31372ac7e714a9acc65cc2401cef6da96f0e8f8e78371bb41637c65e4479ef1b"
+      },
+      "mithi/vendor/espeak/COPYING": {
+        "bytes": 35147,
+        "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+      },
+      "mithi/vendor/espeak/espeak-ng.data": {
+        "bytes": 1908951,
+        "sha256": "ad1736596d8a9ca81bfbb3dc67b7132a284d6f86cfcef5a86c9a47463441c513"
+      },
+      "mithi/vendor/espeak/espeak-ng.js": {
+        "bytes": 833116,
+        "sha256": "c5ee6ad2caa4d5b7510698a657abd8ff389ef8488ec584daded4527649f4daf6"
+      },
+      "mithi/worker.mjs": {
+        "bytes": 6273,
+        "sha256": "2894e907522d2099fc53a4550a2d653dd1e5bd79ee08b178d050f5b49540016f"
+      }
+    }
+  },
+  "laghu": {
+    "name": "laghu-runtime-v1.zip",
+    "bytes": 51958,
+    "sha256": "d1f74ccfe2db48ba81c7f13a6b4e5aeaac3585bdf807c7e2f1516df573bc98f0",
+    "files": {
+      "laghu_frontend.zip": {
+        "bytes": 29475,
+        "sha256": "12f3c1d2a4b6ec13272617c2075e75276a51d69b6a5c96e203905bb44d42d404"
+      },
+      "vendor/fflate-LICENSE": {
+        "bytes": 1069,
+        "sha256": "805f6cb28bb8b6d3a0badd83c93bccd9671fa01a3b4b92b7042b0743325ac243"
+      },
+      "vendor/fflate.mjs": {
+        "bytes": 89198,
+        "sha256": "8cc1f687e0159e977addb6b85e274dbd11e622cf151f4fcb7b85d49622ea43e7"
+      }
+    }
+  },
+  "phonon": {
+    "name": "phonon-runtime-v1.zip",
+    "bytes": 7379665,
+    "sha256": "0ea48d3a077ec7424a1f41d334a16463c61793fd0ad3ed7fd7de2b0d334c34a6",
+    "files": {
+      "vendor/phonon-voices/NOTICE.txt": {
+        "bytes": 103,
+        "sha256": "c37a12948e9e14fecb4ab05e94ac58a8dd407ca892e628ef0c85de1b4d3ae5ec"
+      },
+      "vendor/phonon-voices/neha.safetensors": {
+        "bytes": 256136,
+        "sha256": "739dbd35afca366cec87b9da4ab6393426f145d49682e0c0585eff90f9c7cea0"
+      },
+      "vendor/phonon-voices/shreya.safetensors": {
+        "bytes": 256136,
+        "sha256": "8f7ffc3bc7c4c924cf93b857cec09eebb7a263c92ca03a32aa666d3d739183ab"
+      },
+      "vendor/phonon/LICENSE-APACHE": {
+        "bytes": 11357,
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      },
+      "vendor/phonon/LICENSE-MIT": {
+        "bytes": 1023,
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+      },
+      "vendor/phonon/THIRD_PARTY_LICENSES.md": {
+        "bytes": 223727,
+        "sha256": "3be96f9b86c23a5266a34dec9f09947848dc087cca1c381193b5713de9420f56"
+      },
+      "vendor/phonon/client.js": {
+        "bytes": 4946,
+        "sha256": "11effb4d55c3640acb9ee05d9462f36c468a0f834fdce104aa68056448af1460"
+      },
+      "vendor/phonon/device.js": {
+        "bytes": 3251,
+        "sha256": "db390629ec99f1ac53c4fa03a69f687adb11e0c4c53373184387f331e3b4ec38"
+      },
+      "vendor/phonon/fetch.js": {
+        "bytes": 4622,
+        "sha256": "fe28ae73b476a1b014098843335141efad3a943c98939a72d2d907ee4596582c"
+      },
+      "vendor/phonon/gpu/codec.js": {
+        "bytes": 11486,
+        "sha256": "a24019481c4ce1514dfe22538afcb512614e746f60e02452f41bc58047ecab94"
+      },
+      "vendor/phonon/gpu/dispatch.js": {
+        "bytes": 4609,
+        "sha256": "40eb25be815281defcd79e57e25379d382f8cf7df971578dd9dae6f86605a2c4"
+      },
+      "vendor/phonon/gpu/engine.js": {
+        "bytes": 19895,
+        "sha256": "f0790bf92cd8fbbee767adcb6026d75e02401ca4cae25522bb110eedbf41f6b8"
+      },
+      "vendor/phonon/gpu/gguf.js": {
+        "bytes": 4048,
+        "sha256": "bd3f277d0357c0b7ba1e16edae38a5d6fba43980293ef1ae0e2986160046f126"
+      },
+      "vendor/phonon/gpu/kernels.js": {
+        "bytes": 55334,
+        "sha256": "6867d1702ae6fcbf406552dac8668414a62ed80b7a24cc22513b7383664d7a93"
+      },
+      "vendor/phonon/gpu/lm.js": {
+        "bytes": 9557,
+        "sha256": "2aa526ca276f20b7e661b1f0f0ab2454c39c7c7b744e3af598120b144c005d7c"
+      },
+      "vendor/phonon/gpu/support.js": {
+        "bytes": 7090,
+        "sha256": "6d08fb1c5db33d3e7a2a5f79e67ff504d9818a0460993204e58d67d2032f1647"
+      },
+      "vendor/phonon/gpu/weights.js": {
+        "bytes": 13458,
+        "sha256": "d1c37634fd7b2d75e808d4eb3c508c02f8280a30620f2b4f2cf12aa7d67f93b5"
+      },
+      "vendor/phonon/hub.js": {
+        "bytes": 5694,
+        "sha256": "eb500b1096901747d3fd57d2ebd687b4ea22a1432eeb73c4db655964ec8fcdfe"
+      },
+      "vendor/phonon/index.js": {
+        "bytes": 13868,
+        "sha256": "ad7cbc4e08204c5e605e7536514bdb5007ea25141756bbb3db5a5c8f2c4e9fc3"
+      },
+      "vendor/phonon/simd.js": {
+        "bytes": 894,
+        "sha256": "002ae86d173038fe83449b623510c2e697f3837e3a9f39c2c7445525efd9fb3b"
+      },
+      "vendor/phonon/stt.js": {
+        "bytes": 6617,
+        "sha256": "89ecdeb52411b3b630aa70b0952adde77c347692a6ca81868378d266d6b57571"
+      },
+      "vendor/phonon/threads.js": {
+        "bytes": 1664,
+        "sha256": "19782737d03b71e028b7924d80cd5d14820f23e28ca352e65975c1a0dfccea0f"
+      },
+      "vendor/phonon/wasm-threads/phonon_tts.js": {
+        "bytes": 47645,
+        "sha256": "90d44fe88bccb3da9b4253add018183af5745340ee60d54b52d869cb3f5aadca"
+      },
+      "vendor/phonon/wasm-threads/phonon_tts_bg.wasm": {
+        "bytes": 5492707,
+        "sha256": "cfa305349fa195c2b21edd5d8d50a9de7d4a060d37accda521488affa6295a1d"
+      },
+      "vendor/phonon/wasm-threads/phonon_tts_simd_bg.wasm": {
+        "bytes": 5473270,
+        "sha256": "df51ce0d006e7ef638df12ab78f4f357effc39226f6c428995c4f92849511e91"
+      },
+      "vendor/phonon/wasm-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js": {
+        "bytes": 4560,
+        "sha256": "cbdef38f2155f8f5b243bb6bf113706c1a26c911833b19de4bc85b9cccbab94f"
+      },
+      "vendor/phonon/wasm/phonon_tts.js": {
+        "bytes": 38374,
+        "sha256": "eb82e51be84ef9771ccd64faf9eaf8f9546dfaab0cb21fceb2b4b85e3da2879f"
+      },
+      "vendor/phonon/wasm/phonon_tts_bg.wasm": {
+        "bytes": 5459837,
+        "sha256": "dc707e6d8cb749a4361dbc5c793735c4e0d59aa5285bb779744dc0c22e241b48"
+      },
+      "vendor/phonon/wasm/phonon_tts_simd_bg.wasm": {
+        "bytes": 5442878,
+        "sha256": "aa9643e4980e3fa1315966caa3defaee90b02c1e1f2c235c10f44a393f1efd90"
+      },
+      "vendor/phonon/wav.js": {
+        "bytes": 1519,
+        "sha256": "ffe180a940387cf3e5259e68b0a052934b9860034d2f9c82527c986e132d9ce1"
+      },
+      "vendor/phonon/worker.js": {
+        "bytes": 21044,
+        "sha256": "6662155e1cfb595273ea9c0e4c01008c94f1f3f04cfb86192ba8355ddac654ae"
+      }
+    }
+  }
+}

@@ -10,21 +10,21 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.zip.ZipInputStream
 
-/** Pinned archives. Executable runtime is part of the APK, never loaded from a ZIP. */
+/** Pinned archives. Model and runtime archives have separate pinned identities. Runtime archives are not user imports. */
 internal object YukiExtraVoicePacks {
     data class Pack(val id:String,val title:String,val name:String,val size:Long,val sha:String,
                     val files:Set<String>,val license:String,val importOnly:Boolean=false)
     val packs=listOf(
-        Pack("indic","Tiny Voca Indic · Hindi emotions","tiny-voca-indic-30m-q8.zip",38608579L,
+        Pack("indic","Naina · Tiny Voca Indic","tiny-voca-indic-30m-q8.zip",38608579L,
             "3259e04a408fc07ba77b4012509ab9b3fdcc96cf879e729ca67844811f6c5778",
             setOf("models/tts_indic_30m_q8_0.gguf"),"CC BY 4.0"),
-        Pack("laghu","Laghu 7M · Hindi female","laghu-tts-7m-hindi-int8.zip",17844678L,
+        Pack("laghu","Tara · Laghu 7M","laghu-tts-7m-hindi-int8.zip",17844678L,
             "669d31059736fdd5328a540b4acdab7660c74b538eb3b7d19bec4cd0f588b639",
             setOf("model_int8full/tokenizer.model","model_int8full/lm_step.onnx","model_int8full/head.onnx","model_int8full/decoder.onnx","model_int8full/tables.npz","model_int8full/meta.json","model_int8full/voices/female.npy"),"CC BY 4.0"),
-        Pack("mithi","Mithi Edge · Hindi","mithi-v1-edge.zip",78615881L,
+        Pack("mithi","Mehak · Mithi Edge","mithi-v1-edge.zip",78615881L,
             "87da9387e53fd3ec447550792f6da424ef162f039dccc2a2b153a4dbb02e983b",
             setOf("bert.onnx.gz","reader.onnx.gz","writer_kv.onnx.gz","writer_mem.onnx.gz","writer_step.onnx.gz","decoder.onnx.gz","depth.bin.gz","depth.json","spiece.model.gz","old2new.npy.gz","voices.json","mithi.json").map{"onnx/$it"}.toSet(),"Apache-2.0"),
-        Pack("phonon","Phonon 40M · Hindi (personal)","phonon-40m-hi-q8.zip",64929920L,
+        Pack("phonon","Siya · Phonon 40M (personal)","phonon-40m-hi-q8.zip",64929920L,
             "0d833571a42be6206a05cd9008fa0ae126334a440825d1418cd493bebf56d328",
             setOf("model.q8.gguf","config.json","tokenizer.json","default-voice.safetensors"),"CC BY-NC 4.0 · personal use only",true)
     )
@@ -40,7 +40,7 @@ internal object YukiExtraVoicePacks {
     fun root(c:Context,p:Pack)=File(c.filesDir,"yuki-extra/"+p.id+"-"+p.sha.take(12))
     fun partial(c:Context,p:Pack)=File(c.filesDir,"yuki-extra/"+p.name+".part")
     fun installed(c:Context,p:Pack)=runCatching {
-        val d=root(c,p); File(d,"verified").readText()==p.sha && p.files.all{File(d,it).isFile && File(d,it).length()>0}
+        val d=root(c,p); File(d,"verified").readText()==p.sha && p.files.all{File(d,it).isFile && File(d,it).length()>0} && (!p.id.startsWith("runtime-") || YukiRuntimePacks.sizesMatch(c,p))
     }.getOrDefault(false)
     private fun copy(input:InputStream,file:File,append:Boolean,initial:Long,total:Long,active:()->Boolean,progress:(Int)->Unit):Long {
         var count=initial
@@ -58,10 +58,10 @@ internal object YukiExtraVoicePacks {
             var conn:HttpURLConnection?=null
             val result=runCatching {
                 check(!p.importOnly){"Import this personal model from the private release."}
-                check(active());if(tmp.length()>p.size)tmp.delete()
+                check(active());if(installed(c,p))return@runCatching Unit;if(tmp.length()>p.size)tmp.delete()
                 var count=tmp.length()
                 if(count<p.size){
-                    val h=(URL("https://animeplex-voice-models.ttest.workers.dev/v1.1.0-preview/"+p.name).openConnection() as HttpURLConnection).apply {
+                    val h=(URL("https://animeplex-voice-models.ttest.workers.dev/"+(if(p.id.startsWith("runtime-"))"v1.2.0-runtimes/" else "v1.1.0-preview/")+p.name).openConnection() as HttpURLConnection).apply {
                         instanceFollowRedirects=false;connectTimeout=15000;readTimeout=30000
                         setRequestProperty("Accept-Encoding","identity");if(count>0)setRequestProperty("Range","bytes=$count-")
                     };conn=h
@@ -81,7 +81,7 @@ internal object YukiExtraVoicePacks {
         worker.execute {
             val tmp=partial(c,p);tmp.parentFile?.mkdirs()
             val result=runCatching{
-                c.contentResolver.openInputStream(uri)!!.use{copy(it,tmp,false,0,p.size,active,progress)}
+                check(!p.id.startsWith("runtime-"));c.contentResolver.openInputStream(uri)!!.use{copy(it,tmp,false,0,p.size,active,progress)}
                 install(c,p,tmp,active)
             };done(result.exceptionOrNull()?.message?.take(160))
         }

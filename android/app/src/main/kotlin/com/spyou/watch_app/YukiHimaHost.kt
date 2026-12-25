@@ -27,14 +27,16 @@ internal object YukiHimaHost {
     fun acquire(context: Context) {
         if (server != null) { users++; return }
         val app = context.applicationContext
-        app.assets.open("yuki_hima/hima.wasm").close()
+        check(YukiRuntimePacks.available(app,"hima")){"Anaya runtime not downloaded"}
         val local = object : NanoHTTPD("127.0.0.1", PORT) {
             override fun serve(session: IHTTPSession): Response {
                 if (session.method != Method.GET || session.headers["host"] != "127.0.0.1:$PORT")
                     return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Forbidden")
                 val item = files[session.uri] ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
                 return try {
-                    newChunkedResponse(Response.Status.OK, item.second, app.assets.open("yuki_hima/" + item.first)).apply {
+                    val data=if(item.first in setOf("hima.js","hima.wasm","worker.js")) YukiRuntimePacks.open(app,"hima",item.first)
+                    else app.assets.open("yuki_hima/" + item.first)
+                    newChunkedResponse(Response.Status.OK, item.second, data).apply {
                         addHeader("Cache-Control", "no-store")
                         addHeader("Cross-Origin-Opener-Policy", "same-origin")
                         addHeader("Cross-Origin-Embedder-Policy", "require-corp")

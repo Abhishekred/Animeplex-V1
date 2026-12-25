@@ -28,19 +28,28 @@ class YukiExtraVoiceActivity:Activity() {
     private fun render(){
         if(isFinishing)return
         body.removeAllViews();body.addView(label("More offline voices",24f))
-        body.addView(label("Experimental • download once, generate on device. Preview before selecting. Existing Hima and Tiny Voca stay unchanged."))
+        body.addView(label("Experimental • download once, generate on device. Preview before selecting. Model and runtime downloads are separate. Existing Hima and Tiny Voca stay available."))
         for(p in YukiExtraVoicePacks.packs){
             val installed=YukiExtraVoicePacks.installed(this,p)
-            body.addView(label(p.title,19f))
-            body.addView(label("${"%.1f".format(p.size/1_000_000.0)} MB archive • ${p.license}"+if(installed)" • Installed" else ""))
-            if(installed){
+            val runtime=YukiRuntimePacks.available(this,p.id)
+            val missing=YukiRuntimePacks.missing(this,p.id)
+            body.addView(label(p.title.substringBefore(" · "),21f))
+            body.addView(label(p.title.substringAfter(" · "),14f))
+            if(p.id=="indic")body.addView(label("Signed native engine included · model separately downloaded",14f))
+            else {
+                val bytes=missing.sumOf{it.pack.size}
+                body.addView(label(if(runtime)"Runtime installed" else "Runtime required · ${"%.1f".format(bytes/1_000_000.0)} MB still to download",14f))
+                for(r in missing)body.addView(button("Download / Resume ${r.pack.title} (${"%.1f".format(r.pack.size/1_000_000.0)} MB)"){transfer(r.pack,null)})
+            }
+            body.addView(label("${"%.1f".format(p.size/1_000_000.0)} MB archive • ${p.license}"+if(installed)" • Model installed" else ""))
+            if(installed && runtime){
                 for(voice in YukiExtraVoicePacks.voices(p)){
                     body.addView(button("Preview $voice"){preview(p,voice)})
                     body.addView(button(if(YukiHimaChoice.get(this,profile)==YukiExtraVoicePacks.choice(p,voice))"$voice · Active" else "Use $voice"){
                         YukiHimaChoice.set(this,profile,YukiExtraVoicePacks.choice(p,voice));YukiService.instance?.releaseHimaForLab();render()
                     })
                 }
-            }else{
+            }else if(!installed){
                 if(!p.importOnly)body.addView(button("Download / Resume"){transfer(p,null)})
                 body.addView(button("Import verified ZIP"){
                     selected=p;startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="*/*"},710)
