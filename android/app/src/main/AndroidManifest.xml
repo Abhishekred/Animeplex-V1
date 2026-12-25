@@ -71,6 +71,7 @@
         android:dataExtractionRules="@xml/companion_extraction_rules"
         android:enableOnBackInvokedCallback="false"
         android:supportsRtl="true">
+        <activity android:name=".YukiExtraVoiceActivity" android:exported="false" />
         <activity android:name=".YukiTinyVocaActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity android:name=".YukiHimaLabActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity android:name=".YukiPetSettingsActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" android:windowSoftInputMode="adjustResize" />

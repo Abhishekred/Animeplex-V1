@@ -89,12 +89,15 @@ class YukiService : Service() {
     }
     private var himaSpeech: YukiHimaSpeech? = null
     private var tinySpeech: YukiTinyVocaSpeech? = null
+    private var indicSpeech: YukiTinyVocaSpeech? = null
+    private var extraSpeech: YukiExtraWebSpeech? = null
     private var modelFailedForUtterance = false
-    private fun stopAudio() { stopVoiceInterrupt(); himaSpeech?.cancel(); tinySpeech?.cancel(); tts?.stop() }
+    private fun stopAudio() { stopVoiceInterrupt(); himaSpeech?.cancel(); tinySpeech?.cancel(); indicSpeech?.cancel(); extraSpeech?.cancel(); tts?.stop() }
     internal fun releaseHimaForLab() {
         if (speaking) { stopAudio(); finishSpeech(utterance.toString()) }
         himaSpeech?.close(); himaSpeech = null
         tinySpeech?.close(); tinySpeech = null
+        indicSpeech?.close(); indicSpeech=null; extraSpeech?.close(); extraSpeech=null
     }
 
     private var recognizer: SpeechRecognizer? = null
@@ -466,7 +469,24 @@ class YukiService : Service() {
         val spoken=segment.second.replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"),"").trim().ifBlank{"हम्म"}
         val selected = YukiHimaChoice.get(this, profile.orEmpty())
         val preset = YukiHimaChoice.voices[selected]
-        if (selected == YukiHimaChoice.TINY && !modelFailedForUtterance) {
+        val extra=YukiExtraVoicePacks.byChoice(selected)
+        if(extra!=null && !modelFailedForUtterance) {
+            val fail:(String)->Unit={
+                if(alive && speaking && id==utterance.toString() && activeSegment==index){
+                    modelFailedForUtterance=true
+                    overlay?.localReply("Selected voice unavailable — using phone voice.")
+                    stopVoiceInterrupt()
+                    speakPhone(id,index,spoken,segment.first)
+                }
+            }
+            if(extra.id=="indic"){
+                val model=indicSpeech ?: YukiTinyVocaSpeech(this,true).also{indicSpeech=it}
+                model.speak(spoken,YukiTinyVocaNative.style(segment.first),{onSegmentStart("$id:$index")},{onSegmentDone("$id:$index")},fail)
+            }else{
+                val model=extraSpeech ?: YukiExtraWebSpeech(this).also{extraSpeech=it}
+                model.speak(extra,YukiExtraVoicePacks.selectedVoice(extra,selected),spoken,segment.first,{onSegmentStart("$id:$index")},{onSegmentDone("$id:$index")},fail)
+            }
+        } else if (selected == YukiHimaChoice.TINY && !modelFailedForUtterance) {
             val model = tinySpeech ?: YukiTinyVocaSpeech(this).also { tinySpeech = it }
             model.speak(spoken,YukiTinyVocaNative.style(segment.first),
                 start={onSegmentStart("$id:$index")},
@@ -715,7 +735,7 @@ class YukiService : Service() {
     }
     override fun onDestroy() {
         alive = false; cancelCapture(); instance = null; ui.removeCallbacksAndMessages(null)
-        network.shutdownNow(); stopAudio(); himaSpeech?.close(); himaSpeech=null; tinySpeech?.close(); tinySpeech=null; tts?.shutdown(); tts=null; ttsReady=false
+        network.shutdownNow(); stopAudio(); himaSpeech?.close(); himaSpeech=null; tinySpeech?.close(); tinySpeech=null; indicSpeech?.close(); indicSpeech=null; extraSpeech?.close(); extraSpeech=null; tts?.shutdown(); tts=null; ttsReady=false
         overlay?.close(); overlay=null
         super.onDestroy()
     }

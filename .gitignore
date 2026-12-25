@@ -92,3 +92,8 @@ supabase/.temp/
 # Runtime files staged from the pinned Tiny Voca upstream by CI.
 /android/app/src/main/cpp/tiny_voca_upstream/
 /android/app/src/main/assets/yuki_tiny_voca/
+
+# Pinned runtime staging; model weights are downloaded after install.
+/android/app/src/main/assets/yuki_extra/
+/android/app/src/main/cpp/indic_upstream/
+/tools/yuki-extra-voices/__pycache__/

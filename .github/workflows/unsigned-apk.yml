@@ -151,6 +151,16 @@ jobs:
           node tools/yuki-tiny-voca/normalizer.test.cjs
           curl --fail --retry 3 --location https://raw.githubusercontent.com/ggml-org/ggml/57e2c2ca2a7cae756b1c4dfafa0cdfef9051d234/LICENSE -o android/app/src/main/assets/yuki_tiny_voca/GGML-LICENSE
 
+      - name: Stage optional extra offline voice runtimes (no model weights)
+        if: github.ref_name == 'experiment/yuki-hima-offline'
+        run: |
+          set -euo pipefail
+          python3 tools/yuki-extra-voices/prepare_indic.py
+          python3 tools/yuki-extra-voices/prepare_web.py
+          node --check tools/yuki-extra-voices/site/voice.mjs
+          node --check tools/yuki-extra-voices/site/laghu.mjs
+          test -s android/app/src/main/assets/yuki_extra/laghu_frontend.zip
+
       - name: Fetch Flutter dependencies
         run: flutter pub get
 

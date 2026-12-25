@@ -16,7 +16,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 
 /** Local text normalization and C++ synthesis; nothing from an utterance reaches the network. */
-internal class YukiTinyVocaSpeech(context: Context) {
+internal class YukiTinyVocaSpeech(context: Context, private val indic:Boolean=false) {
     private val app=context.applicationContext
     private val ui=Handler(Looper.getMainLooper())
     private var web:WebView?=null
@@ -32,7 +32,7 @@ internal class YukiTinyVocaSpeech(context: Context) {
     private fun touch(){ui.removeCallbacks(timeout);ui.postDelayed(timeout,120000)}
     fun speak(text:String,style:String,start:()->Unit,done:()->Unit,failure:(String)->Unit){
         cancel()
-        if(closed || !YukiTinyVocaNative.available || !YukiTinyVocaNative.installed(app)){failure("Tiny Voca pack unavailable");return}
+        if(closed || !(if(indic) YukiIndicNative.available && YukiExtraVoicePacks.installed(app,YukiExtraVoicePacks.packs.first()) else YukiTinyVocaNative.available && YukiTinyVocaNative.installed(app))){failure("Tiny Voca pack unavailable");return}
         if(text.isBlank()||text.length>2500){failure("Speech text unavailable or too long");return}
         current=Request(++sequence,text,style,start,done,failure);touch()
         try{ensureNormalizer();normalize()}catch(_:Exception){fail("Local normalizer unavailable")}
@@ -104,10 +104,10 @@ internal class YukiTinyVocaSpeech(context: Context) {
     private fun render(r:Request){
         if(current!==r)return
         if(r.index>=r.pieces.size){current=null;ui.removeCallbacks(timeout);r.done();return}
-        val text=r.pieces[r.index]; val path=YukiTinyVocaNative.file(app).absolutePath
+        val text=r.pieces[r.index]; val path=if(indic) File(YukiExtraVoicePacks.root(app,YukiExtraVoicePacks.packs.first()),"models/tts_indic_30m_q8_0.gguf").absolutePath else YukiTinyVocaNative.file(app).absolutePath
         val id=r.id;touch()
         YukiTinyVocaNative.executor.execute {
-            val wav=runCatching{YukiTinyVocaNative.nativeRender(path,YukiTinyVocaNative.threads,text.toByteArray(Charsets.UTF_8),r.style,YukiTinyVocaNative.seed.incrementAndGet(),1f)}.getOrNull()
+            val wav=runCatching{if(indic) YukiIndicNative.nativeRender(path,YukiTinyVocaNative.threads,text.toByteArray(Charsets.UTF_8),r.style,YukiTinyVocaNative.seed.incrementAndGet(),1f) else YukiTinyVocaNative.nativeRender(path,YukiTinyVocaNative.threads,text.toByteArray(Charsets.UTF_8),r.style,YukiTinyVocaNative.seed.incrementAndGet(),1f)}.getOrNull()
             ui.post {
                 if(current?.id!=id)return@post
                 if(wav==null||wav.size<46||String(wav,0,4,Charsets.US_ASCII)!="RIFF"){fail("Tiny Voca rendering failed");return@post}

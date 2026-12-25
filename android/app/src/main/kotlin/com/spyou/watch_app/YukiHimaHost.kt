@@ -85,9 +85,9 @@ internal object YukiHimaChoice {
     const val PHONE = "Phone TTS"
     const val TINY = "Tiny Voca Hindi"
     fun get(context: Context, profile: String): String =
-        context.getSharedPreferences("yuki", Context.MODE_PRIVATE).getString("himaVoice/" + profile, "Aarohi")?.takeIf { it == PHONE || it == TINY || it in voices } ?: "Aarohi"
+        context.getSharedPreferences("yuki", Context.MODE_PRIVATE).getString("himaVoice/" + profile, "Aarohi")?.takeIf { it == PHONE || it == TINY || it in voices || YukiExtraVoicePacks.byChoice(it)!=null } ?: "Aarohi"
     fun set(context: Context, profile: String, voice: String) {
-        if (voice == PHONE || voice == TINY || voice in voices)
+        if (voice == PHONE || voice == TINY || voice in voices || YukiExtraVoicePacks.byChoice(voice)!=null)
             context.getSharedPreferences("yuki", Context.MODE_PRIVATE).edit().putString("himaVoice/" + profile, voice).apply()
     }
 }

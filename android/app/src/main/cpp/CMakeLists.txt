@@ -40,3 +40,13 @@ if(ANDROID_ABI STREQUAL "arm64-v8a" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tiny
   target_compile_options(yuki_tiny_voca PRIVATE -O3 -fexceptions -frtti)
   target_link_libraries(yuki_tiny_voca PRIVATE ggml log)
 endif()
+
+# Indic model uses a separate frontend and model cache; retain the original Hindi runtime.
+if(ANDROID_ABI STREQUAL "arm64-v8a" AND TARGET ggml AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/indic_upstream/tts.cpp")
+  add_library(yuki_indic SHARED yuki_indic_jni.cpp indic_upstream/tts.cpp indic_upstream/synth.cpp indic_upstream/m22_frontend.cpp indic_upstream/unicode.cpp indic_upstream/espeak.cpp)
+  target_include_directories(yuki_indic PRIVATE indic_upstream)
+  target_compile_features(yuki_indic PRIVATE cxx_std_17)
+  target_compile_options(yuki_indic PRIVATE -O3 -fexceptions -frtti -fvisibility=hidden)
+  target_link_options(yuki_indic PRIVATE -Wl,-Bsymbolic -Wl,--exclude-libs,ALL)
+  target_link_libraries(yuki_indic PRIVATE ggml log dl)
+endif()

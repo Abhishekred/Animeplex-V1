@@ -1,0 +1,82 @@
+package com.spyou.watch_app
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.net.Uri
+import android.widget.*
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Optional experimental engines. Existing voices remain available and the default is never changed. */
+class YukiExtraVoiceActivity:Activity() {
+    private lateinit var body:LinearLayout
+    private var profile=""
+    private var active:AtomicBoolean?=null
+    private var selected:YukiExtraVoicePacks.Pack?=null
+    private var webSpeech:YukiExtraWebSpeech?=null
+    private var indicSpeech:YukiTinyVocaSpeech?=null
+    private val sample="नमस्ते अभिषेक! आज तुम कैसे हो? मैं तुम्हारी मदद करने के लिए तैयार हूँ।"
+    override fun onCreate(savedInstanceState:Bundle?){
+        super.onCreate(savedInstanceState);profile=intent.getStringExtra(YukiPetSettingsActivity.PROFILE).orEmpty()
+        body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,24,24,24);setBackgroundColor(Color.rgb(19,20,29))}
+        setContentView(ScrollView(this).apply{addView(body)});render()
+    }
+    private fun label(s:String,size:Float=16f)=TextView(this).apply{text=s;textSize=size;setTextColor(Color.WHITE);setPadding(0,12,0,8)}
+    private fun button(s:String,click:()->Unit)=Button(this).apply{text=s;setOnClickListener{click()}}
+    private fun render(){
+        if(isFinishing)return
+        body.removeAllViews();body.addView(label("More offline voices",24f))
+        body.addView(label("Experimental • download once, generate on device. Preview before selecting. Existing Hima and Tiny Voca stay unchanged."))
+        for(p in YukiExtraVoicePacks.packs){
+            val installed=YukiExtraVoicePacks.installed(this,p)
+            body.addView(label(p.title,19f))
+            body.addView(label("${"%.1f".format(p.size/1_000_000.0)} MB archive • ${p.license}"+if(installed)" • Installed" else ""))
+            if(installed){
+                for(voice in YukiExtraVoicePacks.voices(p)){
+                    body.addView(button("Preview $voice"){preview(p,voice)})
+                    body.addView(button(if(YukiHimaChoice.get(this,profile)==YukiExtraVoicePacks.choice(p,voice))"$voice · Active" else "Use $voice"){
+                        YukiHimaChoice.set(this,profile,YukiExtraVoicePacks.choice(p,voice));YukiService.instance?.releaseHimaForLab();render()
+                    })
+                }
+            }else{
+                if(!p.importOnly)body.addView(button("Download / Resume"){transfer(p,null)})
+                body.addView(button("Import verified ZIP"){
+                    selected=p;startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="*/*"},710)
+                })
+                if(p.importOnly)body.addView(button("Open private model release"){
+                    startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/Abhishekred/AnimePlex-Voice-Models/releases/tag/v1.1.0-preview")))
+                })
+            }
+        }
+        body.addView(button("Back"){finish()})
+    }
+    private fun transfer(p:YukiExtraVoicePacks.Pack,uri:Uri?){
+        if(active!=null)return
+        val flag=AtomicBoolean(true);active=flag
+        body.removeAllViews();val status=label("Preparing "+p.title,20f);body.addView(status)
+        body.addView(button("Pause"){flag.set(false);status.text="Pausing safely…" })
+        val progress:(Int)->Unit={n->runOnUiThread{if(!isFinishing)status.text="${p.title}: $n%"}}
+        val done:(String?)->Unit={error->runOnUiThread{
+            active=null;if(!isFinishing){render();Toast.makeText(this,if(YukiExtraVoicePacks.installed(this,p))"Pack verified and installed" else if(!flag.get())"Paused" else error?:"Installation failed",Toast.LENGTH_LONG).show()}
+        }}
+        if(uri==null)YukiExtraVoicePacks.download(this,p,{flag.get()},progress,done) else YukiExtraVoicePacks.importZip(this,p,uri,{flag.get()},progress,done)
+    }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==710&&resultCode==RESULT_OK){val p=selected;val u=data?.data;if(p!=null&&u!=null)transfer(p,u)}
+    }
+    private fun preview(p:YukiExtraVoicePacks.Pack,name:String){
+        YukiService.instance?.releaseHimaForLab()
+        webSpeech?.close();indicSpeech?.close();webSpeech=null;indicSpeech=null
+        val dialog=AlertDialog.Builder(this).setTitle(p.title).setMessage("Generating speech on this device…").setNegativeButton("Stop"){_,_->webSpeech?.cancel();indicSpeech?.cancel()}.create()
+        dialog.setOnDismissListener{webSpeech?.cancel();indicSpeech?.cancel()};dialog.show()
+        val start={dialog.setMessage("Playing offline voice…")}
+        val done={dialog.setMessage("Preview complete")}
+        val failed:(String)->Unit={dialog.setMessage("Preview failed: $it")}
+        if(p.id=="indic"){val voice=YukiTinyVocaSpeech(this,true);indicSpeech=voice;voice.speak(sample,"happy",start,done,failed)}
+        else{val voice=YukiExtraWebSpeech(this);webSpeech=voice;voice.speak(p,name,sample,"happy",start,done,failed)}
+    }
+    override fun onDestroy(){active?.set(false);webSpeech?.close();indicSpeech?.close();super.onDestroy()}
+}
