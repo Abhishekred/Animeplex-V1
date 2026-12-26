@@ -9,6 +9,7 @@ on:
       - Ai2
       - NewAi
       - experiment/yuki-hima-offline
+      - test-yuki-model
     paths-ignore:
       - 'android/app/src/main/assets/yuki/avatar.js'
       - '.github/workflows/yuki-runtime.yml'
@@ -36,7 +37,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure AnimePlex Firebase
-        if: github.ref_name == 'NewAi' || github.ref_name == 'experiment/yuki-hima-offline'
+        if: github.ref_name == 'NewAi' || (github.ref_name == 'experiment/yuki-hima-offline' || github.ref_name == 'test-yuki-model')
         env:
           FIREBASE_CONFIG: ${{ secrets.ANIMEPLEX_GOOGLE_SERVICES_JSON }}
         run: |
@@ -122,7 +123,7 @@ jobs:
           cp /usr/share/common-licenses/Apache-2.0 motions/LICENSE-APACHE-2.0.txt
 
       - name: Stage Hima native library and lightweight voice lab shell
-        if: github.ref_name == 'experiment/yuki-hima-offline'
+        if: (github.ref_name == 'experiment/yuki-hima-offline' || github.ref_name == 'test-yuki-model')
         run: |
           set -euo pipefail
           node --check tools/yuki-hima-offline/lab.js
@@ -139,7 +140,7 @@ jobs:
           test ! -f android/app/src/main/assets/yuki_hima/hima.wasm
 
       - name: Stage pinned Tiny Voca Hindi runtime (optional offline model)
-        if: github.ref_name == 'experiment/yuki-hima-offline'
+        if: (github.ref_name == 'experiment/yuki-hima-offline' || github.ref_name == 'test-yuki-model')
         run: |
           set -euo pipefail
           python3 tools/yuki-tiny-voca/prepare.py
@@ -147,7 +148,7 @@ jobs:
           curl --fail --retry 3 --location https://raw.githubusercontent.com/ggml-org/ggml/57e2c2ca2a7cae756b1c4dfafa0cdfef9051d234/LICENSE -o android/app/src/main/assets/yuki_tiny_voca/GGML-LICENSE
 
       - name: Stage lightweight voice shell and signed native Indic engine
-        if: github.ref_name == 'experiment/yuki-hima-offline'
+        if: (github.ref_name == 'experiment/yuki-hima-offline' || github.ref_name == 'test-yuki-model')
         run: |
           set -euo pipefail
           python3 tools/yuki-extra-voices/prepare_indic.py
@@ -183,6 +184,10 @@ jobs:
       - name: Prepare Android release build
         run: flutter build apk --release --target-platform android-arm64 --config-only
 
+      - name: Test Yuki stage motion command routing
+        if: github.ref_name == 'test-yuki-model'
+        run: cd android && ./gradlew --no-daemon --build-cache :app:testReleaseUnitTest --tests com.spyou.watch_app.YukiStageMotionTest
+
       # Gradle builds this directly because the Flutter APK copier assumes
       # a signed app-release.apk and cannot locate app-release-unsigned.apk.
       # This is the same approach verified by the earlier successful build.
@@ -209,7 +214,7 @@ jobs:
               abis = {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")}
               assert abis == {"arm64-v8a"}, f"Unexpected APK ABIs: {abis}"
               assert "lib/arm64-v8a/libapp.so" in apk.namelist(), "Missing ARM64 Flutter app"
-              if os.environ.get("GITHUB_REF_NAME") == "experiment/yuki-hima-offline":
+              if os.environ.get("GITHUB_REF_NAME") in ("experiment/yuki-hima-offline", "test-yuki-model"):
                   assert "lib/arm64-v8a/libyuki_hima_native.so" in apk.namelist(), "Missing native Hima acceleration"
                   assert "lib/arm64-v8a/libyuki_tiny_voca.so" in apk.namelist(), "Missing native Tiny Voca voice"
                   assert "assets/yuki_tiny_voca/hindi_norm.js" in apk.namelist(), "Missing Tiny Voca text normalizer"

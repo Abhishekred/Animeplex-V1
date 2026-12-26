@@ -75,6 +75,7 @@
         <activity android:name=".YukiTinyVocaActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity android:name=".YukiHimaLabActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity android:name=".YukiPetSettingsActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".YukiStageActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" android:windowSoftInputMode="adjustResize" />
         <service android:name=".YukiService" android:exported="false" android:foregroundServiceType="microphone"/>
         <service
             android:name="com.ryanheise.audioservice.AudioService"

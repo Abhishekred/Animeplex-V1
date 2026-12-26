@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.collect
 internal class YukiOverlay(
     private val ctx: Context, private val originalAvatar: View, private val name: String,
     private val scope: String, private val onTap: () -> Unit,
-    private val onSend: (String) -> Boolean
+    private val onSend: (String) -> Boolean, private val stageOnly:Boolean=false
 ) {
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
@@ -49,6 +49,7 @@ internal class YukiOverlay(
     private var anim: ValueAnimator? = null
     private var chip: View? = null
     private var expanded = false
+    private var stageOpen=false
     private var column: LinearLayout? = null
     private var scroll: ScrollView? = null
     private var rememberChat = prefs.getBoolean("remember/$scope",false)
@@ -113,15 +114,22 @@ internal class YukiOverlay(
         characterChip?.text="Character: "+petName(petKind)
     }
     private fun applySettingsVisibility(open:Boolean) {
-        if(closed)return
+        if(closed||stageOnly)return
+        val hidden=open||stageOpen
         // A full-screen overlay would otherwise cover the native settings Activity
         // and picker. Keep the view tree intact so the composer draft survives.
         val normal=WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        params.flags=normal or (if(open || !expanded) WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE else 0) or
-            (if(open) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
-        root.visibility=if(open) View.INVISIBLE else View.VISIBLE
+        params.flags=normal or (if(hidden || !expanded) WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE else 0) or
+            (if(hidden) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
+        root.visibility=if(hidden) View.INVISIBLE else View.VISIBLE
         runCatching { wm.updateViewLayout(root,params) }
-        if(open)pause() else if(!expanded)later(12000)
+        if(hidden)pause() else if(!expanded)later(12000)
+    }
+    fun setStageOpen(open:Boolean) {
+        stageOpen=open
+        if(stageOnly)return
+        applySettingsVisibility(YukiPetSettingsActivity.onTop.value)
+        if(open){handler.removeCallbacks(careCheck);(originalAvatar as? WebView)?.onPause()} else {if(avatar===originalAvatar)(originalAvatar as? WebView)?.onResume();scheduleCare()}
     }
     private fun openPetSettings() {
         val intent=Intent(ctx,YukiPetSettingsActivity::class.java)
@@ -183,7 +191,7 @@ internal class YukiOverlay(
     private var careIndex = 0
     private val careCheck = object : Runnable {
         override fun run() {
-            if(closed || !expanded || !careEnabled) return
+            if(closed || stageOpen || !expanded || !careEnabled) return
             val now=android.os.SystemClock.elapsedRealtime()
             if(phaseName=="idle" && now-lastCare>=300000L) {
                 val notes=listOf("आज खाना समय पर खाया? 😊","थोड़ा पानी पी लेना 💧","आज का दिन कैसा चल रहा है?","अगर थक गए हो तो थोड़ा आराम कर लो।")
@@ -199,6 +207,7 @@ internal class YukiOverlay(
         if (closed || value !in listOf("idle","listening","thinking","speaking","searching")) return
         val changed = phaseName != value
         phaseName=value
+        YukiStageActivity.phase(scope,value)
         if(changed) { js("window.yukiPhase?.('$value')"); if(avatar===pet) pet.phase(value) }
         indicator.text=when(value){"listening"->"सुन रही हूँ";"thinking"->"सोच रही हूँ";"speaking"->"बोल रही हूँ";"searching"->"फ़िल्म ढूँढ रही हूँ…";else->""}
         indicator.visibility=if(value=="idle") View.GONE else View.VISIBLE
@@ -213,6 +222,7 @@ internal class YukiOverlay(
         val duration = when(value) { "dance" -> 16000L; "sleep" -> 18000L; "sleepy","cry","sad" -> 8000L; "neutral" -> 0L; else -> 6000L }
         reactionUntil = android.os.SystemClock.elapsedRealtime()+duration
         lastMood=value; lastIntensity=intensity.takeIf{it.isFinite()}?.coerceIn(0.0,1.0)?:.75
+        YukiStageActivity.reaction(scope,value,lastIntensity)
         if(avatar===pet) pet.reaction(value,lastIntensity)
         js("window.yukiReaction?.('$value',${intensity.takeIf{it.isFinite()}?.coerceIn(0.0,1.0)?:.75})")
         if(phaseName=="idle") later(6500)
@@ -231,7 +241,7 @@ internal class YukiOverlay(
     init {
         root.addView(avatar, FrameLayout.LayoutParams(-1,-1))
         root.addView(indicator,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
-        params.x=x; params.y=y; wm.addView(root,params)
+        params.x=x; params.y=y; if(!stageOnly)wm.addView(root,params)
         prefs.registerOnSharedPreferenceChangeListener(petListener)
         petUi.launch { YukiPetSettingsActivity.onTop.collect(::applySettingsVisibility) }
         petUi.launch {
@@ -320,14 +330,14 @@ internal class YukiOverlay(
     }
     private fun later(delay:Long) {
         handler.removeCallbacks(stroll)
-        if (roam && !YukiPetSettingsActivity.onTop.value && (avatar!==pet || petConfig.idleRoam) && !expanded && chip==null && !closed && phaseName=="idle") {
+        if (!stageOnly && !stageOpen && roam && !YukiPetSettingsActivity.onTop.value && (avatar!==pet || petConfig.idleRoam) && !expanded && chip==null && !closed && phaseName=="idle") {
             val remaining=(reactionUntil-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
             handler.postDelayed(stroll,maxOf(delay,remaining+800L))
         }
     }
     private fun pause() { handler.removeCallbacks(stroll); anim?.cancel(); anim=null; petFling?.cancel();petFling=null; js("window.walk?.(false,0)"); if(avatar===pet)pet.walk(false,0) }
     private fun walk() {
-        if (closed || expanded || !roam || (avatar===pet && !petConfig.idleRoam) || !root.isShown || phaseName!="idle") { later(12000); return }
+        if (stageOnly || stageOpen || closed || expanded || !roam || (avatar===pet && !petConfig.idleRoam) || !root.isShown || phaseName!="idle") { later(12000); return }
         val fromX=x; val fromY=y
         val toX=clampX(x + (if (x<w/2) 1 else -1)*dp(Random.nextInt(55,145)))
         val toY=fromY
@@ -430,8 +440,8 @@ internal class YukiOverlay(
     }
     fun history() = entries.takeLast(24).toList()
     fun forgetLastUser() { if(entries.lastOrNull()?.first == true) entries.removeAt(entries.lastIndex) }
-    fun localReply(text:String) { if(expanded) draw(false,text) }
-    fun add(user:Boolean,text:String) { if(user) lastCare=android.os.SystemClock.elapsedRealtime(); entries.add(user to text); if(entries.size>60) entries.removeAt(0); if(!user) persistHistory(); if(expanded) draw(user,text) }
+    fun localReply(text:String) { YukiStageActivity.message(scope,false,text); if(expanded) draw(false,text) }
+    fun add(user:Boolean,text:String) { YukiStageActivity.message(scope,user,text); if(user) lastCare=android.os.SystemClock.elapsedRealtime(); entries.add(user to text); if(entries.size>60) entries.removeAt(0); if(!user) persistHistory(); if(expanded) draw(user,text) }
     private fun draw(user:Boolean,text:String){
         column?.addView(label(text,16f).apply {
             gravity=Gravity.START; background=bg(if(user) "#624875" else "#332D3F",13)
@@ -451,5 +461,5 @@ internal class YukiOverlay(
         root.addView(indicator,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         move(x,y); later(12000)
     }
-    fun close(){closed=true; prefs.unregisterOnSharedPreferenceChangeListener(petListener); petUi.cancel(); characterChip=null; characterDialog?.dismiss();characterDialog=null; pause(); handler.removeCallbacksAndMessages(null); wm.removeView(root); (avatar.parent as? ViewGroup)?.removeView(avatar); (originalAvatar as? WebView)?.destroy(); pet.stop()}
+    fun close(){closed=true; prefs.unregisterOnSharedPreferenceChangeListener(petListener); petUi.cancel(); characterChip=null; characterDialog?.dismiss();characterDialog=null; pause(); handler.removeCallbacksAndMessages(null); if(!stageOnly)runCatching{wm.removeView(root)}; (avatar.parent as? ViewGroup)?.removeView(avatar); (originalAvatar as? WebView)?.destroy(); pet.stop()}
 }

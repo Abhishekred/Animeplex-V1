@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
@@ -404,6 +406,23 @@ class ViewerProfileHomeScreen extends StatelessWidget {
     ),
   );
 
+  Future<void> _openYukiStage(BuildContext context) async {
+    if (_profiles.activeProfile.isKids) return;
+    final scope = '${_profiles.ownerKey}/${_profiles.dataProfileId}';
+    const channel = MethodChannel('animeplex/yuki');
+    try {
+      await channel.invokeMethod<void>('session', Supabase.instance.client.auth.currentSession?.accessToken);
+      if (!context.mounted || _profiles.activeProfile.isKids || scope != '${_profiles.ownerKey}/${_profiles.dataProfileId}') return;
+      await channel.invokeMethod<void>('resume', scope);
+      if (!context.mounted || _profiles.activeProfile.isKids || scope != '${_profiles.ownerKey}/${_profiles.dataProfileId}') return;
+      await channel.invokeMethod<void>('openStage', {'profile': scope});
+    } on PlatformException {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Yuki stage could not open. Try again.')));
+    } on MissingPluginException {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Yuki stage is available on Android.')));
+    }
+  }
+
   /// The profile's feature tiles, in grid order. Add a feature by adding an
   /// entry here; the grid lays it out.
   List<_ProfileFeature> _features(BuildContext context) => [
@@ -419,20 +438,7 @@ class ViewerProfileHomeScreen extends StatelessWidget {
       icon: Icons.smart_toy_outlined,
       label: 'Yuki',
       hint: 'Customize and control Yuki',
-      onTap: () => Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          builder: (_) => Scaffold(
-            backgroundColor: AppColors.bg,
-            appBar: AppBar(title: const Text('Yuki')),
-            body: SafeArea(
-              child: Center(
-                child: Text('Yuki customization and controls',
-                    style: AppText.body),
-              ),
-            ),
-          ),
-        ),
-      ),
+      onTap: () => _openYukiStage(context),
     ),
   ];
 

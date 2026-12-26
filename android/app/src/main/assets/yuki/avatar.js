@@ -1,11 +1,13 @@
 import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {VRMLoaderPlugin, VRMUtils} from '@pixiv/three-vrm';
 import {VRMAnimationLoaderPlugin, createVRMAnimationClip} from '@pixiv/three-vrm-animation';
 
+const stage = window.yukiStage === true;
 const status = document.querySelector('#status');
 const renderer = new THREE.WebGLRenderer({alpha: true, antialias: true});
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio, stage ? 1.25 : 1.5));
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -14,6 +16,17 @@ const key = new THREE.DirectionalLight(0xffffff, 2);
 key.position.set(1, 2, 3);
 scene.add(key);
 const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, .01, 100);
+let orbit = null;
+function initOrbit(center, distance) {
+  if (!stage) return;
+  orbit = new OrbitControls(camera, renderer.domElement);
+  orbit.enableDamping = true; orbit.enablePan = false;
+  orbit.minDistance = distance * .38; orbit.maxDistance = distance * 2.1;
+  orbit.touches.TWO = THREE.TOUCH.DOLLY_PAN;
+  orbit.target.copy(center); orbit.update(); orbit.saveState();
+  window.yukiResetCamera = () => orbit.reset();
+}
+function stageEvent(event) { if (stage) window.StageBridge?.event(JSON.stringify(event)); }
 const loader = new GLTFLoader();
 loader.register(parser => new VRMLoaderPlugin(parser));
 try {
@@ -36,8 +49,8 @@ try {
       const distance=radius/Math.sin(angle)*1.08;
       camera.near=Math.max(.0001,distance/1000);
       camera.far=Math.max(100,distance+radius*4);
-      camera.position.copy(center).add(new THREE.Vector3(0,0,distance));
-      camera.lookAt(center);camera.updateProjectionMatrix();renderer.setSize(w,h);
+      if(!orbit){camera.position.copy(center).add(new THREE.Vector3(0,0,distance)); camera.lookAt(center); if(stage)initOrbit(center,distance);}
+      camera.updateProjectionMatrix();renderer.setSize(w,h);
     };
     renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));
     new ResizeObserver(fit).observe(document.body);fit();
@@ -53,6 +66,7 @@ try {
     model.updateMatrixWorld(true);
     renderer.render(scene,camera);
     window.yukiRuntimeReady=true;
+    stageEvent({type:"ready",kind:"glb"});
     status.textContent=clip?'':'No embedded animation';
     let previous=performance.now(),pending=0;
     function frame(){
@@ -64,7 +78,7 @@ try {
       const dt=pending;pending=0;
       if(clip)mixer.update(Math.min(dt,.5));
       model.updateMatrixWorld(true);
-      renderer.render(scene,camera);
+      orbit?.update(); renderer.render(scene,camera);
     }
     document.addEventListener('visibilitychange',()=>{previous=performance.now();pending=0;});
     requestAnimationFrame(frame);
@@ -186,8 +200,13 @@ try {
     const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
     if (!w || !h) return;
     camera.aspect = w/h;
-    camera.position.set(center.x, center.y, center.z + size.y * 2.18);
-    camera.lookAt(center); camera.updateProjectionMatrix();
+    if (!orbit) {
+      const fitDistance = stage ? Math.max(size.y*1.95, size.x/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*camera.aspect)*1.12) : size.y*2.18;
+      const target = center.clone(); if(stage)target.y+=size.y*.055;
+      camera.position.copy(target).add(new THREE.Vector3(0,0,fitDistance));
+      camera.lookAt(target); if(stage)initOrbit(target,fitDistance);
+    }
+    camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
   };
   renderer.domElement.style.cssText = 'width:100%;height:100%;display:block';
@@ -240,6 +259,36 @@ try {
     const sprites=Array.from({length:name==='love'?3:2},()=>{const sprite=new THREE.Sprite(material.clone());sprite.renderOrder=45;sprite.visible=false;moodFX.add(sprite);return sprite;});
     marks[name]=sprites;
   }
+  if(stage){
+    // Raycast mesh geometry before selecting the nearest supported humanoid bone.
+    // Multi-touch, orbit and swipes never count as taps.
+    const canvas=renderer.domElement, ray=new THREE.Raycaster(), pointer=new THREE.Vector2();
+    const groups={face:['leftEye','rightEye','jaw'],head:['head','neck'],hand:['leftHand','rightHand'],arm:['leftLowerArm','rightLowerArm','leftUpperArm','rightUpperArm'],leg:['leftLowerLeg','rightLowerLeg','leftFoot','rightFoot'],body:['spine','chest','upperChest','hips']};
+    let down=null; const active=new Set(); let lastTap=0,headVariant=false;
+    canvas.style.touchAction='none';
+    canvas.addEventListener('pointerdown',e=>{active.add(e.pointerId);down=active.size===1?{id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now()}:null;});
+    canvas.addEventListener('pointermove',e=>{if(down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>9)down=null;});
+    canvas.addEventListener('pointercancel',e=>{active.delete(e.pointerId);down=null;});
+    canvas.addEventListener('pointerup',e=>{
+      active.delete(e.pointerId);const start=down;down=null;
+      const now=performance.now();if(!start||start.id!==e.pointerId||active.size||now-start.t>450||now-lastTap<350||Math.hypot(e.clientX-start.x,e.clientY-start.y)>9)return;
+      const rect=canvas.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);
+      ray.setFromCamera(pointer,camera);avatar.scene.updateMatrixWorld(true);
+      const hit=ray.intersectObject(avatar.scene,true).find(h=>h.object.isMesh&&h.object.visible);if(!hit)return;
+      let part='body',best=Infinity;const pos=new THREE.Vector3();
+      for(const [group,names] of Object.entries(groups))for(const name of names){const b=avatar.humanoid.getRawBoneNode(name);if(!b)continue;b.getWorldPosition(pos);const d=hit.point.distanceToSquared(pos);if(d<best){best=d;part=group;}}
+      lastTap=now; let mood='confused'; if(part==='face')mood='surprised';else if(part==='head'){headVariant=!headVariant;mood=headVariant?'happy':'surprised';}else if(part==='hand')mood='greeting';else if(part==='arm')mood='happy';else if(part==='leg')mood='surprised';
+      window.yukiReaction(mood,.7); stageEvent({type:'touch',part,mood});
+    });
+    window.yukiStageMotion = motion => {
+      const map={wave:'greeting',smile:'happy',laugh:'laugh',dance:'dance',sleep:'sleep',sad:'sad',surprised:'surprised',think:'thinking'};
+      if(map[motion]){window.yukiReaction(map[motion],.8);return true;}
+      if(motion==='nod'){window.yukiReaction('neutral');action='nod';actionStart=performance.now()/1000;actionLength=2.1;nextAction=actionStart+4;return true;}
+      if(motion==='turnLeft'||motion==='turnRight'||motion==='spin'){stageTurnStart=performance.now()/1000;stageTurnAngle=motion==='spin'?2*Math.PI:motion==='turnLeft'?-Math.PI/2:Math.PI/2;return true;}
+      return false;
+    };
+  }
+  let stageTurnStart=-100,stageTurnAngle=0,stageTurnOffset=0;
   const idleActions=['look','stretch','hair','hands','shift','nod','check','wave','yawn','sway'];
   let action='', actionStart=0, actionLength=1, nextAction=performance.now()/1000+2.2;
   let lastAction='', idleSince=performance.now()/1000;
@@ -326,8 +375,9 @@ try {
   };
   let previous = performance.now();
   window.yukiRuntimeReady=true;
-  status.remove();
+  status.remove(); stageEvent({type:'ready',kind:'vrm'});
   renderer.setAnimationLoop(now => {
+    if(stage&&now-previous<30)return;
     const t = now/1000, dt = Math.min((now-previous)/1000,.06);
     previous = now;
     restoreMotionBase();
@@ -354,7 +404,9 @@ try {
     const sway = Math.sin(t*.85);
     const engaged=Math.max(listenWeight,thinkWeight,speakWeight);
     const yaw = direction*(Math.PI/2)*walkWeight + .18*Math.sin(t*.44)*(1-engaged)*(1-walkWeight)*(1-sit);
-    avatar.scene.rotation.y += (facing+yaw+turn-avatar.scene.rotation.y)*Math.min(1,dt*7);
+    let commandedTurn=0;
+    if(stage&&stageTurnStart>-90){const progress=Math.min(1,Math.max(0,(t-stageTurnStart)/1.7));commandedTurn=stageTurnAngle*progress*progress*(3-2*progress);if(progress===1){stageTurnOffset+=stageTurnAngle;stageTurnStart=-100;commandedTurn=0;}}
+    avatar.scene.rotation.y += (facing+yaw+turn+stageTurnOffset+commandedTurn-avatar.scene.rotation.y)*Math.min(1,dt*7);
     // Deliberate, irregular conversational gestures rather than looping both arms.
     if(speakWeight>.15 && t>=nextGesture){
       gestureStart=t;nextGesture=t+random(1.7,3.8);
@@ -649,7 +701,7 @@ try {
         star.material.opacity=dizzyWeight*(.72+.28*Math.cos(angle));
       });
     }
-    renderer.render(scene,camera);
+    orbit?.update(); renderer.render(scene,camera);
   });
   }
-} catch { status.textContent = 'अवतार नहीं खुल पाया। VRM या GLB फ़ाइल फिर चुनें।'; }
+} catch { status.textContent = 'अवतार नहीं खुल पाया। VRM या GLB फ़ाइल फिर चुनें।'; stageEvent({type:'error'}); }

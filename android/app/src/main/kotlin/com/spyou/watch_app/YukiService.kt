@@ -54,6 +54,10 @@ class YukiService : Service() {
     private val ui = Handler(Looper.getMainLooper())
     private val windows by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
     private var overlay: YukiOverlay? = null
+    private var stageOnly = false
+    private var stageScope: String? = null
+    private var stageMicEnabled = false
+    private var stageEpoch=0
     private val network = java.util.concurrent.Executors.newFixedThreadPool(2)
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -134,7 +138,11 @@ class YukiService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         startForeground(29473, builder.setContentTitle(name).setContentText("AnimePlex voice assistant")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now).setOngoing(true).build())
-        if (!Settings.canDrawOverlays(this)) { stopSelf(); return }
+        val stageActive = YukiStageActivity.activeFor(profile.orEmpty()) != null
+        val floatingEnabled = prefs.getBoolean("enabled/"+profile,false) && Settings.canDrawOverlays(this)
+        stageOnly = stageActive && !floatingEnabled
+        if(stageActive)stageScope=profile.orEmpty()
+        if (!stageActive && !floatingEnabled) { stopSelf(); return }
         tts = TextToSpeech(this) { status ->
             ui.post {
                 if (alive && status == TextToSpeech.SUCCESS) {
@@ -167,7 +175,7 @@ class YukiService : Service() {
         val uri = prefs.getString("model/" + profile, null)
         // Older downloaded runtime bundles only understand VRM characters.
         val cachedRuntime = if (prefs.getString("modelKind/" + profile, null) == "glb") null else runtime.snapshot()
-        val avatar: View = if (uri == null) TextView(this).apply {
+        val avatar: View = if (uri == null || stageOnly) TextView(this).apply {
             text = "🎙 " + name
             setTextColor(Color.WHITE); setBackgroundColor(0xaa292339.toInt())
             gravity = Gravity.CENTER
@@ -226,16 +234,36 @@ class YukiService : Service() {
         }
         overlayScope = profile.orEmpty()
         overlay = YukiOverlay(this, avatar, name, overlayScope.orEmpty(),
-            { beginConversation() }, ::typed)
+            { beginConversation() }, ::typed, stageOnly)
+        if(stageScope!=null)overlay?.setStageOpen(true)
 
     }
 
+    internal fun stageAvailable(scope:String):Boolean = alive && overlay!=null && overlayScope==scope && sessionMatchesScope() && YukiStageActivity.activeFor(scope)!=null
+    internal fun stageEnter(scope:String){
+        if(!stageAvailable(scope))return
+        stageScope=scope;stageMicEnabled=false;stageEpoch++;ui.removeCallbacks(listen);cancelCapture();stopVoiceInterrupt()
+        overlay?.setStageOpen(true)
+        YukiStageActivity.phase(scope,if(speaking)"speaking" else if(chatting)"thinking" else "idle")
+    }
+    internal fun stageExit(scope:String){
+        if(stageScope!=scope)return
+        stageEpoch++;stageScope=null;stageMicEnabled=false;ui.removeCallbacks(listen);cancelCapture();utterance++;speaking=false;stopAudio();prompt=Prompt.WAKE;conversationTurns=0
+        if(stageOnly){stopSelf();return}
+        overlay?.phase("idle");overlay?.setStageOpen(false);schedule(350)
+    }
+    internal fun stageSend(scope:String,words:String):Boolean = stageAvailable(scope) && typed(words)
+    internal fun stageMic(scope:String,enable:Boolean){
+        if(!stageAvailable(scope))return
+        stageScope=scope;stageMicEnabled=enable
+        if(enable)beginConversation() else {ui.removeCallbacks(listen);cancelCapture();stopVoiceInterrupt();prompt=Prompt.WAKE;conversationTurns=0;if(!speaking&&!chatting)overlay?.phase("idle")}
+    }
     private fun onDeviceAvailable(): Boolean =
         Build.VERSION.SDK_INT >= 31 && runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)
 
     private fun schedule(delay: Long) {
         ui.removeCallbacks(listen)
-        if (alive && overlay?.isChatOpen()!=true && !speaking && !capturing && !chatting && !movieBusy && !catalogBusy &&
+        if (alive && (stageScope==null || stageMicEnabled) && (stageScope!=null || overlay?.isChatOpen()!=true) && !speaking && !capturing && !chatting && !movieBusy && !catalogBusy &&
             (prompt != Prompt.WAKE || idleWakeAvailable)) ui.postDelayed(listen, delay)
     }
     private fun beginConversation() {
@@ -250,7 +278,8 @@ class YukiService : Service() {
         ui.postDelayed({ if(alive && !speaking && !chatting && !capturing) listenNow() },200)
     }
     private fun listenNow() {
-        if (!alive || speaking || chatting || capturing || movieBusy || catalogBusy) return
+        if (!alive || (stageScope!=null&&!stageMicEnabled) || speaking || chatting || capturing || movieBusy || catalogBusy) return
+        if(stageScope!=null){prompt=Prompt.COMMAND;expires=SystemClock.elapsedRealtime()+60000;startPhoneRecognition(false,0);return}
         if(prompt!=Prompt.WAKE && conversationTurns>0 && SystemClock.elapsedRealtime()<=expires) {
             conversationTurns--
             startPhoneRecognition(false,0)
@@ -369,6 +398,7 @@ class YukiService : Service() {
     // On-device only: listen for an explicit name + stop phrase during a reply.
     // Avoid open-ended cloud microphone capture and don't execute partial commands.
     private fun startVoiceInterrupt(id: String?) {
+        if(stageScope!=null&&!stageMicEnabled)return
         if (!alive || !speaking || id != utterance.toString() || !onDeviceAvailable() ||
             Build.VERSION.SDK_INT < 31 ||
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
@@ -578,6 +608,7 @@ class YukiService : Service() {
         val access=token
         val requestOwner=tokenOwner(access)
         val requestScope=overlayScope
+        val requestStageEpoch=stageEpoch
         if(chatting){overlay?.add(false,"एक पल, मैं जवाब दे रही हूँ।");return}
         ui.removeCallbacks(listen)
         cancelCapture()
@@ -606,7 +637,7 @@ class YukiService : Service() {
             }.getOrElse { org.json.JSONObject().put("action","other").put("reply","अभी जवाब नहीं दे पा रही हूँ। फिर से कोशिश कीजिए।") }
             ui.post {
                 chatting=false
-                if(!alive || !sessionMatchesScope() || tokenOwner(token)!=requestOwner || overlayScope!=requestScope) return@post
+                if(!alive || !sessionMatchesScope() || tokenOwner(token)!=requestOwner || overlayScope!=requestScope || requestStageEpoch!=stageEpoch) { schedule(350);return@post }
                 val title=result.optString("title").trim().take(120)
                 when(result.optString("action")) {
                     "play" -> if(title.isNotBlank()||result.optBoolean("next")) startMovie(title,result.optString("kind","any"),result.optInt("season").takeIf{it>0},result.optInt("episode").takeIf{it>0},result.optBoolean("next")) else ask(Prompt.TITLE,"कौन सा title देखना है? 😊")
@@ -635,6 +666,13 @@ class YukiService : Service() {
         if (!typed && !called && prompt==Prompt.WAKE) { overlay?.phase("idle");schedule(300);return }
         if(!typed) overlay?.add(true,YukiRomanInput.convert(words))
         if (phrase.isEmpty()) { ask(Prompt.COMMAND,"हाँ, मैं सुन रही हूँ। बोलो।"); return }
+        val stageMotion = if(stageScope!=null)YukiStageMotion.parse(words) else null
+        if(stageMotion!=null && prompt!=Prompt.CONFIRM && prompt!=Prompt.TITLE){
+            val scope=stageScope.orEmpty()
+            if(YukiStageActivity.motion(scope,stageMotion)) {overlay?.localReply("ठीक है! · $stageMotion");overlay?.phase("idle");schedule(350)}
+            else {overlay?.localReply("इस motion के लिए VRM avatar चुनो।");overlay?.phase("idle");schedule(350)}
+            return
+        }
         if(prompt != Prompt.CONFIRM && prompt != Prompt.TITLE) {
             val original = if(called) words.trim().substringAfter(" ",phrase) else words.trim()
             val deviceReply = runCatching { phoneActions.handle(original) }.getOrElse { "फ़ोन का ये काम अभी नहीं कर पाई।" }

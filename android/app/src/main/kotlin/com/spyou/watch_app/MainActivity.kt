@@ -597,6 +597,12 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                             }
                         }
                     }
+                    "openStage" -> {
+                        val profile = call.argument<String>("profile") ?: error("Missing profile")
+                        require(prefs.getString("profile", "") == profile) { "Profile changed" }
+                        startActivity(Intent(this,YukiStageActivity::class.java).putExtra(YukiStageActivity.PROFILE,profile))
+                        result.success(null)
+                    }
                     "model" -> {
                         val profile = call.argument<String>("profile") ?: error("Missing profile")
                         require(prefs.getString("profile", "") == profile) { "Profile changed" }
