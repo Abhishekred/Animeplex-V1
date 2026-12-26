@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.drawable.RippleDrawable
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -66,18 +68,17 @@ class YukiStageActivity : Activity() {
     private var resumed=false
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     private fun validScope():Boolean = ::scope.isInitialized && prefs.getString("profile", "") == scope && !isFinishing && !isDestroyed
-    private fun glass(radius:Int=26, prominent:Boolean=false)=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(if(prominent)0xCC935BD0.toInt() else 0x776F648A,0x342B1E45,if(prominent)0xAA583DA3.toInt() else 0x665F3F83)).apply {
-        cornerRadius=dp(radius).toFloat();setStroke(dp(1),if(prominent)0xFFE8C8FF.toInt() else 0xAABDA8D5.toInt())
-    }
+    private fun glass(radius:Int=26, prominent:Boolean=false)=YukiStageGlass(dp(radius).toFloat(),prominent,resources.displayMetrics.density)
+    private fun glassButton(radius:Int,prominent:Boolean=false)=RippleDrawable(ColorStateList.valueOf(0x30FFFFFF),glass(radius,prominent),glass(radius,prominent))
     private fun text(value:String,size:Float, action:(()->Unit)?=null)=TextView(this).apply {
         text=value; textSize=size;setTextColor(Color.WHITE);gravity=Gravity.CENTER
         if(action!=null){isClickable=true;isFocusable=true;setOnClickListener { action() }}
     }
     private fun pill(value:String,size:Float=14f,prominent:Boolean=false,action:()->Unit)=text(value,size,action).apply {
-        background=glass(28,prominent);setPadding(dp(16),dp(12),dp(16),dp(12));minHeight=dp(48)
+        background=glassButton(28,prominent);setPadding(dp(16),dp(12),dp(16),dp(12));minHeight=dp(48)
     }
     private fun icon(kind:String,label:String,prominent:Boolean=false,action:()->Unit)=ImageButton(this).apply {
-        setImageDrawable(YukiStageGlyph(kind));scaleType=ImageView.ScaleType.FIT_CENTER;background=glass(80,prominent)
+        setImageDrawable(YukiStageGlyph(kind));scaleType=ImageView.ScaleType.FIT_CENTER;background=glassButton(80,prominent)
         val padding=dp(if(prominent)18 else 14);setPadding(padding,padding,padding,padding);contentDescription=label;isFocusable=true;setOnClickListener{action()}
     }
     override fun onCreate(state:Bundle?) {
@@ -90,13 +91,15 @@ class YukiStageActivity : Activity() {
     private fun buildUi() {
         val root=FrameLayout(this).apply { background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(0xFF100D19.toInt(),0xFF2E1A40.toInt(),0xFF21162D.toInt(),0xFF100D19.toInt())) }
         setContentView(root)
-        stage=FrameLayout(this);root.addView(stage,FrameLayout.LayoutParams(-1,-1).apply { topMargin=dp(75); bottomMargin=dp(132) })
+        root.addView(ImageView(this).apply { setImageResource(R.drawable.yuki_stage_room);scaleType=ImageView.ScaleType.CENTER_CROP;contentDescription=null;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },FrameLayout.LayoutParams(-1,-1))
+        stage=FrameLayout(this);root.addView(stage,FrameLayout.LayoutParams(-1,-1).apply { topMargin=dp(96); bottomMargin=dp(110) })
         val header=FrameLayout(this).apply { setPadding(dp(12),dp(8),dp(12),dp(4));background=glass(24) }
-        root.addView(header,FrameLayout.LayoutParams(-1,dp(78),Gravity.TOP).apply { setMargins(dp(14),dp(12),dp(14),0) })
+        root.addView(header,FrameLayout.LayoutParams(-1,dp(92),Gravity.TOP).apply { setMargins(dp(14),dp(12),dp(14),0) })
         val back=icon("back","Back"){finish()}; header.addView(back,FrameLayout.LayoutParams(dp(52),dp(52),Gravity.START or Gravity.CENTER_VERTICAL))
         val titles=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
+        titles.addView(text("AnimePlex",12f).apply {setTextColor(0xFFE2C5FF.toInt());typeface=Typeface.DEFAULT_BOLD})
         titles.addView(text(prefs.getString("name/$scope","Yuki")?:"Yuki",26f).apply { typeface=Typeface.DEFAULT_BOLD },LinearLayout.LayoutParams(-2,-2))
-        status=text("●  Ready",13f).apply { setTextColor(0xFFB6F3D7.toInt()) };titles.addView(status)
+        status=text("●  Ready",13f).apply { setTextColor(0xFF72F5AA.toInt()) };titles.addView(status)
         header.addView(titles,FrameLayout.LayoutParams(-2,-1,Gravity.CENTER))
         modelButton=icon("avatar","Select avatar"){chooseModel()};header.addView(modelButton,FrameLayout.LayoutParams(dp(52),dp(52),Gravity.END or Gravity.CENTER_VERTICAL))
         val bottom=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(14),0,dp(14),dp(14)) }
@@ -120,7 +123,7 @@ class YukiStageActivity : Activity() {
         composer.addView(input,LinearLayout.LayoutParams(0,dp(52),1f));composer.addView(pill("Send",14f){send()})
         bottom.addView(composer,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(8) })
         input.setOnEditorActionListener { _,a,_ -> if(a==EditorInfo.IME_ACTION_SEND){send();true}else false }
-        val reset=icon("reset","Reset camera"){js("window.yukiResetCamera?.()")};root.addView(reset,FrameLayout.LayoutParams(dp(52),dp(52),Gravity.END or Gravity.TOP).apply { topMargin=dp(100);rightMargin=dp(20) })
+        val reset=icon("reset","Reset camera"){js("window.yukiResetCamera?.()")};root.addView(reset,FrameLayout.LayoutParams(dp(52),dp(52),Gravity.END or Gravity.TOP).apply { topMargin=dp(112);rightMargin=dp(20) })
     }
     private fun voiceName():String = when(val name=YukiHimaChoice.get(this,scope)) {
         YukiHimaChoice.TINY->"Avni";else->name
@@ -169,7 +172,7 @@ class YukiStageActivity : Activity() {
             runCatching{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);prefs.edit().putString("model/$scope",uri.toString()).putString("modelKind/$scope",kind).apply();loadModel();YukiService.instance?.reloadModel()}.onFailure{subtitle.text="Unable to save avatar access"}
         }}
     }
-    internal fun setPhase(phase:String){latestPhase=phase;if(!::status.isInitialized)return;status.text=when(phase){"listening"->"●  Listening";"speaking"->"●  Speaking";"thinking","searching"->"●  Thinking";else->"●  Ready"};js("window.yukiPhase?.(${JSONObject.quote(phase)})")}
+    internal fun setPhase(phase:String){latestPhase=phase;if(!::status.isInitialized)return;status.text=when(phase){"listening"->"●  Listening";"speaking"->"●  Speaking";"thinking","searching"->"●  Thinking";else->"●  Ready"};if(phase=="listening")subtitle.text="I’m listening…";js("window.yukiPhase?.(${JSONObject.quote(phase)})")}
     private fun react(mood:String,value:Double){lastMood=mood;intensity=value.coerceIn(0.0,1.0);js("window.yukiReaction?.(${JSONObject.quote(mood)},$intensity)")}
     private fun message(user:Boolean,value:String){
         if(::chatRows.isInitialized){val row=text(value.take(4000),14f).apply{gravity=if(user)Gravity.END else Gravity.START;setPadding(dp(10),dp(8),dp(10),dp(8));background=glass(16,user);setTextIsSelectable(true)};chatRows.addView(row,LinearLayout.LayoutParams(-2,-2).apply{gravity=if(user)Gravity.END else Gravity.START;bottomMargin=dp(5)});if(chatRows.childCount>24)chatRows.removeViewAt(0);chatFeed.post{chatFeed.fullScroll(View.FOCUS_DOWN)}}

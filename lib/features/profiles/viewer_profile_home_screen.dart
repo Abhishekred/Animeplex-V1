@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
@@ -14,6 +14,7 @@ import '../../core/profiles/viewer_profile_avatar.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../auth/auth_cubit.dart';
+import '../assistant/yuki_model_download.dart';
 import '../auth/auth_screens.dart' show ProfileAccountSection;
 import '../companion/companion_settings_screen.dart';
 import '../settings/settings_route.dart';
@@ -415,6 +416,20 @@ class ViewerProfileHomeScreen extends StatelessWidget {
       if (!context.mounted || _profiles.activeProfile.isKids || scope != '${_profiles.ownerKey}/${_profiles.dataProfileId}') return;
       await channel.invokeMethod<void>('resume', scope);
       if (!context.mounted || _profiles.activeProfile.isKids || scope != '${_profiles.ownerKey}/${_profiles.dataProfileId}') return;
+      final hasModel = await channel.invokeMethod<bool>('selectedModelAvailable', {'profile': scope}) == true;
+      if (!context.mounted || _profiles.activeProfile.isKids || scope != '${_profiles.ownerKey}/${_profiles.dataProfileId}') return;
+      if (!hasModel) {
+        final download = await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
+          title: const Text('Meet Yuki'),
+          content: const Text('Download the published 3D Yuki avatar, or open the stage to select your own VRM / GLB.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Choose my own')), FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Download Yuki'))],
+        ));
+        if (!context.mounted || _profiles.activeProfile.isKids || scope != '${_profiles.ownerKey}/${_profiles.dataProfileId}' || download == null) return;
+        if (download) {
+          final installed = await showDialog<bool>(context: context, barrierDismissible: false, builder: (_) => YukiModelDownloadDialog(profile: scope, autoFinish: true, isCurrent: () => context.mounted && !_profiles.activeProfile.isKids && scope == '${_profiles.ownerKey}/${_profiles.dataProfileId}'));
+          if (installed != true || !context.mounted || _profiles.activeProfile.isKids || scope != '${_profiles.ownerKey}/${_profiles.dataProfileId}') return;
+        }
+      }
       await channel.invokeMethod<void>('openStage', {'profile': scope});
     } on PlatformException {
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Yuki stage could not open. Try again.')));
