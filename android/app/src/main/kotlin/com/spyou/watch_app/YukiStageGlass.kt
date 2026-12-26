@@ -11,7 +11,7 @@ internal class YukiStageGlass(private val radius:Float,private val prominent:Boo
     override fun onBoundsChange(bounds:Rect){
         super.onBoundsChange(bounds);outer.set(bounds);outer.inset(.75f*density,.75f*density);inner.set(outer);inner.inset(1.65f*density,1.65f*density)
         val x=outer.left;val y=outer.top;val endY=outer.bottom.coerceAtLeast(y+1)
-        fill=LinearGradient(x,y,outer.right,endY,if(prominent)intArrayOf(0xD6E4C9FA.toInt(),0x996A45B1.toInt(),0xB0845BCB.toInt(),0xD5C5AEEB.toInt())else intArrayOf(0x805D4675,0x39372846,0x35221737,0x765D456F),floatArrayOf(0f,.27f,.65f,1f),Shader.TileMode.CLAMP)
+        fill=LinearGradient(x,y,outer.right,endY,if(prominent)intArrayOf(0xD6E4C9FA.toInt(),0x996A45B1.toInt(),0xB0845BCB.toInt(),0xD5C5AEEB.toInt())else intArrayOf(0x805D4675.toInt(),0x39372846,0x35221737,0x765D456F),floatArrayOf(0f,.27f,.65f,1f),Shader.TileMode.CLAMP)
         rim=LinearGradient(x,y,outer.right,endY,intArrayOf(0xF5FFF6FF.toInt(),0x88DBC1EF.toInt(),0x45C8B4DD,0xECD9C9F7.toInt()),floatArrayOf(0f,.23f,.55f,1f),Shader.TileMode.CLAMP)
         sheen=LinearGradient(x,y,x,endY,intArrayOf(0x36FFFFFF,0x09FFFFFF,0x00FFFFFF,0x1FC6A6F6),floatArrayOf(0f,.21f,.57f,1f),Shader.TileMode.CLAMP)
     }
