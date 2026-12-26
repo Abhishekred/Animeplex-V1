@@ -11,8 +11,8 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, stage ? 1.25 : 1.5));
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-scene.add(new THREE.HemisphereLight(0xffffff, 0xb8adc7, 2));
-const key = new THREE.DirectionalLight(0xffffff, 2);
+scene.add(new THREE.HemisphereLight(0xffffff, 0xb8adc7, stage ? 1.15 : 2));
+const key = new THREE.DirectionalLight(stage ? 0xffe1ed : 0xffffff, stage ? 1.1 : 2);
 key.position.set(1, 2, 3);
 scene.add(key);
 const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, .01, 100);
@@ -201,8 +201,8 @@ try {
     if (!w || !h) return;
     camera.aspect = w/h;
     if (!orbit) {
-      const fitDistance = stage ? Math.max(size.y*1.95, size.x/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*camera.aspect)*1.12) : size.y*2.18;
-      const target = center.clone(); if(stage)target.y+=size.y*.055;
+      const fitDistance = stage ? size.y*1.68 : size.y*2.18;
+      const target = center.clone(); if(stage)target.y+=size.y*.07;
       camera.position.copy(target).add(new THREE.Vector3(0,0,fitDistance));
       camera.lookAt(target); if(stage)initOrbit(target,fitDistance);
     }
@@ -259,28 +259,97 @@ try {
     const sprites=Array.from({length:name==='love'?3:2},()=>{const sprite=new THREE.Sprite(material.clone());sprite.renderOrder=45;sprite.visible=false;moodFX.add(sprite);return sprite;});
     marks[name]=sprites;
   }
+  let stageTouch=null;
+  function stageGesture(part,side,age,pose,add,expression){
+    const p=age/2.15, gain=envelope(p,.18);
+    if(gain<=0)return;
+    const s=side==='left'?left:right, n=side==='left'?'left':'right', other=n==='left'?'right':'left';
+    const nod=Math.sin(age*8)*gain;
+    // Stage-only gestures are explicit joint movements, independent of expression morph support.
+    if(part==='head'){
+      add('head','x',.28*gain+.18*nod);add('head','z',.16*gain);add('spine','x',.12*gain);expression('happy',.9*gain);expression('blink',.65*gain*Math.max(0,Math.sin(age*6)));
+    }else if(part==='face'){
+      add('head','z',.36*gain);add('head','y',-.22*gain);add('head','x',-.13*gain);expression('surprised',.9*gain);expression('oh',.55*gain);expression('blink',.9*gain*Math.max(0,Math.sin(age*9)));
+    }else if(part==='hand'||part==='arm'){
+      pose(n+'UpperArm','z',s*(1.3-2.0*gain));pose(n+'LowerArm','z',-s*(.12+.95*gain-.28*gain*Math.sin(age*14)));pose(n+'UpperArm','x',-.35*gain);pose(n+'LowerArm','x',-.4*gain);add(n+'Hand','z',s*.35*gain*Math.sin(age*14));add('head','z',(n==='left'?-.18:.18)*gain);expression('happy',.9*gain);
+    }else if(part==='leg'){
+      add(n+'UpperLeg','x',-.34*gain);add(n+'LowerLeg','x',.7*gain);add(other+'UpperLeg','x',-.12*gain);add('head','x',.26*gain);add('spine','x',.1*gain);add('hips','z',(n==='left'?-.1:.1)*gain);expression('surprised',.7*gain);
+    }else{
+      add('spine','x',.24*gain);add('head','x',.20*gain+.08*nod);add('head','z',.15*gain);expression('happy',.65*gain);
+    }
+  }
   if(stage){
     // Raycast mesh geometry before selecting the nearest supported humanoid bone.
     // Multi-touch, orbit and swipes never count as taps.
     const canvas=renderer.domElement, ray=new THREE.Raycaster(), pointer=new THREE.Vector2();
-    const groups={face:['leftEye','rightEye','jaw'],head:['head','neck'],hand:['leftHand','rightHand'],arm:['leftLowerArm','rightLowerArm','leftUpperArm','rightUpperArm'],leg:['leftLowerLeg','rightLowerLeg','leftFoot','rightFoot'],body:['spine','chest','upperChest','hips']};
-    let down=null; const active=new Set(); let lastTap=0,headVariant=false;
+    const zones=[
+      ['face','right','leftEye','rightEye'],['face','right','jaw','leftEye'],['face','right','jaw','rightEye'],
+      ['head','right','neck','head'],
+      ['hand','left','leftHand','leftMiddleProximal'],['hand','right','rightHand','rightMiddleProximal'],
+      ['arm','left','leftUpperArm','leftLowerArm'],['arm','left','leftLowerArm','leftHand'],
+      ['arm','right','rightUpperArm','rightLowerArm'],['arm','right','rightLowerArm','rightHand'],
+      ['leg','left','leftUpperLeg','leftLowerLeg'],['leg','left','leftLowerLeg','leftFoot'],
+      ['leg','right','rightUpperLeg','rightLowerLeg'],['leg','right','rightLowerLeg','rightFoot'],
+      ['body','right','hips','spine'],['body','right','spine','chest'],['body','right','chest','neck']
+    ];
+    let down=null; const active=new Set(); let lastTap=-Infinity;
+    const point=new THREE.Vector3(), end=new THREE.Vector3(), segment=new THREE.Vector3(), closest=new THREE.Vector3();
+    function nearestZone(hit){
+      let best=Infinity, choice={part:'body',side:'right'};
+      for(const [part,side,from,to] of zones){
+        const b=avatar.humanoid.getRawBoneNode(from); if(!b)continue;
+        const c=avatar.humanoid.getRawBoneNode(to);
+        b.getWorldPosition(point); if(c)c.getWorldPosition(end); else end.copy(point);
+        segment.subVectors(end,point);
+        const len=segment.lengthSq(), fraction=len>1e-9?THREE.MathUtils.clamp(closest.subVectors(hit,point).dot(segment)/len,0,1):0;
+        closest.copy(point).addScaledVector(segment,fraction);
+        const d=hit.distanceToSquared(closest);
+        if(d<best){best=d;choice={part,side};}
+      }
+      // Upper head/hair has no skeleton segment beyond the head joint.
+      const head=avatar.humanoid.getRawBoneNode('head');
+      if(head){head.getWorldPosition(point);if(hit.y>point.y+size.y*.065&&Math.abs(hit.x-point.x)<size.y*.20)choice={part:'head',side:'right'};}
+      return choice;
+    }
+    function projectedZone(x,y,rect){
+      const p=new THREE.Vector3(),u=new THREE.Vector2(),v=new THREE.Vector2(),tap=new THREE.Vector2(x,y),delta=new THREE.Vector2(),offset=new THREE.Vector2();
+      const head=avatar.humanoid.getRawBoneNode('head'),foot=avatar.humanoid.getRawBoneNode('leftFoot');
+      if(!head||!foot)return null;
+      const screen=(b,out)=>{b.getWorldPosition(p).project(camera);out.set(rect.left+(p.x+1)*rect.width/2,rect.top+(1-p.y)*rect.height/2);};
+      screen(head,u);screen(foot,v);const height=u.distanceTo(v);
+      if(!Number.isFinite(height)||height<10)return null;
+      let best=Infinity,choice=null;
+      for(const [part,side,from,to] of zones){
+        const b=avatar.humanoid.getRawBoneNode(from);if(!b)continue;const c=avatar.humanoid.getRawBoneNode(to);
+        screen(b,u);if(c)screen(c,v);else v.copy(u);delta.subVectors(v,u);
+        const len=delta.lengthSq();const fraction=len>1e-9?THREE.MathUtils.clamp(offset.subVectors(tap,u).dot(delta)/len,0,1):0;
+        const d=offset.copy(u).addScaledVector(delta,fraction).distanceTo(tap);
+        const tolerance=height*(part==='head'||part==='body'?.065:.035);
+        if(d<tolerance&&d<best){best=d;choice={part,side};}
+      }
+      return choice;
+    }
     canvas.style.touchAction='none';
-    canvas.addEventListener('pointerdown',e=>{active.add(e.pointerId);down=active.size===1?{id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now()}:null;});
-    canvas.addEventListener('pointermove',e=>{if(down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>9)down=null;});
-    canvas.addEventListener('pointercancel',e=>{active.delete(e.pointerId);down=null;});
+    canvas.addEventListener('pointerdown',e=>{active.add(e.pointerId);down=active.size===1?{id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now()}:null;},true);
+    canvas.addEventListener('pointermove',e=>{if(down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>12)down=null;},true);
+    canvas.addEventListener('pointercancel',e=>{active.delete(e.pointerId);down=null;},true);
     canvas.addEventListener('pointerup',e=>{
       active.delete(e.pointerId);const start=down;down=null;
-      const now=performance.now();if(!start||start.id!==e.pointerId||active.size||now-start.t>450||now-lastTap<350||Math.hypot(e.clientX-start.x,e.clientY-start.y)>9)return;
+      const now=performance.now();if(!start||start.id!==e.pointerId||active.size||now-start.t>650||now-lastTap<220||Math.hypot(e.clientX-start.x,e.clientY-start.y)>12)return;
       const rect=canvas.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);
       ray.setFromCamera(pointer,camera);avatar.scene.updateMatrixWorld(true);
-      const hit=ray.intersectObject(avatar.scene,true).find(h=>h.object.isMesh&&h.object.visible);if(!hit)return;
-      let part='body',best=Infinity;const pos=new THREE.Vector3();
-      for(const [group,names] of Object.entries(groups))for(const name of names){const b=avatar.humanoid.getRawBoneNode(name);if(!b)continue;b.getWorldPosition(pos);const d=hit.point.distanceToSquared(pos);if(d<best){best=d;part=group;}}
-      lastTap=now; let mood='confused'; if(part==='face')mood='surprised';else if(part==='head'){headVariant=!headVariant;mood=headVariant?'happy':'surprised';}else if(part==='hand')mood='greeting';else if(part==='arm')mood='happy';else if(part==='leg')mood='surprised';
-      window.yukiReaction(mood,.7); stageEvent({type:'touch',part,mood});
-    });
+      const hit=ray.intersectObject(avatar.scene,true).find(h=>h.object.isMesh&&h.object.visible);
+      // Narrow screen-space fallback for skinned meshes with stale raycast bounds.
+      const choice=hit?nearestZone(hit.point):projectedZone(e.clientX,e.clientY,rect);if(!choice)return;
+      const {part,side}=choice;lastTap=now;
+      // Stop authored idle/emote clips so they cannot override the tap pose.
+      // Restore the last saved procedural pose before the next animation frame.
+      restoreMotionBase();mixer.stopAllAction();motionAction=null;motionKey='';retiring=[];motionWeight=0;
+      window.yukiReaction('neutral');emotionWeight=0;currentEmotion='neutral';stageTouch={part,side,start:now/1000};
+      stageEvent({type:'touch',part,side});
+    },true);
     window.yukiStageMotion = motion => {
+      stageTouch=null;
       const map={wave:'greeting',smile:'happy',laugh:'laugh',dance:'dance',sleep:'sleep',sad:'sad',surprised:'surprised',think:'thinking'};
       if(map[motion]){window.yukiReaction(map[motion],.8);return true;}
       if(motion==='nod'){window.yukiReaction('neutral');action='nod';actionStart=performance.now()/1000;actionLength=2.1;nextAction=actionStart+4;return true;}
@@ -628,11 +697,15 @@ try {
       expression('happy',.55*care);expression('relaxed',.5*care);
       expression('sad',.10*care);
     }
+    const touchAge=stageTouch?t-stageTouch.start:Infinity;
+    const touchActive=stage&&touchAge>=0&&touchAge<2.15;
+    if(touchActive)stageGesture(stageTouch.part,stageTouch.side,touchAge,pose,add,expression);
+    else if(stageTouch&&touchAge>=2.15)stageTouch=null;
     applyPose(dt);
     let motion='', motionId='', once=false;
     const emotes={happy:'rb-happy',excited:'rb-happy-2',sad:'rb-sad',cry:'rb-sad',angry:'rb-angry',laugh:'rb-laugh',greeting:'rb-wave',goodbye:'rb-wave',confused:'rb-shrug',thinking:'rb-think-2',surprised:'rb-shrug',love:'rb-happy',shy:'rb-relaxed',bored:'relaxed'};
     const expressive=['angry','love','caring','shy','sad','cry'].includes(desired)||(['angry','love','caring','shy','sad','cry'].includes(currentEmotion)&&emotionWeight>.05);
-    if(!dragActive&&!dizzyActive&&dizzyWeight<.05&&sit<.08&&pulse<.1&&!expressive){
+    if(!touchActive&&!dragActive&&!dizzyActive&&dizzyWeight<.05&&sit<.08&&pulse<.1&&!expressive){
       if(walking){
         motion='world-walk';
         // Forward walk, with root yaw following the screen travel direction.

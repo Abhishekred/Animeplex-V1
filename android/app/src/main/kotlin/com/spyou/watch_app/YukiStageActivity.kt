@@ -92,23 +92,23 @@ class YukiStageActivity : Activity() {
         val root=FrameLayout(this).apply { background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(0xFF100D19.toInt(),0xFF2E1A40.toInt(),0xFF21162D.toInt(),0xFF100D19.toInt())) }
         setContentView(root)
         root.addView(ImageView(this).apply { setImageResource(R.drawable.yuki_stage_room);scaleType=ImageView.ScaleType.CENTER_CROP;contentDescription=null;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },FrameLayout.LayoutParams(-1,-1))
-        stage=FrameLayout(this);root.addView(stage,FrameLayout.LayoutParams(-1,-1).apply { topMargin=dp(96); bottomMargin=dp(110) })
-        val header=FrameLayout(this).apply { setPadding(dp(12),dp(8),dp(12),dp(4));background=glass(24) }
-        root.addView(header,FrameLayout.LayoutParams(-1,dp(92),Gravity.TOP).apply { setMargins(dp(14),dp(12),dp(14),0) })
+        stage=FrameLayout(this);root.addView(stage,FrameLayout.LayoutParams(-1,-1).apply { topMargin=dp(82); bottomMargin=dp(10) })
+        val header=FrameLayout(this).apply { setPadding(dp(8),dp(2),dp(8),dp(2)) }
+        root.addView(header,FrameLayout.LayoutParams(-1,dp(80),Gravity.TOP).apply { setMargins(dp(14),dp(8),dp(14),0) })
         val back=icon("back","Back"){finish()}; header.addView(back,FrameLayout.LayoutParams(dp(52),dp(52),Gravity.START or Gravity.CENTER_VERTICAL))
         val titles=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
-        titles.addView(text("AnimePlex",12f).apply {setTextColor(0xFFE2C5FF.toInt());typeface=Typeface.DEFAULT_BOLD})
+        titles.addView(text("AnimePlex",14f).apply {setSingleLine(true);typeface=Typeface.DEFAULT_BOLD;text=android.text.SpannableString("AnimePlex").apply {setSpan(android.text.style.ForegroundColorSpan(Color.WHITE),0,5,0);setSpan(android.text.style.ForegroundColorSpan(0xFFD597FF.toInt()),5,9,0)}},LinearLayout.LayoutParams(-1,-2))
         titles.addView(text(prefs.getString("name/$scope","Yuki")?:"Yuki",26f).apply { typeface=Typeface.DEFAULT_BOLD },LinearLayout.LayoutParams(-2,-2))
         status=text("●  Ready",13f).apply { setTextColor(0xFF72F5AA.toInt()) };titles.addView(status)
-        header.addView(titles,FrameLayout.LayoutParams(-2,-1,Gravity.CENTER))
+        header.addView(titles,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER).apply { leftMargin=dp(62);rightMargin=dp(62) })
         modelButton=icon("avatar","Select avatar"){chooseModel()};header.addView(modelButton,FrameLayout.LayoutParams(dp(52),dp(52),Gravity.END or Gravity.CENTER_VERTICAL))
         val bottom=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(14),0,dp(14),dp(14)) }
         root.addView(bottom,FrameLayout.LayoutParams(minOf(resources.displayMetrics.widthPixels,dp(560)),-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         subtitle=text("Tap Yuki • drag to rotate • pinch to zoom",15f).apply { maxLines=3;setPadding(dp(18),dp(10),dp(18),dp(10));background=glass(30) }
         bottom.addView(subtitle,LinearLayout.LayoutParams(-2,-2).apply { bottomMargin=dp(8) })
-        voice=text("◖  ${voiceName()} • Hindi",12f).apply { background=glass(20);setPadding(dp(12),dp(6),dp(12),dp(6)) }
+        voice=text("♪  ${voiceName()} • Hindi",12f).apply { background=glass(20);setPadding(dp(12),dp(6),dp(12),dp(6)) }
         bottom.addView(voice,LinearLayout.LayoutParams(-2,-2).apply { bottomMargin=dp(10) })
-        val controls=LinearLayout(this).apply { gravity=Gravity.CENTER;setPadding(dp(12),dp(8),dp(12),dp(8));background=glass(46) }
+        val controls=LinearLayout(this).apply { gravity=Gravity.CENTER;setPadding(dp(16),dp(8),dp(16),dp(8));background=glass(46) }
         bottom.addView(controls,LinearLayout.LayoutParams(-1,dp(94)))
         val keyboard=icon("keyboard","Open chat"){toggleComposer()};controls.addView(keyboard,LinearLayout.LayoutParams(dp(60),dp(60)))
         controls.addView(Space(this),LinearLayout.LayoutParams(0,1,1f))
@@ -123,7 +123,7 @@ class YukiStageActivity : Activity() {
         composer.addView(input,LinearLayout.LayoutParams(0,dp(52),1f));composer.addView(pill("Send",14f){send()})
         bottom.addView(composer,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(8) })
         input.setOnEditorActionListener { _,a,_ -> if(a==EditorInfo.IME_ACTION_SEND){send();true}else false }
-        val reset=icon("reset","Reset camera"){js("window.yukiResetCamera?.()")};root.addView(reset,FrameLayout.LayoutParams(dp(52),dp(52),Gravity.END or Gravity.TOP).apply { topMargin=dp(112);rightMargin=dp(20) })
+        val reset=icon("reset","Reset camera"){js("window.yukiResetCamera?.()")};root.addView(reset,FrameLayout.LayoutParams(dp(52),dp(52),Gravity.END or Gravity.TOP).apply { topMargin=dp(91);rightMargin=dp(20) })
     }
     private fun voiceName():String = when(val name=YukiHimaChoice.get(this,scope)) {
         YukiHimaChoice.TINY->"Avni";else->name
@@ -140,7 +140,7 @@ class YukiStageActivity : Activity() {
                     val event=runCatching{JSONObject(raw)}.getOrNull()?:return@post
                     when(event.optString("type")){
                         "ready"->{modelReady=true;vrmReady=event.optString("kind")=="vrm";js("window.yukiPhase?.(${JSONObject.quote(latestPhase)})");if(lastMood!="neutral")react(lastMood,intensity);if(!vrmReady)subtitle.text="GLB preview • VRM needed for touch and motion commands"}
-                        "touch"->{if(modelReady)subtitle.text=when(event.optString("part")){"head"->"Yuki noticed your touch";"face"->"Yuki reacted to your touch";"hand"->"Yuki waves back";else->"Yuki reacts"}}
+                        "touch"->{if(modelReady){stage.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);subtitle.text=when(event.optString("part")){"head"->"Yuki nods and smiles";"face"->"Yuki looks surprised";"hand","arm"->"Yuki waves back";"leg"->"Yuki steps back";else->"Yuki gives a little bow"}}}
                         "error"->{modelReady=false;subtitle.text="Avatar could not load. Select a self-contained VRM or GLB."}
                     }
                 }
