@@ -5,6 +5,9 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import io.flutter.plugin.common.MethodChannel
 import android.net.Uri
 import android.widget.*
 import java.util.concurrent.atomic.AtomicBoolean
@@ -69,9 +72,31 @@ class YukiExtraVoiceActivity:Activity() {
         body.addView(button("Pause"){flag.set(false);status.text="Pausing safely…" })
         val progress:(Int)->Unit={n->runOnUiThread{if(!isFinishing)status.text="${p.title}: $n%"}}
         val done:(String?)->Unit={error->runOnUiThread{
-            active=null;if(!isFinishing){render();Toast.makeText(this,if(YukiExtraVoicePacks.installed(this,p))"Pack verified and installed" else if(!flag.get())"Paused" else error?:"Installation failed",Toast.LENGTH_LONG).show()}
+            active=null;if(!isFinishing&&!isDestroyed){render();Toast.makeText(this,if(YukiExtraVoicePacks.installed(this,p))"Pack verified and installed" else if(!flag.get())"Paused" else error?:"Installation failed",Toast.LENGTH_LONG).show()}
         }}
-        if(uri==null)YukiExtraVoicePacks.download(this,p,{flag.get()},progress,done,if(p.privateDownload)YukiService.sessionToken else null) else YukiExtraVoicePacks.importZip(this,p,uri,{flag.get()},progress,done)
+        if(uri!=null){
+            YukiExtraVoicePacks.importZip(this,p,uri,{flag.get()},progress,done)
+        }else if(!p.privateDownload){
+            YukiExtraVoicePacks.download(this,p,{flag.get()},progress,done)
+        }else{
+            status.text="Verifying your current AnimePlex session…"
+            val bridge=YukiService.privateDownloadBridge
+            if(bridge==null){done("Open the AnimePlex app, then retry Siya.");return}
+            val submitted=AtomicBoolean(false)
+            val ui=Handler(Looper.getMainLooper())
+            fun finishAuth(token:String?,message:String?){
+                if(!submitted.compareAndSet(false,true))return
+                if(!flag.get()||isFinishing||isDestroyed){done("Paused");return}
+                if(token.isNullOrBlank()){done(message?:"Your signed-in account session is unavailable. Open AnimePlex, check your account, and retry.");return}
+                YukiExtraVoicePacks.download(this,p,{flag.get()},progress,done,token)
+            }
+            ui.postDelayed({finishAuth(null,"Could not reach the app session. Open AnimePlex and retry.")},12000)
+            runCatching { bridge.invokeMethod("sessionForVoice",profile,object:MethodChannel.Result{
+                override fun success(result:Any?){finishAuth(result as? String,null)}
+                override fun error(errorCode:String,errorMessage:String?,errorDetails:Any?){finishAuth(null,"Could not verify the app session. Open AnimePlex and retry.")}
+                override fun notImplemented(){finishAuth(null,"Open the AnimePlex app, then retry Siya.")}
+            }) }.onFailure { finishAuth(null,"Open the AnimePlex app, then retry Siya.") }
+        }
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)

@@ -79,6 +79,7 @@ import 'core/network/network_status.dart';
 import 'core/ui/global_messenger.dart';
 import 'core/theme/theme_repaint_observer.dart';
 import 'features/auth/auth_cubit.dart';
+import 'features/assistant/yuki_private_download_auth.dart';
 import 'features/home/cubit/home_cubit.dart';
 import 'features/onboarding/boot_error_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
@@ -778,6 +779,7 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
       isOffline: () =>
           widget.bootOffline && DateTime.now().isBefore(offlineUntil),
     );
+    if (Platform.isAndroid) YukiPrivateDownloadAuth.install();
     // Guest users fetch the same public admin controls as signed-in users.
     // This is asynchronous and never delays Home or the splash.
     unawaited(AdminControlsSync.refresh());

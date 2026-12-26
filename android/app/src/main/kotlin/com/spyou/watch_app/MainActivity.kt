@@ -473,7 +473,7 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
     /** Required by [FlutterEngineConfigurator]. Everything we register in
      *  [configureFlutterEngine] is torn down in onDestroy already, and the engine
      *  dies with this activity, so there is nothing extra to undo here. */
-    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) { YukiService.bridge = null }
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) { YukiService.bridge = null; YukiService.privateDownloadBridge = null }
 
     private var pendingYukiModelProfile: String? = null
     private var playerOrientationObserver: PhoneOrientationObserver? = null
@@ -521,6 +521,7 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
         }
         val assistant = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "animeplex/yuki")
         YukiService.bridge = assistant
+        YukiService.privateDownloadBridge = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "animeplex/yuki-private-download")
         assistant.setMethodCallHandler { call, result ->
             try {
                 val prefs = getSharedPreferences("yuki", MODE_PRIVATE)

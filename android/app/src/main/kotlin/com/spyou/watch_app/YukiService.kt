@@ -24,6 +24,7 @@ class YukiService : Service() {
     companion object {
         var sessionToken: String? = null
         var bridge: MethodChannel? = null
+        var privateDownloadBridge: MethodChannel? = null
         var instance: YukiService? = null
         private const val channelId = "animeplex_assistant"
         fun resume(activity: Activity) {
