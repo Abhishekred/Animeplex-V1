@@ -13,7 +13,7 @@ import java.util.zip.ZipInputStream
 /** Pinned archives. Model and runtime archives have separate pinned identities. Runtime archives are not user imports. */
 internal object YukiExtraVoicePacks {
     data class Pack(val id:String,val title:String,val name:String,val size:Long,val sha:String,
-                    val files:Set<String>,val license:String,val importOnly:Boolean=false)
+                    val files:Set<String>,val license:String,val privateDownload:Boolean=false)
     val packs=listOf(
         Pack("indic","Naina · Tiny Voca Indic","tiny-voca-indic-30m-q8.zip",38608579L,
             "3259e04a408fc07ba77b4012509ab9b3fdcc96cf879e729ca67844811f6c5778",
@@ -52,22 +52,28 @@ internal object YukiExtraVoicePacks {
         }
         return count
     }
-    fun download(c:Context,p:Pack,active:()->Boolean,progress:(Int)->Unit,done:(String?)->Unit) {
+    fun download(c:Context,p:Pack,active:()->Boolean,progress:(Int)->Unit,done:(String?)->Unit,authToken:String?=null) {
         worker.execute {
             val tmp=partial(c,p);tmp.parentFile?.mkdirs()
             var conn:HttpURLConnection?=null
             val result=runCatching {
-                check(!p.importOnly){"Import this personal model from the private release."}
                 check(active());if(installed(c,p))return@runCatching Unit;if(tmp.length()>p.size)tmp.delete()
                 var count=tmp.length()
                 if(count<p.size){
-                    val h=(URL("https://animeplex-voice-models.ttest.workers.dev/"+(if(p.id.startsWith("runtime-"))"v1.2.0-runtimes/" else "v1.1.0-preview/")+p.name).openConnection() as HttpURLConnection).apply {
+                    val path=if(p.privateDownload){
+                        check(p.id=="phonon" && !authToken.isNullOrBlank()){"Sign in to your authorized AnimePlex account to download Siya."}
+                        "private/v1.1.0-preview/"
+                    }else if(p.id.startsWith("runtime-"))"v1.2.0-runtimes/" else "v1.1.0-preview/"
+                    val h=(URL("https://animeplex-voice-models.ttest.workers.dev/"+path+p.name).openConnection() as HttpURLConnection).apply {
                         instanceFollowRedirects=false;connectTimeout=15000;readTimeout=30000
                         setRequestProperty("Accept-Encoding","identity");if(count>0)setRequestProperty("Range","bytes=$count-")
+                        if(p.privateDownload)setRequestProperty("Authorization","Bearer "+authToken)
                     };conn=h
                     when(h.responseCode){
                         206->check(count>0 && h.getHeaderField("Content-Range")=="bytes $count-${p.size-1}/${p.size}" && h.getHeaderField("Content-Length")?.toLongOrNull()==p.size-count)
                         200->{check(h.getHeaderField("Content-Length")?.toLongOrNull()==p.size);count=0}
+                        401->error(if(p.privateDownload)"Sign in to AnimePlex again to download Siya." else "Download unavailable (HTTP 401)")
+                        403->error(if(p.privateDownload)"Siya is available only to the authorized personal account. Verified ZIP import is also supported." else "Download unavailable (HTTP 403)")
                         else->error("Download unavailable (HTTP ${h.responseCode})")
                     }
                     h.inputStream.use {copy(it,tmp,count>0,count,p.size,active,progress)}

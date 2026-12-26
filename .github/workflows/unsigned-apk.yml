@@ -155,7 +155,7 @@ jobs:
           cp tools/yuki-extra-voices/site/{index.html,voice.mjs,laghu.mjs} android/app/src/main/assets/yuki_extra/
           node --check tools/yuki-extra-voices/site/voice.mjs
           node --check tools/yuki-extra-voices/site/laghu.mjs
-          node --test tools/yuki-extra-voices/runtime-manifest.test.cjs
+          node --test tools/yuki-extra-voices/runtime-manifest.test.cjs tools/yuki-extra-voices/private-siya.test.mjs
           test -s android/app/src/main/assets/yuki_runtime_manifest.json
           test ! -d android/app/src/main/assets/yuki_extra/vendor
 

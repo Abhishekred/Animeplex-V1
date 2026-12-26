@@ -50,11 +50,12 @@ class YukiExtraVoiceActivity:Activity() {
                     })
                 }
             }else if(!installed){
-                if(!p.importOnly)body.addView(button("Download / Resume"){transfer(p,null)})
+                body.addView(button(if(p.privateDownload)"Download / Resume Siya (private)" else "Download / Resume"){transfer(p,null)})
+                if(p.privateDownload)body.addView(label("Sign in to your authorized AnimePlex account. Model is for personal, non-commercial use only.",14f))
                 body.addView(button("Import verified ZIP"){
                     selected=p;startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="*/*"},710)
                 })
-                if(p.importOnly)body.addView(button("Open private model release"){
+                if(p.privateDownload)body.addView(button("Open private model release"){
                     startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/Abhishekred/AnimePlex-Voice-Models/releases/tag/v1.1.0-preview")))
                 })
             }
@@ -70,7 +71,7 @@ class YukiExtraVoiceActivity:Activity() {
         val done:(String?)->Unit={error->runOnUiThread{
             active=null;if(!isFinishing){render();Toast.makeText(this,if(YukiExtraVoicePacks.installed(this,p))"Pack verified and installed" else if(!flag.get())"Paused" else error?:"Installation failed",Toast.LENGTH_LONG).show()}
         }}
-        if(uri==null)YukiExtraVoicePacks.download(this,p,{flag.get()},progress,done) else YukiExtraVoicePacks.importZip(this,p,uri,{flag.get()},progress,done)
+        if(uri==null)YukiExtraVoicePacks.download(this,p,{flag.get()},progress,done,if(p.privateDownload)YukiService.sessionToken else null) else YukiExtraVoicePacks.importZip(this,p,uri,{flag.get()},progress,done)
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
